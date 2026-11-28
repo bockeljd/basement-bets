@@ -35,7 +35,7 @@ const ModelVisualComparison = ({ visualData, projectedScore, compact = false }) 
 
       {/* Visual Line Comparison Bar */}
       {visualData && (
-        <div className={compact ? 'space-y-1.5' : 'space-y-2'}>
+        <div className={compact ? 'space-y-2' : 'space-y-2.5'}>
           {!compact && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <span className="font-semibold text-slate-300">
@@ -47,8 +47,27 @@ const ModelVisualComparison = ({ visualData, projectedScore, compact = false }) 
             </div>
           )}
 
-          {/* Horizontal tug-of-war scale */}
-          <div className="relative pt-5 pb-4 px-1" aria-hidden="true">
+          {/* Wrapping legend row: keeps labels clear of card edges on narrow viewports */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/40 font-mono font-bold text-amber-200">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" aria-hidden="true" />
+                <span>Sportsbook {visualData.bookLabel}</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/45 font-mono font-bold text-sky-200">
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" aria-hidden="true" />
+                <span>Our Line {visualData.fairLabel}</span>
+              </span>
+            </div>
+            {compact && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono font-bold text-[10px]">
+                {visualData.cushionPts.toFixed(1)} pt edge
+              </span>
+            )}
+          </div>
+
+          {/* Horizontal tug-of-war scale with clamped pin markers */}
+          <div className="relative py-2 px-1.5 min-w-0" aria-hidden="true">
             <div className="relative h-2.5 rounded-full bg-slate-800 border border-slate-700/80">
               {/* Highlighted edge cushion between Book and Fair line */}
               <div
@@ -62,37 +81,27 @@ const ModelVisualComparison = ({ visualData, projectedScore, compact = false }) 
                   key={src.id}
                   title={`${src.label}: ${src.displayLine}`}
                   className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full border border-slate-950"
-                  style={{ left: `${src.pct}%`, backgroundColor: src.color }}
+                  style={{ left: `${Math.max(2, Math.min(98, src.pct))}%`, backgroundColor: src.color }}
                 />
               ))}
 
-              {/* Sportsbook marker */}
+              {/* Sportsbook pin marker */}
               <div
-                className="absolute -top-5 -translate-x-1/2 flex flex-col items-center"
-                style={{ left: `${visualData.bookPct}%` }}
-              >
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-[10px] font-mono font-bold text-amber-200 whitespace-nowrap">
-                  Sportsbook {visualData.bookLabel}
-                </span>
-                <span className="w-0.5 h-2 bg-amber-400" />
-              </div>
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1 h-4 rounded-full bg-amber-400 shadow"
+                style={{ left: `${Math.max(2, Math.min(98, visualData.bookPct))}%` }}
+              />
 
-              {/* Model Fair marker */}
+              {/* Model Fair pin marker */}
               <div
-                className="absolute -bottom-5 -translate-x-1/2 flex flex-col items-center"
-                style={{ left: `${visualData.fairPct}%` }}
-              >
-                <span className="w-0.5 h-2 bg-sky-400" />
-                <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/60 text-[10px] font-mono font-bold text-sky-200 whitespace-nowrap">
-                  Our Line {visualData.fairLabel}
-                </span>
-              </div>
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1 h-4 rounded-full bg-sky-400 shadow"
+                style={{ left: `${Math.max(2, Math.min(98, visualData.fairPct))}%` }}
+              />
             </div>
           </div>
 
           {/* Independent source chips */}
           {visualData.sources.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
               <span className="inline-flex items-center gap-1 text-slate-400 font-semibold mr-0.5">
                 <Layers size={11} aria-hidden="true" />
                 Sources:

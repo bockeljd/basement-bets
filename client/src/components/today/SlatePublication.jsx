@@ -49,7 +49,7 @@ export default function SlatePublication({ day }) {
   const betWord = actionableCount === 1 ? 'bet' : 'bets';
   return (
     <div
-      className={`rounded-xl border p-3 text-sm text-slate-200 ${
+      className={`min-w-0 break-words rounded-xl border p-3 text-sm text-slate-200 ${
         isStale ? 'border-amber-500/45 bg-amber-950/20' : 'border-slate-700 bg-slate-900'
       }`}
       aria-live="polite"

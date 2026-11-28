@@ -98,6 +98,7 @@
 }
 
 body {
+  overflow-wrap: break-word;
   @apply text-slate-200 selection:bg-brand-blue/30;
 }
 

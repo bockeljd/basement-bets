@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCachedAnalysisResult,
   dedupeBoardGames,
+  explainPickPlainly,
   fetchWithRetry,
   getBetTimingGuidance,
   getConfidenceMeta,
@@ -588,5 +589,64 @@ describe('Today recommendations', () => {
       away_team: 'Texas Longhorns',
     };
     expect(lookupTopPickForGame(swappedBoardRow, mapped, mappedByKey)).toBe(mapped['action:ncaam:123']);
+  });
+
+  it('explains full-game and 1st-half spreads and totals in plain English', () => {
+    const fgSpread = explainPickPlainly(
+      {
+        bet_type: 'SPREAD',
+        selection: 'Purdue Fort Wayne Mastodons -3.5',
+        market_line: -3.5,
+        price: -104,
+      },
+      { home_team: 'Purdue Fort Wayne Mastodons', away_team: 'IU Indy Jaguars' }
+    );
+    expect(fgSpread.headline).toBe('Bet on Purdue Fort Wayne Mastodons to win by 4+ points');
+    expect(fgSpread.howItWins).toContain('wins by 4 or more points');
+    expect(fgSpread.shortRule).toBe('Must win by 4+ pts');
+
+    const fgTotal = explainPickPlainly(
+      {
+        bet_type: 'TOTAL',
+        selection: 'UNDER 144.5',
+        side: 'under',
+        market_line: 144.5,
+        price: -110,
+      },
+      { home_team: 'Colorado Buffaloes', away_team: 'Washington Huskies' }
+    );
+    expect(fgTotal.headline).toBe('Combined Score UNDER 144.5 points');
+    expect(fgTotal.howItWins).toContain('144 or fewer total points');
+    expect(fgTotal.shortRule).toBe('Needs 144 or fewer total pts');
+
+    const fhSpread = explainPickPlainly(
+      {
+        bet_type: 'SPREAD_1H',
+        selection: '1H Colorado Buffaloes +4.5',
+        market_line: 4.5,
+        price: -105,
+      },
+      { home_team: 'Washington Huskies', away_team: 'Colorado Buffaloes' }
+    );
+    expect(fhSpread.headline).toContain('1st Half:');
+    expect(fhSpread.headline).not.toContain('1H 1H');
+    expect(fhSpread.howItWins).toContain('1st Half:');
+    expect(fhSpread.howItWins).toContain('leads or trails at halftime by 4 points or fewer');
+    expect(fhSpread.shortRule).toBe('1st Half: Can trail at halftime by up to 4 pts');
+
+    const fhTotal = explainPickPlainly(
+      {
+        bet_type: 'TOTAL_1H',
+        selection: '1H OVER 66.5',
+        side: 'over',
+        market_line: 66.5,
+        price: -108,
+      },
+      { home_team: 'Duke Blue Devils', away_team: 'UNC Tar Heels' }
+    );
+    expect(fhTotal.headline).toBe('1st Half Combined Score OVER 66.5 points');
+    expect(fhTotal.howItWins).toContain('1st Half:');
+    expect(fhTotal.howItWins).toContain('67+ first-half points');
+    expect(fhTotal.shortRule).toBe('1st Half: Needs 67+ combined pts');
   });
 });

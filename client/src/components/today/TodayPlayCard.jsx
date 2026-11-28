@@ -20,7 +20,7 @@ import {
   getConfidenceMeta,
   getRecEv,
   normalizeMovementTag,
-  buildWhyPickReasons,
+  explainPickPlainly,
   getProjectedScore,
   buildVisualModelData,
   getLiveGameStatus,
@@ -107,6 +107,8 @@ const TodayPlayCard = ({
   const liveInfo = getLiveGameStatus(game, rec, context);
   const modelSignals = getModelSignalData(rec, context, null, game);
   const cardSignals = modelSignals.pills.slice(0, 2);
+  const plainBet = explainPickPlainly(rec, game);
+  const bookName = rec?.book || 'Consensus';
   const isBetWon = liveInfo.trendVerdict === 'WON';
   const isBetLost = liveInfo.trendVerdict === 'LOST';
   const isBetPush = liveInfo.trendVerdict === 'PUSH';
@@ -145,15 +147,26 @@ const TodayPlayCard = ({
         ? `${isSpreadType ? fmtSigned(rec.fair_line, 1) : Number(rec.fair_line).toFixed(1)}`
         : '—';
 
+  const heroBoxCls = isBetLost
+    ? 'border-rose-500/35 bg-gradient-to-br from-rose-950/35 via-slate-950/85 to-slate-950/95'
+    : isSmartRisk && !isBetSettled
+      ? 'border-indigo-400/40 bg-gradient-to-br from-indigo-950/40 via-slate-950/85 to-slate-950/95'
+      : 'border-emerald-500/35 bg-gradient-to-br from-emerald-950/35 via-slate-950/85 to-slate-950/95';
+  const heroLabelCls = isBetLost
+    ? 'text-rose-300'
+    : isSmartRisk && !isBetSettled
+      ? 'text-indigo-200'
+      : 'text-emerald-300';
+
   return (
     <article
       className={`today-play-card rounded-2xl p-4 shadow-lg flex flex-col gap-3 transition-colors ${cardSurfaceCls}`}
       aria-label={`Top play ${rank}: ${pickLabel}`}
     >
       {/* Header row */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+      <div className="space-y-1.5 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 font-extrabold">
               #{rank}
             </span>
@@ -187,30 +200,61 @@ const TodayPlayCard = ({
               </span>
             )}
           </div>
-          <h3 className="mt-1 text-base font-bold text-white leading-snug truncate">
-            {pickLabel}{' '}
-            {rec?.price != null && (
-              <span className="font-mono text-sm font-semibold text-emerald-300">({fmtOdds(rec.price)})</span>
+
+          <span className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold tracking-wide ${conf.badgeCls}`}>
+            {isSmartRisk ? `${confTitle} · ${sizeInfo?.unitsLabel || '0.5u'}` : `${confTitle}${conf.score !== null ? ` · ${conf.score}` : ''}`}
+          </span>
+        </div>
+
+        <p className="text-xs font-medium text-slate-300 leading-snug break-words">
+          {game?.away_team} {game?.neutral_site ? 'vs' : '@'} {game?.home_team}
+        </p>
+
+        {analyzedAt && (
+          <div className="text-[11px] text-slate-400 leading-snug break-words">
+            <p>
+              Updated {fmtTimeEt(analyzedAt)} ET
+              {game?.start_time && <> · Locks {fmtTimeEt(new Date(new Date(game.start_time).getTime() - 1800000))} ET</>}
+            </p>
+            {rec?.signals?.referees?.officials?.length > 0 && (
+              <p>Referees: {rec.signals.referees.officials.join(', ')}</p>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* Prominent full-width Bet Callout box */}
+      <div className={`rounded-xl border px-3.5 py-3 space-y-1.5 min-w-0 ${heroBoxCls}`}>
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <span className={`text-[10px] font-extrabold uppercase tracking-wider ${heroLabelCls}`}>
+            THE BET · {marketLabel}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="bg-slate-900/90 border border-slate-700/80 text-slate-200 font-semibold px-2 py-0.5 rounded-md">
+              {bookName}
+            </span>
+            <span className="bg-indigo-500/15 border border-indigo-400/35 text-indigo-200 font-mono font-bold px-2 py-0.5 rounded-md">
+              Bet {sizeInfo?.unitsLabel || sizeText}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <h3 className="today-play-bet-heading text-lg font-extrabold text-white leading-snug">
+            {pickLabel}
           </h3>
-          <p className="text-xs text-slate-400 truncate">
-            {game?.away_team} {game?.neutral_site ? 'vs' : '@'} {game?.home_team}
-          </p>
-          {analyzedAt && (
-            <div className="mt-1 text-xs text-slate-400">
-              <p>Updated {fmtTimeEt(analyzedAt)} ET
-                {game?.start_time && <> · Locks {fmtTimeEt(new Date(new Date(game.start_time).getTime() - 1800000))} ET</>}
-              </p>
-              {rec?.signals?.referees?.officials?.length > 0 && (
-                <p>Referees: {rec.signals.referees.officials.join(', ')}</p>
-              )}
-            </div>
+          {rec?.price != null && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/35 font-mono text-sm font-extrabold text-emerald-200">
+              {fmtOdds(rec.price)}
+            </span>
           )}
         </div>
 
-        <span className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold tracking-wide shrink-0 ${conf.badgeCls}`}>
-          {isSmartRisk ? `${confTitle} · ${sizeInfo?.unitsLabel || '0.5u'}` : `${confTitle}${conf.score !== null ? ` · ${conf.score}` : ''}`}
-        </span>
+        {(plainBet?.howItWins || plainBet?.shortRule) && (
+          <p className="today-play-body text-xs text-slate-200 leading-snug">
+            {plainBet.howItWins || plainBet.shortRule}
+          </p>
+        )}
       </div>
 
       {/* Live / Final In-Game Score, Pace & Win/Loss Trend Tracker */}
@@ -341,21 +385,21 @@ const TodayPlayCard = ({
       <div className="today-play-metrics">
         <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 px-3 py-2 min-w-0">
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sportsbook vs. Our Line</div>
-          <div className="mt-0.5 text-sm font-mono font-bold text-white truncate">
+          <div className="mt-0.5 text-sm font-mono font-bold text-white leading-snug break-words">
             {marketDisplay} <span className="text-slate-500">→</span>{' '}
             <span className="text-sky-300">{fairDisplay}</span>
           </div>
-          <div className="text-[11px] text-slate-400 truncate">
-            {rec?.edge_points != null ? `${Math.abs(Number(rec.edge_points)).toFixed(1)}-pt cushion` : 'Fair line'} · {rec?.book || 'Consensus'}
+          <div className="text-[11px] text-slate-400 leading-snug break-words">
+            {rec?.edge_points != null ? `${Math.abs(Number(rec.edge_points)).toFixed(1)}-pt cushion` : 'Fair line'} · {bookName}
           </div>
         </div>
 
         <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 px-3 py-2 min-w-0">
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Win Chance &amp; Size</div>
-          <div className="mt-0.5 text-sm font-mono font-bold text-emerald-300 truncate">
+          <div className="mt-0.5 text-sm font-mono font-bold text-emerald-300 leading-snug break-words">
             {winProb != null ? `${fmtPct(winProb, 1)} to win` : evDecimal !== null ? `+${(evDecimal * 100).toFixed(1)}% edge` : '—'}
           </div>
-          <div className="text-[11px] text-indigo-200 truncate" title={sizeInfo?.tierLabel || 'Suggested stake'}>
+          <div className="text-[11px] text-indigo-200 leading-snug break-words" title={sizeInfo?.tierLabel || 'Suggested stake'}>
             Bet {sizeText}
             {evDecimal !== null ? ` · +${(evDecimal * 100).toFixed(1)}% edge` : ''}
           </div>
@@ -363,10 +407,10 @@ const TodayPlayCard = ({
 
         <div className="rounded-xl bg-slate-950/75 border border-slate-800/90 px-3 py-2 min-w-0">
           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Projected Score</div>
-          <div className="mt-0.5 text-sm font-mono font-bold text-sky-200 truncate">
+          <div className="mt-0.5 text-sm font-mono font-bold text-sky-200 leading-snug break-words">
             {projectedScore ? projectedScore.shortText : '—'}
           </div>
-          <div className="text-[11px] text-slate-400 truncate">
+          <div className="text-[11px] text-slate-400 leading-snug break-words">
             {projectedScore
               ? projectedScore.margin === 0
                 ? 'Projected toss-up'
@@ -418,12 +462,12 @@ const TodayPlayCard = ({
       )}
 
       {/* Footer actions */}
-      <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-800/80">
+      <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2 pt-2 border-t border-slate-800/80">
         <button
           type="button"
           onClick={() => onOpenDetails(game)}
           aria-label={`Details for ${matchupLabel}`}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 transition cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 transition cursor-pointer"
         >
           <BarChart2 size={13} aria-hidden="true" />
           <span>Details</span>
@@ -439,13 +483,13 @@ const TodayPlayCard = ({
               pick: rec?.selection || rec?.pick,
               line: rec?.market_line,
               odds: rec?.price,
-              book: rec?.book || 'Consensus',
+              book: bookName,
               units: sizeInfo?.units,
               stake: sizeInfo?.dollarStake,
             })
           }
           aria-label={`Add Bet ${pickLabel}`}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 transition cursor-pointer"
+          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 transition cursor-pointer"
         >
           <PlusCircle size={13} aria-hidden="true" />
           <span>Add Bet</span>

@@ -3,6 +3,18 @@
 
 .today-play-card {
   container-type: inline-size;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.today-play-bet-heading {
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+.today-play-body {
+  text-wrap: pretty;
+  overflow-wrap: break-word;
 }
 
 .today-play-metrics {
@@ -11,9 +23,17 @@
   gap: 0.5rem;
 }
 
-@container (min-width: 420px) {
+@container (min-width: 520px) {
   .today-play-metrics {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (pointer: coarse) {
+  .today-tablist [role="tab"],
+  .today-play-card button {
+    min-block-size: 44px;
+    min-inline-size: 44px;
   }
 }
 

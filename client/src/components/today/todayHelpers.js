@@ -709,9 +709,16 @@ export const getProjectedScore = (game, analysis, rec) => {
  */
 export const explainPickPlainly = (rec, game) => {
   if (!rec) return null;
-  const betTypeRaw = String(rec.bet_type || rec.market || '').toUpperCase();
-  const isTotal = betTypeRaw === 'TOTAL' || /\b(OVER|UNDER)\b/i.test(String(rec.selection || ''));
-  const isMl = betTypeRaw === 'ML' || betTypeRaw === 'MONEYLINE';
+  const betTypeRaw = String(rec.bet_type || rec.market_type || rec.market || '').toUpperCase();
+  const isFirstHalf =
+    betTypeRaw === 'TOTAL_1H' ||
+    betTypeRaw === 'SPREAD_1H' ||
+    /\b1H\b/i.test(String(rec.selection || ''));
+  const isTotal =
+    betTypeRaw === 'TOTAL' ||
+    betTypeRaw === 'TOTAL_1H' ||
+    /\b(OVER|UNDER)\b/i.test(String(rec.selection || ''));
+  const isMl = betTypeRaw === 'ML' || betTypeRaw === 'MONEYLINE' || betTypeRaw === 'H2H';
   const betType = isTotal ? 'TOTAL' : isMl ? 'ML' : 'SPREAD';
 
   const parsed = extractTeamAndLineFromSelection(rec.selection || rec.pick, game?.home_team || 'Team');
@@ -727,48 +734,91 @@ export const explainPickPlainly = (rec, game) => {
   if (betType === 'SPREAD' && line != null) {
     const absLine = Math.abs(line);
     const isWhole = Number.isInteger(absLine);
-    const team = parsed.team;
+    const team = isFirstHalf ? parsed.team.replace(/^1H\s+/i, '').replace(/\s+1H$/i, '').trim() : parsed.team;
     if (line > 0) {
       const loseUpTo = isWhole ? absLine - 1 : Math.floor(absLine);
-      headline = `Bet on ${team} with a +${absLine}-point head start`;
-      howItWins = isWhole
-        ? `Wins if ${team} wins OR loses by ${loseUpTo} points or fewer (losing by exactly ${absLine} is a tie/refund).`
-        : `Wins if ${team} wins OR loses by ${loseUpTo} points or fewer.`;
-      lineTranslation = `+${absLine} means ${team} is the underdog getting ${absLine} bonus points added to their final score.`;
-      shortRule = `Can lose by up to ${loseUpTo} pts`;
+      if (isFirstHalf) {
+        headline = `1st Half: Bet on ${team} with a +${absLine}-point head start`;
+        howItWins = isWhole
+          ? `1st Half: Wins if ${team} leads or trails at halftime by ${loseUpTo} points or fewer (trailing by exactly ${absLine} is a tie/refund).`
+          : `1st Half: Wins if ${team} leads or trails at halftime by ${loseUpTo} points or fewer.`;
+        lineTranslation = `1st Half +${absLine} means ${team} gets ${absLine} bonus points added to their halftime score.`;
+        shortRule = `1st Half: Can trail at halftime by up to ${loseUpTo} pts`;
+      } else {
+        headline = `Bet on ${team} with a +${absLine}-point head start`;
+        howItWins = isWhole
+          ? `Wins if ${team} wins OR loses by ${loseUpTo} points or fewer (losing by exactly ${absLine} is a tie/refund).`
+          : `Wins if ${team} wins OR loses by ${loseUpTo} points or fewer.`;
+        lineTranslation = `+${absLine} means ${team} is the underdog getting ${absLine} bonus points added to their final score.`;
+        shortRule = `Can lose by up to ${loseUpTo} pts`;
+      }
     } else if (line < 0) {
       const winBy = isWhole ? absLine + 1 : Math.floor(absLine) + 1;
-      headline = `Bet on ${team} to win by ${winBy}+ points`;
-      howItWins = isWhole
-        ? `Wins if ${team} wins by ${winBy} or more points (winning by exactly ${absLine} is a tie/refund).`
-        : `Wins if ${team} wins by ${winBy} or more points.`;
-      lineTranslation = `${line} means ${team} is the favorite and must win by more than ${absLine} points.`;
-      shortRule = `Must win by ${winBy}+ pts`;
+      if (isFirstHalf) {
+        headline = `1st Half: Bet on ${team} to lead at halftime by ${winBy}+ points`;
+        howItWins = isWhole
+          ? `1st Half: Wins if ${team} leads at halftime by ${winBy} or more points (leading by exactly ${absLine} is a tie/refund).`
+          : `1st Half: Wins if ${team} leads at halftime by ${winBy} or more points.`;
+        lineTranslation = `1st Half ${line} means ${team} must lead at halftime by more than ${absLine} points.`;
+        shortRule = `1st Half: Must lead at halftime by ${winBy}+ pts`;
+      } else {
+        headline = `Bet on ${team} to win by ${winBy}+ points`;
+        howItWins = isWhole
+          ? `Wins if ${team} wins by ${winBy} or more points (winning by exactly ${absLine} is a tie/refund).`
+          : `Wins if ${team} wins by ${winBy} or more points.`;
+        lineTranslation = `${line} means ${team} is the favorite and must win by more than ${absLine} points.`;
+        shortRule = `Must win by ${winBy}+ pts`;
+      }
     } else {
-      headline = `Bet on ${team} to win (Pick'em)`;
-      howItWins = `Wins if ${team} outscores their opponent (no point handicap).`;
-      lineTranslation = `0 (Pick'em) means both teams start even — just pick the game winner.`;
-      shortRule = `Must win outright`;
+      if (isFirstHalf) {
+        headline = `1st Half: Bet on ${team} to lead at halftime (Pick'em)`;
+        howItWins = `1st Half: Wins if ${team} leads at halftime (no point handicap).`;
+        lineTranslation = `1st Half 0 (Pick'em) means both teams start even — ${team} just needs the halftime lead.`;
+        shortRule = `1st Half: Must lead at halftime`;
+      } else {
+        headline = `Bet on ${team} to win (Pick'em)`;
+        howItWins = `Wins if ${team} outscores their opponent (no point handicap).`;
+        lineTranslation = `0 (Pick'em) means both teams start even — just pick the game winner.`;
+        shortRule = `Must win outright`;
+      }
     }
   } else if (betType === 'TOTAL' && line != null) {
     const isOver = /OVER|^O\b/i.test(String(rec.selection || rec.side || ''));
     const isWhole = Number.isInteger(line);
     if (isOver) {
       const needPts = Math.floor(line) + 1;
-      headline = `Combined Score OVER ${line} points`;
-      howItWins = isWhole
-        ? `Wins if both teams combine for ${needPts}+ total points (exactly ${line} is a tie/refund).`
-        : `Wins if both teams combine for ${needPts}+ total points.`;
-      lineTranslation = `Add both teams' final scores together — you want a higher-scoring game (${needPts}+ combined pts).`;
-      shortRule = `Needs ${needPts}+ combined pts`;
+      if (isFirstHalf) {
+        headline = `1st Half Combined Score OVER ${line} points`;
+        howItWins = isWhole
+          ? `1st Half: Wins if both teams combine for ${needPts}+ first-half points (exactly ${line} is a tie/refund).`
+          : `1st Half: Wins if both teams combine for ${needPts}+ first-half points.`;
+        lineTranslation = `Add both teams' 1st-half scores together — you want ${needPts}+ combined pts before halftime.`;
+        shortRule = `1st Half: Needs ${needPts}+ combined pts`;
+      } else {
+        headline = `Combined Score OVER ${line} points`;
+        howItWins = isWhole
+          ? `Wins if both teams combine for ${needPts}+ total points (exactly ${line} is a tie/refund).`
+          : `Wins if both teams combine for ${needPts}+ total points.`;
+        lineTranslation = `Add both teams' final scores together — you want a higher-scoring game (${needPts}+ combined pts).`;
+        shortRule = `Needs ${needPts}+ combined pts`;
+      }
     } else {
       const maxPts = isWhole ? line - 1 : Math.ceil(line) - 1;
-      headline = `Combined Score UNDER ${line} points`;
-      howItWins = isWhole
-        ? `Wins if both teams combine for ${maxPts} or fewer total points (exactly ${line} is a tie/refund).`
-        : `Wins if both teams combine for ${maxPts} or fewer total points.`;
-      lineTranslation = `Add both teams' final scores together — you want a lower-scoring game (${maxPts} or fewer combined pts).`;
-      shortRule = `Needs ${maxPts} or fewer total pts`;
+      if (isFirstHalf) {
+        headline = `1st Half Combined Score UNDER ${line} points`;
+        howItWins = isWhole
+          ? `1st Half: Wins if both teams combine for ${maxPts} or fewer first-half points (exactly ${line} is a tie/refund).`
+          : `1st Half: Wins if both teams combine for ${maxPts} or fewer first-half points.`;
+        lineTranslation = `Add both teams' 1st-half scores together — you want ${maxPts} or fewer combined pts before halftime.`;
+        shortRule = `1st Half: Needs ${maxPts} or fewer pts`;
+      } else {
+        headline = `Combined Score UNDER ${line} points`;
+        howItWins = isWhole
+          ? `Wins if both teams combine for ${maxPts} or fewer total points (exactly ${line} is a tie/refund).`
+          : `Wins if both teams combine for ${maxPts} or fewer total points.`;
+        lineTranslation = `Add both teams' final scores together — you want a lower-scoring game (${maxPts} or fewer combined pts).`;
+        shortRule = `Needs ${maxPts} or fewer total pts`;
+      }
     }
   } else if (betType === 'ML') {
     const team = parsed.team.replace(/\s*\b(ML|Moneyline)\b/i, '').trim();

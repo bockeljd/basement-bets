@@ -544,8 +544,8 @@ function App() {
 
     return (
         <ErrorBoundary>
-            <div className="min-h-screen bg-slate-950 text-white p-4 md:p-8 font-sans selection:bg-brand-blue/30">
-                <div className="max-w-7xl mx-auto">
+            <div className="min-h-screen bg-slate-950 text-white p-3 sm:p-4 md:p-8 font-sans selection:bg-brand-blue/30">
+                <div className="max-w-7xl mx-auto min-w-0">
                     {sbImportBanner && (
                         <div
                             role="status"
@@ -569,18 +569,18 @@ function App() {
                         </div>
                     )}
                     {/* Header */}
-                    <header className="mb-6 md:mb-8 flex flex-col md:flex-row md:justify-between md:items-center gap-4">
+                    <header className="mb-6 md:mb-8 flex flex-col md:flex-row md:justify-between md:items-center gap-4 min-w-0">
                         <div>
-                            <div className="flex items-center gap-4">
-                                <LogoIcon className="h-16 md:h-20 w-auto" />
-                                <h1 className="text-3xl md:text-4xl font-semibold tracking-tight leading-none text-gradient from-blue-400 to-green-400">
+                            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                                <LogoIcon className="h-11 sm:h-16 md:h-20 w-auto shrink-0" />
+                                <h1 className="text-2xl sm:text-3xl md:text-4xl font-semibold tracking-tight leading-none text-gradient from-blue-400 to-green-400">
                                     Basement Bets
                                 </h1>
                             </div>
                         </div>
-                        <div className="flex flex-wrap gap-2 items-center">
+                        <div className="flex flex-wrap gap-2 items-center min-w-0">
                             {/* Primary nav (segmented control) */}
-                            <div className="inline-flex gap-1 p-1 rounded-2xl bg-slate-900/40 border border-slate-700/40">
+                            <div className="inline-flex flex-wrap max-w-full gap-1 p-1 rounded-2xl bg-slate-900/40 border border-slate-700/40">
                                 <button
                                     onClick={() => setPage('today')}
                                     className={`px-3 md:px-4 py-2 rounded-xl flex items-center gap-2 text-sm font-semibold transition ${page === 'today' ? 'bg-slate-800/70 text-slate-100 shadow-sm ring-1 ring-white/10' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'}`}

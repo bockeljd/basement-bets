@@ -69,7 +69,7 @@ function ComboCard({ c, color = 'amber', bankroll = null, onAddBet = null }) {
   return (
     <div className={`relative overflow-hidden p-4 rounded-xl shadow-lg flex flex-col gap-3 transition-colors ${surface.cardCls}`}>
       {/* Header row */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800/60 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/60 pb-3">
         <div className="flex items-baseline gap-2 flex-wrap">
           <span className="text-2xl font-black text-white">{fmtOdds(c?.american_odds)}</span>
           <span className="text-xs font-bold text-slate-500">Parlay Odds</span>
@@ -135,12 +135,12 @@ function ComboCard({ c, color = 'amber', bankroll = null, onAddBet = null }) {
           return (
             <div
               key={li}
-              className={`flex items-start justify-between gap-3 ${legSurface.outcome ? `${legSurface.stripeCls} pl-2` : ''}`}
+              className={`flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5 sm:gap-3 ${legSurface.outcome ? `${legSurface.stripeCls} pl-2` : ''}`}
             >
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[10px] text-slate-500 font-bold uppercase">{fmtTime(leg.start_time)}</span>
-                  <span className="text-xs text-slate-400 font-medium">{leg.matchup}</span>
+                  <span className="text-xs text-slate-400 font-medium break-words">{leg.matchup}</span>
                   {leg.home_spread != null && (
                     <span className="text-[9px] font-mono font-bold text-sky-300 bg-sky-500/10 border border-sky-400/25 px-1.5 py-0.5 rounded-full">
                       Home Spread {Number(leg.home_spread) > 0 ? `+${Number(leg.home_spread).toFixed(1)}` : Number(leg.home_spread).toFixed(1)}
@@ -162,12 +162,12 @@ function ComboCard({ c, color = 'amber', bankroll = null, onAddBet = null }) {
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   {Number.isFinite(legEv) && <span className="text-xs text-slate-400">{(legEv * 100).toFixed(1)}% EV</span>}
-                  <span className={`text-sm font-bold leading-tight ${lWon ? 'text-emerald-300' : lLoss ? 'text-rose-300' : 'text-slate-200'}`}>{leg.team_pick}</span>
+                  <span className={`text-sm font-bold leading-snug break-words ${lWon ? 'text-emerald-300' : lLoss ? 'text-rose-300' : 'text-slate-200'}`}>{leg.team_pick}</span>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
                 {legTimingUi && (
                   <span
                     title={leg.bet_timing.reason || leg.bet_timing.label}

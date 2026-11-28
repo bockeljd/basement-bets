@@ -1039,7 +1039,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
             })}
           </div>
 
-          <div className="flex items-center rounded-xl bg-slate-900 border border-slate-700 p-0.5 min-h-[36px]">
+          <div className="flex items-center min-w-0 max-w-full rounded-xl bg-slate-900 border border-slate-700 p-0.5 min-h-[36px]">
             <button
               type="button"
               aria-label="Previous day"
@@ -1051,14 +1051,14 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
             <label htmlFor="today-date-picker" className="sr-only">
               Select date
             </label>
-            <div className="relative flex items-center px-1">
-              <Calendar size={13} className="text-slate-400 mr-1.5 pointer-events-none" aria-hidden="true" />
+            <div className="relative flex items-center px-1 min-w-0">
+              <Calendar size={13} className="text-slate-400 mr-1.5 pointer-events-none shrink-0" aria-hidden="true" />
               <input
                 id="today-date-picker"
                 type="date"
                 value={selectedDate}
                 onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-                className="bg-transparent text-xs font-mono font-semibold text-slate-100 focus:outline-none"
+                className="bg-transparent text-xs font-mono font-semibold text-slate-100 focus:outline-none min-w-0 max-w-[132px] sm:max-w-none"
               />
             </div>
             <button
@@ -1426,10 +1426,10 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                   return (
                     <article
                       key={id}
-                      className={`rounded-2xl p-4 flex flex-col justify-between gap-3 transition-colors ${leanSurface.cardCls}`}
+                      className={`min-w-0 rounded-2xl p-4 flex flex-col justify-between gap-3 transition-colors ${leanSurface.cardCls}`}
                     >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
                           {liveInfo.isLive ? (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 font-bold text-[10px]">
                               <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
@@ -1453,7 +1453,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                                   : 'Close Call'}
                           </span>
                         </div>
-                        <div className="text-xs font-semibold text-slate-200 truncate">
+                        <div className="text-xs font-semibold text-slate-200 leading-snug break-words">
                           {game.away_team} @ {game.home_team}
                         </div>
                         {(liveInfo.isLive || liveInfo.isFinal || isLeanSettled) && leanCoverDisplay && (
@@ -1479,23 +1479,28 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                           </div>
                         )}
                         {projScore && (
-                          <div className="text-[11px] text-sky-300 font-medium truncate">
+                          <div className="text-[11px] text-sky-300 font-medium leading-snug break-words">
                             Projected Final: {projScore.text}
                           </div>
                         )}
-                        <div className="flex items-baseline justify-between gap-2 pt-0.5">
-                          <span className="text-sm font-bold text-white truncate">
-                            {lean.selection}
-                          </span>
-                          <span className="text-xs font-mono font-bold text-indigo-300 shrink-0">
-                            {lean.edge_points != null ? `${Math.abs(Number(lean.edge_points)).toFixed(1)} pt gap` : ''}{' '}
-                            {lean.ev_pct != null ? `(${fmtSigned(lean.ev_pct, 1)}%)` : ''}
-                          </span>
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2">
-                          <span>Sportsbook: {lean.market_line != null ? lean.market_line : '—'} ({fmtOdds(lean.price)})</span>
-                          <span>·</span>
-                          <span className="text-indigo-300">Our Line: {lean.fair_line != null ? lean.fair_line : '—'}</span>
+                        <div className="rounded-xl border border-indigo-500/25 bg-slate-950/75 px-3 py-2 space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                            <span className="text-sm font-bold text-white leading-snug break-words">
+                              {lean.selection}{' '}
+                              {lean.price != null && (
+                                <span className="font-mono text-xs text-emerald-300">({fmtOdds(lean.price)})</span>
+                              )}
+                            </span>
+                            <span className="text-xs font-mono font-bold text-indigo-300">
+                              {lean.edge_points != null ? `${Math.abs(Number(lean.edge_points)).toFixed(1)} pt gap` : ''}{' '}
+                              {lean.ev_pct != null ? `(${fmtSigned(lean.ev_pct, 1)}%)` : ''}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2">
+                            <span>Sportsbook: {lean.market_line != null ? lean.market_line : '—'} ({fmtOdds(lean.price)})</span>
+                            <span>·</span>
+                            <span className="text-indigo-300">Our Line: {lean.fair_line != null ? lean.fair_line : '—'}</span>
+                          </div>
                         </div>
                         {!liveInfo.isLive && !liveInfo.isFinal && !isLeanSettled && (() => {
                           const mkt = Number(lean.market_line);
@@ -1525,12 +1530,12 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                      <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2 pt-2 border-t border-slate-800/80">
                         <button
                           type="button"
                           onClick={() => handleOpenGameDetails(game)}
                           aria-label={`Details for ${game.away_team} at ${game.home_team}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer"
                         >
                           <BarChart2 size={12} aria-hidden="true" />
                           <span>Details</span>
@@ -1550,7 +1555,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                               })
                             }
                             aria-label={`Add Bet ${lean.selection}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
+                            className="inline-flex items-center justify-center gap-1 min-h-[44px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
                           >
                             <PlusCircle size={12} aria-hidden="true" />
                             <span>Add Bet</span>
