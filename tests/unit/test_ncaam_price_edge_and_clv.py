@@ -132,3 +132,58 @@ def test_edge_clv_diagnostics_endpoint():
     assert resp.status_code == 200
     assert resp.json()["odds_coverage"]["completed_games"] == 500
     mock_fn.assert_called_once_with(days=45, limit_games=250)
+
+
+def test_ev_observations_clv_uppercase_sides_lookup():
+    from datetime import datetime, timezone
+    from src.services.ncaam_price_edge_backtest import run_price_edge_and_clv_report
+
+    tip_dt = datetime(2026, 11, 25, 23, 0, tzinfo=timezone.utc)
+    games_rows = [{
+        "id": "action:ncaam:777001",
+        "home_team": "Home Team",
+        "away_team": "Away Team",
+        "start_time": tip_dt,
+        "home_score": 72,
+        "away_score": 70,
+        "home_score_1h": 35,
+        "away_score_1h": 34,
+    }]
+    ev_obs_rows = [{
+        "event_id": "action:ncaam:777001",
+        "model_version": "2.5.0-topdown-spread-guard",
+        "market": "SPREAD",
+        "side": "away",
+        "cohort": "play",
+        "book": "DraftKings",
+        "line": 5.5,
+        "price": -110,
+        "ev": 0.03,
+        "ev_cutoff": 0.02,
+        "win_prob": 0.54,
+        "observed_at": tip_dt,
+        "tip_at": tip_dt,
+        "lock_quotes": None,
+        "close_quotes": {"book": "Pinnacle", "sides": {"AWAY": {"line": 4.0, "price": -110}}},
+        "home_score": 72,
+        "away_score": 70,
+        "home_score_1h": 35,
+        "away_score_1h": 34,
+    }]
+    query_results = [games_rows, [], [], ev_obs_rows, []]
+
+    def fake_exec(_conn, _sql, _params=None):
+        res = MagicMock()
+        res.fetchall.return_value = query_results.pop(0) if query_results else []
+        return res
+
+    mock_ctx = MagicMock()
+    mock_ctx.__enter__.return_value = MagicMock()
+    with patch("src.database.get_db_connection", return_value=mock_ctx), \
+         patch("src.database._exec", side_effect=fake_exec):
+        report = run_price_edge_and_clv_report(days=60, limit_games=100)
+
+    ev_clv = report["ev_observations_clv"]["ALL"]
+    assert ev_clv["n_obs"] == 1
+    assert ev_clv["n_close"] == 1
+    assert ev_clv["mean_clv_pts"] == 1.5

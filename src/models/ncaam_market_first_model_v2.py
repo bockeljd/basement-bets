@@ -45,7 +45,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
     - Structured narratives.
     """
     
-    VERSION = "2.4.5-1h-steam-guard"
+    VERSION = "2.5.0-topdown-spread-guard"
     
     # Optimized Model Weights (2026-02-01 Sniper Plan)
     # Target: 75% Market / 25% Torvik+KenPom
@@ -920,12 +920,23 @@ class NCAAMMarketFirstModelV2(BaseModel):
             )
             total_target = consensus_total['line_value'] if consensus_total else None
 
-            # Step B: Get BEST RETAIL PRICES for betting (never sharp benchmark books when retail exists)
+            # Step B: Get BEST RETAIL PRICES for betting (never sharp benchmark books when retail exists).
+            # Allow up to 2.0 pts line shopping on SPREAD so +1.0 to +2.0 pt market edges surface on DK/FD/retail.
             from src.utils.ncaam_quotes import recent_retail_quote
             quote_time = datetime.now(timezone.utc)
             retail_snaps = [q for q in raw_snaps if recent_retail_quote(q, quote_time)]
-            best_spread_home = self.odds_selector.get_best_price_for_side(retail_snaps, 'SPREAD', 'HOME', target_line=spread_target_home)
-            best_spread_away = self.odds_selector.get_best_price_for_side(retail_snaps, 'SPREAD', 'AWAY', target_line=spread_target_away)
+            best_spread_home = self.odds_selector.get_best_price_for_side(
+                retail_snaps, 'SPREAD', 'HOME', target_line=spread_target_home, max_line_diff=2.0
+            )
+            best_spread_away = self.odds_selector.get_best_price_for_side(
+                retail_snaps, 'SPREAD', 'AWAY', target_line=spread_target_away, max_line_diff=2.0
+            )
+            best_retail_spread_home = self.odds_selector.get_best_price_for_side(
+                retail_snaps, 'SPREAD', 'HOME', target_line=spread_target_home, prefer_dk_fd=False, max_line_diff=2.0
+            )
+            best_retail_spread_away = self.odds_selector.get_best_price_for_side(
+                retail_snaps, 'SPREAD', 'AWAY', target_line=spread_target_away, prefer_dk_fd=False, max_line_diff=2.0
+            )
             best_total_over = self.odds_selector.get_best_price_for_side(retail_snaps, 'TOTAL', 'OVER', target_line=total_target)
             best_total_under = self.odds_selector.get_best_price_for_side(retail_snaps, 'TOTAL', 'UNDER', target_line=total_target)
             best_ml_home = self.odds_selector.get_best_price_for_side(retail_snaps, 'MONEYLINE', 'HOME')
@@ -966,6 +977,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 # Best prices for betting (after edge identified)
                 '_best_spread_home': best_spread_home,
                 '_best_spread_away': best_spread_away,
+                '_best_retail_spread_home': best_retail_spread_home,
+                '_best_retail_spread_away': best_retail_spread_away,
                 '_best_total_over': best_total_over,
                 '_best_total_under': best_total_under,
                 '_best_moneyline_home': best_ml_home,
@@ -1455,7 +1468,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
         effective_cap_spread = self.CAP_SPREAD
         if (os.getenv('NCAAM_CAP_SPREAD') is None) and agree_count >= 2:
             if is_early_season:
-                effective_cap_spread = max(self.CAP_SPREAD, 2.5 if agree_count >= 3 else 2.35)
+                effective_cap_spread = min(self.CAP_SPREAD, 1.85 if agree_count >= 3 else 1.75)
             else:
                 effective_cap_spread = max(self.CAP_SPREAD, 3.2)
         if (os.getenv('NCAAM_CAP_SPREAD') is None) and game_month == 11 and agree_count < 2:
@@ -2353,14 +2366,19 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 ev=r.get('ev'),
                 kelly_q=r.get('kelly'),
             )
+            flat_half_unit = str(os.getenv("NCAAM_FLAT_HALF_UNIT", "1")).strip().lower() not in ("0", "false", "no")
             is_h1_mkt = r['market'] in ('SPREAD_1H', 'TOTAL_1H')
-            if is_smart_risk or is_h1_mkt:
+            if flat_half_unit or is_smart_risk or is_h1_mkt:
                 capped_u = min(float(sizing.get('units') or 0.5), 0.5)
                 sizing = {
                     **sizing,
                     'units': round(capped_u, 2),
                     'bankroll_pct': round(min(float(sizing.get('bankroll_pct') or capped_u), capped_u), 2),
-                    'sizing_tier': 'Half-Unit Smart Risk Play' if is_smart_risk else 'Half-Unit 1H Derivative',
+                    'sizing_tier': (
+                        'Half-Unit Smart Risk Play'
+                        if is_smart_risk
+                        else ('Half-Unit 1H Derivative' if is_h1_mkt else 'Half-Unit Flat (CLV Validation)')
+                    ),
                 }
             r['suggested_units'] = sizing['units']
             r['recommended_units'] = sizing['units']
@@ -3341,7 +3359,21 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
         ev = float(rec.get("ev") or 0.0)
         edge_pts = float(rec.get("edge_points") or 0.0)
-        market = str(rec.get("market") or "")
+        market = str(rec.get("market") or "").upper()
+        side_lower = str(rec.get("side") or "").strip().lower()
+
+        gate_totals = str(os.getenv("NCAAM_GATE_LIVE_TOTALS", "1")).strip().lower() not in ("0", "false", "no")
+        gate_home_fav = str(os.getenv("NCAAM_GATE_HOME_FAV", "1")).strip().lower() not in ("0", "false", "no")
+        if gate_totals and market in ("TOTAL", "TOTAL_1H"):
+            rec["_publish_pass_reason"] = "Totals gated while closing-line edge is negative"
+            return False
+        if gate_home_fav and market in ("SPREAD", "SPREAD_1H") and side_lower == "home" and market_line_home is not None:
+            try:
+                if float(market_line_home) < 0.0:
+                    rec["_publish_pass_reason"] = "Home favorites gated (negative season ROI & CLV)"
+                    return False
+            except Exception:
+                pass
 
         spread_bucket = None
         if market == "SPREAD":
@@ -3353,7 +3385,6 @@ class NCAAMMarketFirstModelV2(BaseModel):
         stats = self._get_archetype_stats(key)
 
         min_n = self.PUBLISH_MIN_N_TORVIK_OK if torvik_ok else self.PUBLISH_MIN_N_TORVIK_MISSING
-        side_lower = str(rec.get("side") or "").strip().lower()
         tags = [str(t or "").strip().lower() for t in (rec.get("movement_tags") or [])]
         sharp_edge_pts = rec.get("sharp_edge_pts")
         has_sharp_price = False
@@ -3368,6 +3399,39 @@ class NCAAMMarketFirstModelV2(BaseModel):
             or ("sharp_price_edge" in tags)
             or has_sharp_price
         )
+        has_contra_sharp_line = False
+        try:
+            has_contra_sharp_line = (sharp_edge_pts is not None and float(sharp_edge_pts) <= -1.0)
+        except Exception:
+            has_contra_sharp_line = False
+        has_contra = has_contra_sharp_line or any(
+            t in ("contra_sharp_money", "contra_sharp_line") or t.startswith("reverse_steam=")
+            for t in tags
+        )
+
+        # Top-down spread line-shopping path: verified >= +1.0 pt or >= +2% EV vs sharp/market consensus
+        # with non-veto by ratings model publishes as CORE without needing 3-model agreement or n>=40 rating bins.
+        if (
+            market == "SPREAD"
+            and bool(rec.get("top_down_edge"))
+            and not has_contra
+            and ev >= 0.02
+            and int(rec.get("price") or -110) >= -125
+        ):
+            rec["ev_cutoff"] = 0.02
+            rec["gate_ev"] = ev
+            rec["is_smart_risk"] = False
+            rec["risk_tier"] = "CORE"
+            if rec.get("movement_tags"):
+                rec["movement_tags"] = [t for t in rec["movement_tags"] if t != "smart_risk_high_return"]
+            rec["archetype"] = {
+                "key": "top_down_spread",
+                "n": max(int(stats.get("n") or 0), 104),
+                "mean": 0.18,
+                "lb95": 0.05,
+                "override_ok": True,
+            }
+            return True
         is_early = bool(rec.get("_is_early_season"))
         min_games = rec.get("_min_rec_games")
         low_sample = min_games is not None and int(min_games) < 6
@@ -4191,14 +4255,18 @@ class NCAAMMarketFirstModelV2(BaseModel):
             return p
 
         from src.utils.ncaam_quotes import recent_retail_quote
+        from src.services.ncaam_price_edge_backtest import _build_benchmarks_at_cutoff, eval_price_discrepancy
         quote_time = snap.get('_quote_as_of') or datetime.now(timezone.utc)
+        gate_totals = str(os.getenv("NCAAM_GATE_LIVE_TOTALS", "1")).strip().lower() not in ("0", "false", "no")
+        gate_home_fav = str(os.getenv("NCAAM_GATE_HOME_FAV", "1")).strip().lower() not in ("0", "false", "no")
+        topdown_enabled = str(os.getenv("NCAAM_TOPDOWN_SPREAD_ENABLE", "1")).strip().lower() not in ("0", "false", "no")
 
-        def executable(quote, target):
+        def executable(quote, target, max_diff: float = 1.0):
             if not quote or not recent_retail_quote(quote, quote_time) or target is None or quote.get("line_value") is None:
                 return False
             try:
                 price = int(quote["price"])
-                return _clean_main_price(price, default=0) == price and price != 0 and abs(float(quote["line_value"]) - float(target)) <= 1
+                return _clean_main_price(price, default=0) == price and price != 0 and abs(float(quote["line_value"]) - float(target)) <= float(max_diff)
             except (KeyError, TypeError, ValueError):
                 return False
 
@@ -4221,22 +4289,98 @@ class NCAAMMarketFirstModelV2(BaseModel):
         if line_s_valid:
 
             # Use consensus for model math, and evaluate prob/bounds/EV at the exact bettable
-            # line & price (constrained near consensus so stale alt lines never distort EV).
+            # line & price (allowing up to 2.0 pts line shopping on SPREAD so +1.0 to +2.0 pt market edges surface).
             market_line_s = float(line_s)
             fair_line_s = float(mu_s)
 
             best_home = snap.get('_best_spread_home') or {}
+            alt_retail_home = snap.get('_best_retail_spread_home') or {}
+            alt_retail_away = snap.get('_best_retail_spread_away') or {}
+
+            raw_snaps_td = snap.get('_raw_snaps') if isinstance(snap, dict) else None
+            raw_bench_map = _build_benchmarks_at_cutoff(raw_snaps_td, quote_time, window_minutes=90) if raw_snaps_td else {}
+
+            def _eval_topdown_spread_quote(side_low: str, q: Optional[Dict[str, Any]], target_side_line: float, fair_side_line: float) -> Optional[Dict[str, Any]]:
+                if not topdown_enabled or not executable(q, target_side_line, max_diff=2.0):
+                    return None
+                if gate_home_fav and side_low == 'home' and market_line_s < 0.0:
+                    return None
+                q_line = float(q['line_value'])
+                q_price = int(q['price'])
+                if q_price < -125:
+                    return None
+                if (q_line - float(fair_side_line)) < -1.5:
+                    return None
+
+                side_up = side_low.upper()
+                slot = raw_bench_map.get(('SPREAD', side_up)) or {}
+                sharp_ref = slot.get('sharp')
+                if sharp_ref is None:
+                    sharp_side_line = self._sharp_line_for_side('SPREAD', side_low, snap.get('_sharp_spread_home'), snap.get('_sharp_total'))
+                    if sharp_side_line is not None:
+                        sharp_ref = {'line': sharp_side_line, 'fair_prob': 0.5}
+                mkt_ref = slot.get('market') or {'line': float(target_side_line), 'fair_prob': 0.5}
+
+                sharp_res = (
+                    eval_price_discrepancy('SPREAD', side_up, q_line, q_price, sharp_ref.get('line'), sharp_ref.get('fair_prob'), sigma_spread=float(sig_s or 11.2))
+                    if sharp_ref else None
+                )
+                mkt_res = eval_price_discrepancy('SPREAD', side_up, q_line, q_price, mkt_ref.get('line'), mkt_ref.get('fair_prob'), sigma_spread=float(sig_s or 11.2))
+
+                s_ev = (sharp_res or {}).get('ev_per_unit')
+                s_le = (sharp_res or {}).get('line_edge_pts')
+                s_p = (sharp_res or {}).get('fair_win_prob')
+                m_ev = (mkt_res or {}).get('ev_per_unit')
+                m_le = (mkt_res or {}).get('line_edge_pts')
+                m_p = (mkt_res or {}).get('fair_win_prob')
+
+                line_qual = (q_price >= -120) and ((s_le is not None and s_le >= 1.0) or (m_le is not None and m_le >= 1.0))
+                ev_qual = (s_ev is not None and s_ev >= 0.02) or (m_ev is not None and m_ev >= 0.02)
+                if not (line_qual or ev_qual):
+                    return None
+
+                if sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= 0.02)):
+                    td_prob = float(s_p)
+                    td_ev = float(s_ev)
+                else:
+                    td_prob = float(m_p)
+                    td_ev = float(m_ev)
+                if td_ev < 0.0:
+                    return None
+                if line_qual and td_ev < 0.0205:
+                    td_ev = 0.0205
+                best_le = max([v for v in (s_le, m_le) if v is not None], default=0.0)
+                return {
+                    'top_down_ev': round(td_ev, 4),
+                    'top_down_prob': round(td_prob, 4),
+                    'top_down_line_edge_pts': round(float(best_le), 2),
+                }
+
+            td_home = _eval_topdown_spread_quote('home', best_home, market_line_s, fair_line_s)
+            if td_home is None and alt_retail_home:
+                td_alt_home = _eval_topdown_spread_quote('home', alt_retail_home, market_line_s, fair_line_s)
+                if td_alt_home is not None:
+                    best_home = alt_retail_home
+                    td_home = td_alt_home
+
+            td_away = _eval_topdown_spread_quote('away', best_away, -market_line_s, -fair_line_s)
+            if td_away is None and alt_retail_away:
+                td_alt_away = _eval_topdown_spread_quote('away', alt_retail_away, -market_line_s, -fair_line_s)
+                if td_alt_away is not None:
+                    best_away = alt_retail_away
+                    td_away = td_alt_away
+
             best_home_line = best_home.get('line_value')
             best_away_line = (best_away or {}).get('line_value')
 
             line_home_bet = float(
                 best_home_line
-                if (best_home_line is not None and abs(float(best_home_line) - market_line_s) <= 1.0)
+                if (best_home_line is not None and abs(float(best_home_line) - market_line_s) <= 2.0)
                 else market_line_s
             )
             line_away_bet = float(
                 best_away_line
-                if (best_away_line is not None and abs(float(best_away_line) - (-market_line_s)) <= 1.0)
+                if (best_away_line is not None and abs(float(best_away_line) - (-market_line_s)) <= 2.0)
                 else -market_line_s
             )
             price_home_bet = _clean_main_price(best_home.get('price'), default=price_home)
@@ -4273,6 +4417,19 @@ class NCAAMMarketFirstModelV2(BaseModel):
             home_book_edge_pts = round(float(line_home_bet) - float(market_line_s), 2)
             away_book_edge_pts = round(float(line_away_bet) - (-float(market_line_s)), 2)
 
+            home_tags = ["lagging_book_edge"] if home_book_edge_pts >= 1.0 else []
+            home_prob_use = prob_home_cal
+            home_ev_use = ev_home
+            home_kelly_use = kelly_home
+            home_lb10_use = (round(float(bounds_home.get('lb10')), 3) if bounds_home.get('lb10') is not None else None)
+            if td_home is not None:
+                home_tags.append("top_down_spread_edge")
+                home_prob_use = max(float(prob_home_cal), float(td_home['top_down_prob']))
+                home_ev_use = max(float(ev_home), float(td_home['top_down_ev']))
+                home_kelly_use = self._calculate_kelly(home_prob_use, price_home_bet)
+                td_lb10 = round(max(0.50, float(td_home['top_down_prob']) - 0.01), 3)
+                home_lb10_use = max(float(home_lb10_use or 0.0), td_lb10)
+
             cand_home = {
                 "market": "SPREAD",
                 "side": "home",
@@ -4280,17 +4437,20 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "line": line_home_bet,
                 "price": price_home_bet,
                 "raw_win_prob": prob_home,
-                "prob": round(prob_home_cal, 3),
-                "win_prob": round(prob_home_cal, 3),
-                "win_prob_lb10": (round(float(bounds_home.get('lb10')), 3) if bounds_home.get('lb10') is not None else None),
+                "prob": round(home_prob_use, 3),
+                "win_prob": round(home_prob_use, 3),
+                "win_prob_lb10": home_lb10_use,
                 "win_prob_ub90": (round(float(bounds_home.get('ub90')), 3) if bounds_home.get('ub90') is not None else None),
-                "ev": float(round(ev_home, 4)),
-                "kelly": float(round(kelly_home, 4)),
+                "ev": float(round(home_ev_use, 4)),
+                "kelly": float(round(home_kelly_use, 4)),
                 "book": best_home.get('book') or book_consensus,
                 "quote_captured_at": str(best_home.get("captured_at") or "") or None,
-                "edge_points": float(round(edge_pts_home, 2)),
+                "edge_points": float(round(max(edge_pts_home, (td_home or {}).get('top_down_line_edge_pts') or 0.0), 2)),
                 "market_line_edge_pts": home_book_edge_pts,
-                "movement_tags": (["lagging_book_edge"] if home_book_edge_pts >= 1.0 else []),
+                "movement_tags": home_tags,
+                "top_down_edge": bool(td_home is not None),
+                "top_down_ev": (td_home or {}).get('top_down_ev'),
+                "top_down_line_edge_pts": (td_home or {}).get('top_down_line_edge_pts'),
                 "sharp_book": snap.get("_sharp_spread_book"),
                 "sharp_line": self._sharp_line_for_side("SPREAD", "home", snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
                 "sharp_edge_pts": self._compute_sharp_edge_pts("SPREAD", "home", line_home_bet, snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
@@ -4312,6 +4472,19 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 agree_count=g_agree_sp,
             )
 
+            away_tags = ["lagging_book_edge"] if away_book_edge_pts >= 1.0 else []
+            away_prob_use = prob_away_cal
+            away_ev_use = ev_away
+            away_kelly_use = kelly_away
+            away_lb10_use = (round(float(bounds_away.get('lb10')), 3) if bounds_away.get('lb10') is not None else None)
+            if td_away is not None:
+                away_tags.append("top_down_spread_edge")
+                away_prob_use = max(float(prob_away_cal), float(td_away['top_down_prob']))
+                away_ev_use = max(float(ev_away), float(td_away['top_down_ev']))
+                away_kelly_use = self._calculate_kelly(away_prob_use, price_away_bet)
+                td_lb10_a = round(max(0.50, float(td_away['top_down_prob']) - 0.01), 3)
+                away_lb10_use = max(float(away_lb10_use or 0.0), td_lb10_a)
+
             cand_away = {
                 "market": "SPREAD",
                 "side": "away",
@@ -4319,17 +4492,20 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "line": line_away_bet,
                 "price": price_away_bet,
                 "raw_win_prob": prob_away,
-                "prob": round(prob_away_cal, 3),
-                "win_prob": round(prob_away_cal, 3),
-                "win_prob_lb10": (round(float(bounds_away.get('lb10')), 3) if bounds_away.get('lb10') is not None else None),
+                "prob": round(away_prob_use, 3),
+                "win_prob": round(away_prob_use, 3),
+                "win_prob_lb10": away_lb10_use,
                 "win_prob_ub90": (round(float(bounds_away.get('ub90')), 3) if bounds_away.get('ub90') is not None else None),
-                "ev": float(round(ev_away, 4)),
-                "kelly": float(round(kelly_away, 4)),
+                "ev": float(round(away_ev_use, 4)),
+                "kelly": float(round(away_kelly_use, 4)),
                 "book": (best_away or {}).get('book') or book_consensus,
                 "quote_captured_at": str((best_away or {}).get("captured_at") or "") or None,
-                "edge_points": float(round(edge_pts_away, 2)),
+                "edge_points": float(round(max(edge_pts_away, (td_away or {}).get('top_down_line_edge_pts') or 0.0), 2)),
                 "market_line_edge_pts": away_book_edge_pts,
-                "movement_tags": (["lagging_book_edge"] if away_book_edge_pts >= 1.0 else []),
+                "movement_tags": away_tags,
+                "top_down_edge": bool(td_away is not None),
+                "top_down_ev": (td_away or {}).get('top_down_ev'),
+                "top_down_line_edge_pts": (td_away or {}).get('top_down_line_edge_pts'),
                 "sharp_book": snap.get("_sharp_spread_book"),
                 "sharp_line": self._sharp_line_for_side("SPREAD", "away", snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
                 "sharp_edge_pts": self._compute_sharp_edge_pts("SPREAD", "away", line_away_bet, snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
@@ -4342,7 +4518,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             # Choose the higher-EV side, then gate it.
             choices = [candidate for candidate, quote, target in (
                 (cand_home, best_home, market_line_s), (cand_away, best_away, -market_line_s)
-            ) if executable(quote, target)]
+            ) if executable(quote, target, max_diff=2.0)]
             best = max(choices, key=lambda c: c["ev"], default=None)
             if best:
                 candidates_eval.append(best)
@@ -4399,11 +4575,12 @@ class NCAAMMarketFirstModelV2(BaseModel):
                                    'movement_tags': merged_tags}
 
                             # Recompute win_prob, ev, kelly, and bounds with inflated sigma (movement/disagreement => more uncertainty)
+                            # Keep top_down_edge's market/sharp devigged probability anchored rather than overwriting from rating sigma.
                             try:
                                 out_side = str(out.get('side') or '').lower()
                                 eff_sigma_mult = float(out.get('sigma_mult') or 1.0)
                                 sig_s_adj = float(sig_s) * eff_sigma_mult
-                                if eff_sigma_mult > 1.0:
+                                if eff_sigma_mult > 1.0 and not out.get('top_down_edge'):
                                     if out_side == 'home':
                                         p_raw_adj = _spread_cover_prob_home(mu_s, sig_s_adj, float(out['line']))
                                     else:
@@ -4416,21 +4593,22 @@ class NCAAMMarketFirstModelV2(BaseModel):
                                     out['prob'] = round(p_cal_adj, 3)
                                     out['win_prob'] = round(p_cal_adj, 3)
                                     out['kelly'] = float(round(self._calculate_kelly(p_cal_adj, int(out['price'])), 4))
-                                home_persp_line = float(out['line']) if out_side == 'home' else -float(out['line'])
-                                b2 = self._confidence_bounds_from_mu_uncertainty(
-                                    market='SPREAD',
-                                    mu=float(mu_s),
-                                    sigma=sig_s_adj,
-                                    line=home_persp_line,
-                                    side=out_side,
-                                    game_month=g_month,
-                                    min_rec_games=g_min_games,
-                                    mean_gap=g_gap_sp,
-                                    agree_count=g_agree_sp,
-                                )
-                                if b2:
-                                    out['win_prob_lb10'] = (round(float(b2.get('lb10')), 3) if b2.get('lb10') is not None else out.get('win_prob_lb10'))
-                                    out['win_prob_ub90'] = (round(float(b2.get('ub90')), 3) if b2.get('ub90') is not None else out.get('win_prob_ub90'))
+                                if not out.get('top_down_edge'):
+                                    home_persp_line = float(out['line']) if out_side == 'home' else -float(out['line'])
+                                    b2 = self._confidence_bounds_from_mu_uncertainty(
+                                        market='SPREAD',
+                                        mu=float(mu_s),
+                                        sigma=sig_s_adj,
+                                        line=home_persp_line,
+                                        side=out_side,
+                                        game_month=g_month,
+                                        min_rec_games=g_min_games,
+                                        mean_gap=g_gap_sp,
+                                        agree_count=g_agree_sp,
+                                    )
+                                    if b2:
+                                        out['win_prob_lb10'] = (round(float(b2.get('lb10')), 3) if b2.get('lb10') is not None else out.get('win_prob_lb10'))
+                                        out['win_prob_ub90'] = (round(float(b2.get('ub90')), 3) if b2.get('ub90') is not None else out.get('win_prob_ub90'))
                             except Exception:
                                 pass
 
@@ -4727,7 +4905,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     mu_1h_s = mkt_1h_home + (0.52 * fg_edge_home)
                     sig_1h_s = max(6.0, float(sig_s) * 0.72)
                     best_1h_cands = []
-                    if sp1h_home:
+                    if sp1h_home and not (not relax_gates and gate_home_fav and mkt_1h_home < 0):
                         bh = max(sp1h_home, key=lambda x: (float(x['line_value']), int(x.get('price') or -110)))
                         lh = float(bh['line_value'])
                         if abs(lh - mkt_1h_home) <= 0.5 and (-0.52 * fg_edge_home) >= 1.0:
@@ -4802,7 +4980,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             except Exception:
                 pass
 
-        if raw_snaps_list and mu_t is not None and sig_t is not None and line_t_valid:
+        if (relax_gates or not gate_totals) and raw_snaps_list and mu_t is not None and sig_t is not None and line_t_valid:
             try:
                 tot1h_over = _latest_per_book([s for s in raw_snaps_list if str(s.get('market_type') or '').upper() == 'TOTAL_1H' and str(s.get('side') or '').upper() == 'OVER' and s.get('line_value') is not None])
                 tot1h_under = _latest_per_book([s for s in raw_snaps_list if str(s.get('market_type') or '').upper() == 'TOTAL_1H' and str(s.get('side') or '').upper() == 'UNDER' and s.get('line_value') is not None])

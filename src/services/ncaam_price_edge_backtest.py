@@ -353,11 +353,14 @@ def _build_benchmarks_at_cutoff(
     window_minutes: int = 90,
 ) -> Dict[Tuple[str, str], Dict[str, Any]]:
     """Build latest quotes per (book, market, side) within [cutoff-window, cutoff]."""
-    earliest = cutoff - timedelta(minutes=window_minutes)
+    cutoff_dt = _to_utc(cutoff)
+    if cutoff_dt is None:
+        return {}
+    earliest = cutoff_dt - timedelta(minutes=window_minutes)
     latest_by_bms: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for s in snaps:
         cap = _to_utc(s.get("captured_at"))
-        if cap is None or cap > cutoff or cap < earliest:
+        if cap is None or cap > cutoff_dt or cap < earliest:
             continue
         bk = _norm_book(s.get("book"))
         if not is_named_live_book(bk):
@@ -632,7 +635,12 @@ def run_price_edge_and_clv_report(days: int = 60, limit_games: int = 1000) -> Di
     )
     for r in ev_obs_rows:
         cq = r.get("close_quotes") or {}
-        q_close = (cq.get("sides") or {}).get(r["side"]) if isinstance(cq, dict) else None
+        sides_map = cq.get("sides") if isinstance(cq, dict) else None
+        q_close = (
+            (sides_map or {}).get(str(r["side"] or "").upper()) or (sides_map or {}).get(r["side"])
+            if isinstance(sides_map, dict)
+            else None
+        )
         clv = compute_clv_pts(r["market"], r["side"], r["line"], q_close.get("line")) if q_close else None
         dp = compute_ml_clv_pct(r["price"], q_close.get("price")) if (q_close and q_close.get("price")) else None
 
@@ -789,6 +797,12 @@ def run_price_edge_and_clv_report(days: int = 60, limit_games: int = 1000) -> Di
         "market_ev_4pct",
         "market_line_10pt",
         "hybrid_market_ev_2pct_model_non_veto",
+        "dk_fd_market_line_10pt_spread",
+        "dk_fd_sharp_line_10pt_spread",
+        "dk_fd_sharp_ev_2pct_spread",
+        "dk_fd_market_ev_2pct_spread",
+        "all_retail_line_10pt_spread_no_home_fav",
+        "dk_fd_line_10pt_spread_no_home_fav",
     ]
     price_discrepancy_results: Dict[str, Any] = {}
 
@@ -834,7 +848,8 @@ def run_price_edge_and_clv_report(days: int = 60, limit_games: int = 1000) -> Di
 
                 for sd in sides:
                     slot = bench_map.get((mkt, sd)) or {}
-                    best_q = _best_retail_quote(slot.get("retail") or [], mkt, sd)
+                    retail_all = slot.get("retail") or []
+                    best_q = _best_retail_quote(retail_all, mkt, sd)
                     if not best_q:
                         continue
                     r_line = best_q.get("line_value")
@@ -865,6 +880,15 @@ def run_price_edge_and_clv_report(days: int = 60, limit_games: int = 1000) -> Di
                     }
 
                     sharp_ref = slot.get("sharp")
+                    mkt_ref = slot.get("market")
+                    is_home_fav_ref = False
+                    if mkt == "SPREAD" and sd == "HOME":
+                        ref_line = (sharp_ref or {}).get("line")
+                        if ref_line is None:
+                            ref_line = (mkt_ref or {}).get("line")
+                        if ref_line is not None and float(ref_line) < 0.0:
+                            is_home_fav_ref = True
+
                     if sharp_ref:
                         res_s = eval_price_discrepancy(
                             mkt, sd, r_line, r_price, sharp_ref.get("line"), sharp_ref.get("fair_prob")
@@ -884,7 +908,6 @@ def run_price_edge_and_clv_report(days: int = 60, limit_games: int = 1000) -> Di
                                     if prev is None or le_s > prev[0]:
                                         best_per_strat[sname] = (le_s, {**base_rec, "line_edge_pts": le_s})
 
-                    mkt_ref = slot.get("market")
                     if mkt_ref:
                         res_m = eval_price_discrepancy(
                             mkt, sd, r_line, r_price, mkt_ref.get("line"), mkt_ref.get("fair_prob")
@@ -927,6 +950,86 @@ def run_price_edge_and_clv_report(days: int = 60, limit_games: int = 1000) -> Di
                             prev = best_per_strat.get("market_line_10pt")
                             if prev is None or le_m > prev[0]:
                                 best_per_strat["market_line_10pt"] = (le_m, {**base_rec, "line_edge_pts": le_m})
+
+                    # Dedicated SPREAD-only strategies (all-retail no-home-fav + DK/FD-only)
+                    if mkt == "SPREAD" and not is_home_fav_ref and int(r_price) >= -120:
+                        best_edge_any = max(
+                            [
+                                v
+                                for v in (
+                                    (eval_price_discrepancy(mkt, sd, r_line, r_price, sharp_ref.get("line"), sharp_ref.get("fair_prob")).get("line_edge_pts") if sharp_ref else None),
+                                    (eval_price_discrepancy(mkt, sd, r_line, r_price, mkt_ref.get("line"), mkt_ref.get("fair_prob")).get("line_edge_pts") if mkt_ref else None),
+                                )
+                                if v is not None
+                            ],
+                            default=None,
+                        )
+                        if best_edge_any is not None and best_edge_any >= 1.0:
+                            prev = best_per_strat.get("all_retail_line_10pt_spread_no_home_fav")
+                            if prev is None or best_edge_any > prev[0]:
+                                best_per_strat["all_retail_line_10pt_spread_no_home_fav"] = (
+                                    best_edge_any,
+                                    {**base_rec, "line_edge_pts": best_edge_any},
+                                )
+
+                    if mkt == "SPREAD":
+                        dk_fd_q = _best_retail_quote(
+                            [q for q in retail_all if _norm_book(q.get("book")) in ("draftkings", "fanduel")],
+                            mkt,
+                            sd,
+                        )
+                        if dk_fd_q:
+                            df_line = dk_fd_q.get("line_value")
+                            df_price = dk_fd_q.get("price")
+                            df_book = dk_fd_q.get("book")
+                            df_clv = compute_clv_pts(mkt, sd, df_line, close_src.get("line"))
+                            df_out, df_pnl = grade_bet(mkt, sd, df_line, df_price, hs, as_)
+                            if df_out != "VOID":
+                                df_rec = {
+                                    "event_id": eid,
+                                    "day_et": day_et,
+                                    "start_time": str(g["start_time"]),
+                                    "market": mkt,
+                                    "side": sd,
+                                    "book": df_book,
+                                    "line": df_line,
+                                    "price": df_price,
+                                    "outcome": df_out,
+                                    "pnl_units": df_pnl,
+                                    "clv_pts": df_clv,
+                                    "ml_clv_pct": None,
+                                }
+                                df_le_best = None
+                                if sharp_ref:
+                                    df_s = eval_price_discrepancy(mkt, sd, df_line, df_price, sharp_ref.get("line"), sharp_ref.get("fair_prob"))
+                                    df_ev_s = df_s.get("ev_per_unit")
+                                    df_le_s = df_s.get("line_edge_pts")
+                                    if df_ev_s is not None and df_ev_s >= 0.02:
+                                        prev = best_per_strat.get("dk_fd_sharp_ev_2pct_spread")
+                                        if prev is None or df_ev_s > prev[0]:
+                                            best_per_strat["dk_fd_sharp_ev_2pct_spread"] = (df_ev_s, {**df_rec, "ev": df_ev_s, "line_edge_pts": df_le_s})
+                                    if df_le_s is not None and int(df_price) >= -120 and df_le_s >= 1.0:
+                                        df_le_best = df_le_s if (df_le_best is None or df_le_s > df_le_best) else df_le_best
+                                        prev = best_per_strat.get("dk_fd_sharp_line_10pt_spread")
+                                        if prev is None or df_le_s > prev[0]:
+                                            best_per_strat["dk_fd_sharp_line_10pt_spread"] = (df_le_s, {**df_rec, "line_edge_pts": df_le_s})
+                                if mkt_ref:
+                                    df_m = eval_price_discrepancy(mkt, sd, df_line, df_price, mkt_ref.get("line"), mkt_ref.get("fair_prob"))
+                                    df_ev_m = df_m.get("ev_per_unit")
+                                    df_le_m = df_m.get("line_edge_pts")
+                                    if df_ev_m is not None and df_ev_m >= 0.02:
+                                        prev = best_per_strat.get("dk_fd_market_ev_2pct_spread")
+                                        if prev is None or df_ev_m > prev[0]:
+                                            best_per_strat["dk_fd_market_ev_2pct_spread"] = (df_ev_m, {**df_rec, "ev": df_ev_m, "line_edge_pts": df_le_m})
+                                    if df_le_m is not None and int(df_price) >= -120 and df_le_m >= 1.0:
+                                        df_le_best = df_le_m if (df_le_best is None or df_le_m > df_le_best) else df_le_best
+                                        prev = best_per_strat.get("dk_fd_market_line_10pt_spread")
+                                        if prev is None or df_le_m > prev[0]:
+                                            best_per_strat["dk_fd_market_line_10pt_spread"] = (df_le_m, {**df_rec, "line_edge_pts": df_le_m})
+                                if df_le_best is not None and not is_home_fav_ref and int(df_price) >= -120 and df_le_best >= 1.0:
+                                    prev = best_per_strat.get("dk_fd_line_10pt_spread_no_home_fav")
+                                    if prev is None or df_le_best > prev[0]:
+                                        best_per_strat["dk_fd_line_10pt_spread_no_home_fav"] = (df_le_best, {**df_rec, "line_edge_pts": df_le_best})
 
                 for sname, (_, picked) in best_per_strat.items():
                     strat_bets[sname].append(picked)

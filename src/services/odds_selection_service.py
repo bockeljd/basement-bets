@@ -246,6 +246,7 @@ class OddsSelectionService:
         target_line: Optional[float] = None,
         exclude_sharp_benchmarks: bool = True,
         prefer_dk_fd: bool = True,
+        max_line_diff: float = 0.5,
     ) -> Optional[Dict]:
         """Find the best available price for a specific side (HOME/AWAY or OVER/UNDER).
 
@@ -306,7 +307,7 @@ class OddsSelectionService:
                     if target_line is not None
                     else statistics.median(float(s['line_value']) for s in with_lines)
                 )
-                near = [s for s in with_lines if abs(float(s['line_value']) - anchor) <= 0.5]
+                near = [s for s in with_lines if abs(float(s['line_value']) - anchor) <= float(max_line_diff)]
                 if near:
                     near.sort(
                         key=lambda x: (

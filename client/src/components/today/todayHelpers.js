@@ -196,6 +196,7 @@ export const dedupeBoardGames = (games) => {
 
 export const normalizeMovementTag = (tag) => {
   const t = String(tag || '').toLowerCase();
+  if (t === 'top_down_spread_edge') return { label: 'Market Line Edge', tone: 'emerald' };
   if (t === 'rlm_confirmed') return { label: 'Pro Money Line Move', tone: 'emerald' };
   if (t === 'sharp_backing') return { label: 'Big Money Backing', tone: 'emerald' };
   if (t === 'sharp_price_edge') return { label: 'Better Line Than Sharp Books', tone: 'emerald' };
@@ -316,6 +317,7 @@ export const getRecQualityScore = (rec) => {
       ? rawTags.split(',')
       : [];
   const tags = tagList.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean);
+  if (tags.includes('top_down_spread_edge')) score += 0.02;
   if (tags.includes('sharp_backing')) score += 0.012;
   if (tags.includes('rlm_confirmed')) score += 0.006;
   if (tags.includes('sharp_price_edge')) score += 0.008;

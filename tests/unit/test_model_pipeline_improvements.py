@@ -920,7 +920,7 @@ def test_blowout_spread_sigma_scaling_projected_score_and_rec_normalization(monk
 def test_calibrated_version_line_sync_and_adjustments_context(monkeypatch):
     from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
 
-    assert NCAAMMarketFirstModelV2.VERSION == "2.4.5-1h-steam-guard"
+    assert NCAAMMarketFirstModelV2.VERSION == "2.5.0-topdown-spread-guard"
     model = NCAAMMarketFirstModelV2()
     monkeypatch.setattr(model, "_get_council_verdict", lambda eid: None)
     ev_ctx = {
@@ -1633,6 +1633,8 @@ def test_model_v2_six_edge_and_calibration_improvements(monkeypatch):
     assert b_a == b_b  # deterministic analytical quantiles
     assert b_a["lb10"] is not None and b_a["lb10"] < b_a["ub90"]
 
+    monkeypatch.setenv("NCAAM_GATE_LIVE_TOTALS", "0")
+    monkeypatch.setenv("NCAAM_GATE_HOME_FAV", "0")
     model._get_archetype_stats = lambda k: {"n": 80, "mean": 0.03, "sd": 0.10}
     assert model._passes_publish_gates({"market": "SPREAD", "side": "HOME", "ev": 0.05, "edge_points": 2.0, "win_prob_lb10": 0.49}, -4.5, True) is False
     assert model._passes_publish_gates({"market": "SPREAD", "side": "HOME", "ev": 0.05, "edge_points": 2.0, "win_prob_lb10": 0.525}, -4.5, True) is True
@@ -2489,6 +2491,8 @@ def test_calibrated_top6_quality_score_and_smart_risk_gate(monkeypatch):
     assert q_over > q_under
 
     # 2. Smart Risk tier in _passes_publish_gates + 0.5u cap in analyze()
+    monkeypatch.setenv("NCAAM_GATE_LIVE_TOTALS", "0")
+    monkeypatch.setenv("NCAAM_GATE_HOME_FAV", "0")
     model = NCAAMMarketFirstModelV2()
     model._get_archetype_stats = lambda k: {"n": 80, "mean": 0.03, "sd": 0.10}
     monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})

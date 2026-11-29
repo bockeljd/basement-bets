@@ -227,7 +227,9 @@ def test_calibration_validator_rejects_degenerate_and_stale_curves(monkeypatch):
     assert loaded.get("points") == []
 
 
-def test_ncaam_total_requires_higher_ev_than_spread():
+def test_ncaam_total_requires_higher_ev_than_spread(monkeypatch):
+    monkeypatch.setenv("NCAAM_GATE_LIVE_TOTALS", "0")
+    monkeypatch.setenv("NCAAM_GATE_HOME_FAV", "0")
     m = NCAAMMarketFirstModelV2()
     m._archetype_stats = {}
     rec_spread = {"market": "SPREAD", "side": "HOME", "ev": 0.025, "edge_points": 1.6}

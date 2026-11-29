@@ -430,6 +430,8 @@ def compute_top6_quality_score(row: dict) -> float:
         pass
 
     tags = [t.lower() for t in _extract_movement_tags(row)]
+    if "top_down_spread_edge" in tags:
+        score += 0.020
     if "sharp_backing" in tags:
         score += 0.012
     if "rlm_confirmed" in tags:

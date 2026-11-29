@@ -1221,6 +1221,7 @@ def test_ncaam_model_leak_fixes_and_clv_capture(monkeypatch):
     tau_feb = model._tau_for_market("SPREAD", game_month=2, min_rec_games=20, agree_count=3, mean_gap=2.0)
     assert tau_nov > tau_feb * 1.4
 
+    monkeypatch.setenv("NCAAM_GATE_LIVE_TOTALS", "0")
     # 2. Early-season solo TOTAL OVER requires stricter EV (+4.4% bar) vs agreed/Under (+3.5%)
     assert model._passes_publish_gates(
         {"market": "TOTAL", "side": "over", "ev": 0.042, "edge_points": 2.0, "_is_early_season": True, "_agree_count_total": 1},
@@ -1559,6 +1560,7 @@ def test_ncaam_model_sharp_benchmark_anchoring_edge_bonus_and_contra_penalty(mon
         {"book": "Pinnacle", "market_type": "SPREAD", "side": "HOME", "line_value": -3.5, "price": -105, "captured_at": datetime.now(timezone.utc)},
     ]
     monkeypatch.setattr(model, "_get_all_recent_odds", lambda eid: snaps_contra_sharp)
+    monkeypatch.setenv("NCAAM_TOPDOWN_SPREAD_ENABLE", "0")
     res_b = model.analyze("sharp_ev1", event_context=ev_ctx, persist=False, relax_gates=True)
     spread_recs_b = [r for r in res_b["recommendations"] if r["bet_type"] == "SPREAD"]
     assert spread_recs_b
