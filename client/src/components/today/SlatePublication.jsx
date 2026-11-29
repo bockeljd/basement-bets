@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import api from '../../api/axios';
+import { loadCache } from '../../utils/httpCache';
 import { fmtOdds, fmtTimeEt, getTodayEtStr } from './todayHelpers';
 
 export default function SlatePublication({ day }) {
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(
+    () => loadCache('/api/ncaam/publication-status', { date: day })?.payload || null
+  );
   useEffect(() => {
+    const cached = loadCache('/api/ncaam/publication-status', { date: day })?.payload;
+    if (cached) setResult(cached);
     let active = true;
     let timer;
     async function refresh() {

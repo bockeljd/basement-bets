@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { cacheKey, loadCache, saveCache } from '../../utils/httpCache';
 import {
   buildCachedAnalysisResult,
   dedupeMovementTags,
@@ -704,5 +705,22 @@ describe('Today recommendations', () => {
         edge_points: 3.0,
       })
     ).toBe('Watch for 144.5 or lower (1.0 pt better)');
+  });
+
+  it('normalizes cache keys across param order and preserves SWR payloads + ETags', () => {
+    const store = {};
+    globalThis.localStorage = {
+      getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+      setItem: (k, v) => {
+        store[k] = String(v);
+      },
+    };
+    const keyA = cacheKey('/api/ncaam/publication-status', { date: '2026-11-29', days: 1 });
+    const keyB = cacheKey('/api/ncaam/publication-status', { days: 1, date: '2026-11-29' });
+    expect(keyA).toBe(keyB);
+    saveCache('/api/ncaam/publication-status', { date: '2026-11-29' }, { status: 'rolling' }, 'W/"etag-1"');
+    const loaded = loadCache('/api/ncaam/publication-status', { date: '2026-11-29' });
+    expect(loaded.etag).toBe('W/"etag-1"');
+    expect(loaded.payload).toEqual({ status: 'rolling' });
   });
 });

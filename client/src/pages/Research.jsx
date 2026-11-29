@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshCw,
   CheckCircle2,
@@ -16,14 +16,22 @@ import {
 } from 'lucide-react';
 import api from '../api/axios';
 import { loadCache } from '../utils/httpCache';
-import ParlayRecommendations from '../components/ParlayRecommendations';
 import TodayDataHealthStrip, { summarizeDataHealth } from '../components/today/TodayDataHealthStrip';
 import SlatePublication from '../components/today/SlatePublication';
 import TodayPlayCard from '../components/today/TodayPlayCard';
 import TodayCloseCallCard from '../components/today/TodayCloseCallCard';
-import TodayFullBoardTable from '../components/today/TodayFullBoardTable';
-import TodayMatchupModal from '../components/today/TodayMatchupModal';
-import ModelLogicDialog from '../components/today/ModelLogicDialog';
+
+const ParlayRecommendations = lazy(() => import('../components/ParlayRecommendations'));
+const TodayFullBoardTable = lazy(() => import('../components/today/TodayFullBoardTable'));
+const TodayMatchupModal = lazy(() => import('../components/today/TodayMatchupModal'));
+const ModelLogicDialog = lazy(() => import('../components/today/ModelLogicDialog'));
+
+const prefetchBoardTab = () => {
+  import('../components/today/TodayFullBoardTable').catch(() => {});
+};
+const prefetchParlaysTab = () => {
+  import('../components/ParlayRecommendations').catch(() => {});
+};
 import {
   getTodayEtStr,
   shiftEtDateStr,
@@ -54,6 +62,7 @@ const LEAGUES = IS_MLB_SEASON ? ['NCAAM', 'MLB', 'NFL', 'EPL'] : ['NCAAM', 'NFL'
 const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true }) => {
   const [edges, setEdges] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [toast, setToast] = useState(null); // { tone: 'ok'|'err'|'warn', text }
   const [authPromptOpen, setAuthPromptOpen] = useState(false);
@@ -121,11 +130,6 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     scheduleAbortRef.current = controller;
     const reqSeq = ++scheduleReqSeqRef.current;
 
-    setLoading(true);
-    setError(null);
-    setDegradedMode(false);
-    setDegradedAsOf(null);
-
     const boardParams = { league: leagueFilter, date: selectedDate, days: BOARD_DAYS_DEFAULT };
     const baseTopPicksParams = {
       date: selectedDate,
@@ -133,14 +137,80 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       limit_games: 250,
     };
     const topPicksParams = forceRefresh ? { ...baseTopPicksParams, refresh: true } : baseTopPicksParams;
+
+    // Instant SWR hydration so repeat visits & date/league switches render immediately without skeleton flash.
+    let hydratedFromCache = false;
+    if (!forceRefresh) {
+      const cachedBoard = loadCache('/api/board', boardParams);
+      if (Array.isArray(cachedBoard?.payload)) {
+        setEdges(dedupeBoardGames(cachedBoard.payload));
+        hydratedFromCache = true;
+      }
+      if (leagueFilter === 'NCAAM') {
+        const cachedTop =
+          loadCache('/api/ncaam/top-picks', baseTopPicksParams) ||
+          loadCache('/api/ncaam/top-picks', topPicksParams);
+        if (cachedTop?.payload?.picks && typeof cachedTop.payload.picks === 'object') {
+          const { mapped, mappedByKey } = mapTopPicksPayload(cachedTop.payload.picks);
+          setRowTopPicks(mapped);
+          setRowTopPicksByKey(mappedByKey);
+        }
+        const cachedProfiles = loadCache('/api/ncaam/matchup-profiles', { date: selectedDate });
+        if (Array.isArray(cachedProfiles?.payload?.profiles)) {
+          const mProf = {};
+          cachedProfiles.payload.profiles.forEach((p) => {
+            if (p?.event_id) mProf[p.event_id] = p;
+          });
+          setMatchupProfiles(mProf);
+        }
+      }
+      const cachedHealth = loadCache('/api/data-health');
+      if (Array.isArray(cachedHealth?.payload?.items)) {
+        setDataHealth(cachedHealth.payload.items);
+      }
+    }
+
+    setLoading(!hydratedFromCache);
+    setRefreshing(hydratedFromCache);
+    setError(null);
+    setDegradedMode(false);
+    setDegradedAsOf(null);
     const isCanceledErr = (err) =>
       controller.signal.aborted ||
       err?.code === 'ERR_CANCELED' ||
       err?.name === 'CanceledError' ||
       err?.name === 'AbortError';
 
+    // Secondary metadata fetches run in background so they never block Best Bets / Board paint.
+    fetchWithRetry(() => api.get('/api/data-health', { signal: controller.signal }), {
+      retries: 1,
+      delayMs: 600,
+      signal: controller.signal,
+    })
+      .then((healthRes) => {
+        if (controller.signal.aborted || scheduleReqSeqRef.current !== reqSeq) return;
+        if (Array.isArray(healthRes?.data?.items)) {
+          setDataHealth(healthRes.data.items);
+        }
+      })
+      .catch(() => {});
+
+    if (leagueFilter === 'NCAAM') {
+      api
+        .get('/api/ncaam/matchup-profiles', { params: { date: selectedDate }, signal: controller.signal })
+        .then((matchupRes) => {
+          if (controller.signal.aborted || scheduleReqSeqRef.current !== reqSeq) return;
+          const mProfiles = {};
+          (matchupRes?.data?.profiles || []).forEach((p) => {
+            if (p?.event_id) mProfiles[p.event_id] = p;
+          });
+          setMatchupProfiles(mProfiles);
+        })
+        .catch(() => {});
+    }
+
     try {
-      const [boardRes, topPicksRes, healthRes, matchupRes, mlbRes] = await Promise.all([
+      const [boardRes, topPicksRes, mlbRes] = await Promise.all([
         fetchWithRetry(() => api.get('/api/board', { params: boardParams, signal: controller.signal }), {
           retries: 1,
           delayMs: 600,
@@ -155,17 +225,6 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               return { data: null, _error: e };
             })
           : Promise.resolve({ data: null }),
-        fetchWithRetry(() => api.get('/api/data-health', { signal: controller.signal }), {
-          retries: 1,
-          delayMs: 600,
-          signal: controller.signal,
-        }).catch((e) => {
-          if (isCanceledErr(e)) throw e;
-          return { data: null, _error: e };
-        }),
-        leagueFilter === 'NCAAM'
-          ? api.get('/api/ncaam/matchup-profiles', { params: { date: selectedDate }, signal: controller.signal }).catch(() => ({ data: { profiles: [] } }))
-          : Promise.resolve({ data: { profiles: [] } }),
         leagueFilter === 'MLB'
           ? api.get('/api/mlb/predictions', { params: { lookback_days: BOARD_DAYS_DEFAULT }, signal: controller.signal }).catch(() => ({ data: { predictions: [] } }))
           : Promise.resolve({ data: { predictions: [] } }),
@@ -175,15 +234,6 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
 
       const dedupedBoard = dedupeBoardGames(Array.isArray(boardRes.data) ? boardRes.data : []);
       setEdges(dedupedBoard);
-      if (!healthRes?._error && Array.isArray(healthRes?.data?.items)) {
-        setDataHealth(healthRes.data.items);
-      }
-
-      const mProfiles = {};
-      (matchupRes?.data?.profiles || []).forEach((p) => {
-        if (p?.event_id) mProfiles[p.event_id] = p;
-      });
-      setMatchupProfiles(mProfiles);
 
       let mapped = {};
       let mappedByKey = {};
@@ -294,6 +344,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     } finally {
       if (scheduleReqSeqRef.current === reqSeq) {
         setLoading(false);
+        setRefreshing(false);
       }
     }
   };
@@ -1085,11 +1136,11 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           <button
             type="button"
             onClick={() => fetchSchedule({ forceRefresh: true })}
-            disabled={loading || rescoringSlate}
+            disabled={loading || refreshing || rescoringSlate}
             className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-            <span>Refresh</span>
+            <RefreshCw size={13} className={loading || refreshing ? 'animate-spin' : ''} aria-hidden="true" />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
           </button>
 
           <div>
@@ -1250,6 +1301,8 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               role="tab"
               tabIndex={selected ? 0 : -1}
               aria-selected={selected}
+              onMouseEnter={tab.id === 'board' ? prefetchBoardTab : tab.id === 'parlays' ? prefetchParlaysTab : undefined}
+              onFocus={tab.id === 'board' ? prefetchBoardTab : tab.id === 'parlays' ? prefetchParlaysTab : undefined}
               onClick={(e) => {
                 setActiveSubTab(tab.id);
                 e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1419,7 +1472,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 today-close-calls-grid">
                 {closestLeans.map(({ id, game, lean, meta, ctx }) => (
                   <TodayCloseCallCard
                     key={id}
@@ -1439,61 +1492,73 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
 
       {activeSubTab === 'board' && (
         <section role="tabpanel" aria-labelledby="today-tab-board">
-          <TodayFullBoardTable
-            edges={edges}
-            leagueFilter={leagueFilter}
-            rowTopPicks={rowTopPicks}
-            rowTopPicksByKey={rowTopPicksByKey}
-            bankroll={bankroll}
-            initialStatusFilter={boardInitialFilter}
-            filterSignal={boardFilterSignal}
-            onOpenDetails={handleOpenGameDetails}
-            onAddBet={onAddBet}
-          />
+          <Suspense fallback={<div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">Loading all games...</div>}>
+            <TodayFullBoardTable
+              edges={edges}
+              leagueFilter={leagueFilter}
+              rowTopPicks={rowTopPicks}
+              rowTopPicksByKey={rowTopPicksByKey}
+              bankroll={bankroll}
+              initialStatusFilter={boardInitialFilter}
+              filterSignal={boardFilterSignal}
+              onOpenDetails={handleOpenGameDetails}
+              onAddBet={onAddBet}
+            />
+          </Suspense>
         </section>
       )}
 
       {activeSubTab === 'parlays' && leagueFilter === 'NCAAM' && (
         <section role="tabpanel" aria-labelledby="today-tab-parlays">
-          <ParlayRecommendations
-            date={selectedDate}
-            onSelectDate={setSelectedDate}
-            bankroll={bankroll}
-            onAddBet={onAddBet}
-          />
+          <Suspense fallback={<div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">Loading parlays...</div>}>
+            <ParlayRecommendations
+              date={selectedDate}
+              onSelectDate={setSelectedDate}
+              bankroll={bankroll}
+              onAddBet={onAddBet}
+            />
+          </Suspense>
         </section>
       )}
 
       {/* Native <dialog> Modals */}
-      <TodayMatchupModal
-        game={activeSelectedGame}
-        analysisResult={analysisResult}
-        correlationResult={correlationResult}
-        matchupProfile={selectedGame ? matchupProfiles[selectedGame.id] : null}
-        cachedMeta={activeSelectedGame ? lookupTopPickForGame(activeSelectedGame, rowTopPicks, rowTopPicksByKey) : null}
-        bankroll={bankroll}
-        isAnalyzing={isAnalyzing}
-        isRefreshingLive={isRefreshingDetails}
-        onClose={() => {
-          detailsAbortRef.current?.abort();
-          detailsReqSeqRef.current += 1;
-          setIsAnalyzing(false);
-          setIsRefreshingDetails(false);
-          setSelectedGame(null);
-          setAnalysisResult(null);
-          setCorrelationResult(null);
-        }}
-        onAddBet={onAddBet}
-        onAnalysisUpdated={(fresh) => setAnalysisResult(fresh)}
-      />
+      {activeSelectedGame && (
+        <Suspense fallback={null}>
+          <TodayMatchupModal
+            game={activeSelectedGame}
+            analysisResult={analysisResult}
+            correlationResult={correlationResult}
+            matchupProfile={selectedGame ? matchupProfiles[selectedGame.id] : null}
+            cachedMeta={activeSelectedGame ? lookupTopPickForGame(activeSelectedGame, rowTopPicks, rowTopPicksByKey) : null}
+            bankroll={bankroll}
+            isAnalyzing={isAnalyzing}
+            isRefreshingLive={isRefreshingDetails}
+            onClose={() => {
+              detailsAbortRef.current?.abort();
+              detailsReqSeqRef.current += 1;
+              setIsAnalyzing(false);
+              setIsRefreshingDetails(false);
+              setSelectedGame(null);
+              setAnalysisResult(null);
+              setCorrelationResult(null);
+            }}
+            onAddBet={onAddBet}
+            onAnalysisUpdated={(fresh) => setAnalysisResult(fresh)}
+          />
+        </Suspense>
+      )}
 
-      <ModelLogicDialog
-        open={showModelLogicDialog}
-        onClose={() => setShowModelLogicDialog(false)}
-        dataHealth={dataHealth}
-        onKenpomUploaded={fetchSchedule}
-        onPasteKenpomClipboard={handlePasteKenpomClipboard}
-      />
+      {showModelLogicDialog && (
+        <Suspense fallback={null}>
+          <ModelLogicDialog
+            open={showModelLogicDialog}
+            onClose={() => setShowModelLogicDialog(false)}
+            dataHealth={dataHealth}
+            onKenpomUploaded={fetchSchedule}
+            onPasteKenpomClipboard={handlePasteKenpomClipboard}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

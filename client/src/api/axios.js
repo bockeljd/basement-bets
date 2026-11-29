@@ -10,7 +10,11 @@ const api = axios.create({
 const CACHEABLE_GETS = new Set([
     '/api/board',
     '/api/ncaam/top-picks',
-    '/api/ncaam/history'
+    '/api/ncaam/history',
+    '/api/ncaam/publication-status',
+    '/api/financials',
+    '/api/data-health',
+    '/api/ncaam/matchup-profiles',
 ]);
 
 // Request Interceptor: Inject Token Dynamically

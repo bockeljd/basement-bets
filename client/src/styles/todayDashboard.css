@@ -280,3 +280,16 @@ dialog.today-modal::backdrop {
   background: rgb(2 6 23 / 0.78);
   backdrop-filter: blur(6px);
 }
+
+/* Below-the-fold rendering containment: never apply to above-the-fold Best Bets */
+@supports (content-visibility: auto) {
+  .today-close-calls-grid > .today-close-call-card:nth-child(n+4) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 280px;
+  }
+
+  .today-board-table tbody tr:nth-child(n+12) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 56px;
+  }
+}
