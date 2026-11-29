@@ -375,7 +375,14 @@ export const getRecQualityScore = (rec) => {
 
 export const getConfidenceMeta = (rec) => {
   if (!rec) {
-    return { tier: 'LOW', score: null, sortScore: -1, badgeCls: 'bg-slate-800 text-slate-300 border-slate-700' };
+    return {
+      tier: 'LOW',
+      label: 'Low',
+      score: null,
+      sortScore: -1,
+      badgeCls: 'bg-slate-800 text-slate-300 border-slate-700',
+      dotCls: 'bg-slate-400',
+    };
   }
   const rawTier = String(
     rec.confidence_tier || (typeof rec.confidence === 'string' ? rec.confidence : '') || ''
@@ -387,16 +394,35 @@ export const getConfidenceMeta = (rec) => {
       rec.confidence_score ??
       (typeof rec.confidence === 'number' ? rec.confidence : NaN)
   );
-  const score = Number.isFinite(rawScore) ? Math.round(rawScore <= 1 ? rawScore * 100 : rawScore) : null;
+  let score = Number.isFinite(rawScore) ? Math.round(rawScore <= 1 ? rawScore * 100 : rawScore) : null;
+  if (score === null) {
+    const rawProb = rec.win_prob_lb10 ?? rec.calibrated_win_prob ?? rec.win_prob;
+    const pNum = rawProb !== null && rawProb !== undefined && rawProb !== '' ? Number(rawProb) : NaN;
+    if (Number.isFinite(pNum)) {
+      const p = Math.max(0, Math.min(1, pNum > 1.5 ? pNum / 100 : pNum));
+      const evVal = getRecEv(rec);
+      if (evVal !== null && evVal <= 0) {
+        score = Math.max(15, Math.min(49, Math.round(p * 90)));
+      } else if (p >= 0.565) {
+        score = Math.min(95, 80 + Math.round((p - 0.565) * 150));
+      } else if (p >= 0.52) {
+        score = 55 + Math.round(((p - 0.52) / 0.045) * 24);
+      } else {
+        score = Math.max(15, Math.min(49, Math.round(p * 90)));
+      }
+    }
+  }
   const isSmartRisk =
     Boolean(rec.is_smart_risk) ||
     String(rec.risk_tier || '').trim().toUpperCase() === 'SMART_RISK';
   if (isSmartRisk) {
     return {
       tier: 'SMART_RISK',
+      label: 'Smart Risk',
       score,
       sortScore: Math.max(score ?? 52, 52),
       badgeCls: 'bg-indigo-500/15 text-indigo-200 border-indigo-400/40',
+      dotCls: 'bg-indigo-400',
     };
   }
   const resolved =
@@ -413,25 +439,52 @@ export const getConfidenceMeta = (rec) => {
   if (resolved === 'HIGH') {
     return {
       tier: 'HIGH',
+      label: 'High',
       score,
       sortScore,
       badgeCls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+      dotCls: 'bg-emerald-400',
     };
   }
   if (resolved === 'MEDIUM') {
     return {
       tier: 'MEDIUM',
+      label: 'Medium',
       score,
       sortScore,
       badgeCls: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+      dotCls: 'bg-amber-400',
     };
   }
   return {
     tier: 'LOW',
+    label: 'Low',
     score,
     sortScore,
     badgeCls: 'bg-slate-800 text-slate-300 border-slate-700',
+    dotCls: 'bg-slate-400',
   };
+};
+
+export const getCloseCallTargetText = (lean) => {
+  if (!lean) return null;
+  const mkt = Number(lean.market_line);
+  const fair = Number(lean.fair_line);
+  const bt = String(lean.bet_type || lean.market_type || '').toUpperCase();
+  if (!Number.isFinite(mkt) || !Number.isFinite(fair) || (bt !== 'SPREAD' && bt !== 'TOTAL')) {
+    return null;
+  }
+  const edgeAbs = Number.isFinite(Number(lean.edge_points)) ? Math.abs(Number(lean.edge_points)) : Math.abs(fair - mkt);
+  const targetGap = bt === 'TOTAL' ? 4.0 : 2.5;
+  const needed = Math.max(0.5, Math.ceil((targetGap - edgeAbs) * 2) / 2);
+  if (bt === 'TOTAL') {
+    const isOver = String(lean.selection || '').toUpperCase().startsWith('OVER');
+    const targetLine = isOver ? mkt - needed : mkt + needed;
+    return `Watch for ${targetLine.toFixed(1)} or ${isOver ? 'lower' : 'higher'} (${needed.toFixed(1)} pt better)`;
+  }
+  const targetLine = mkt + needed;
+  const targetStr = targetLine > 0 ? `+${targetLine.toFixed(1)}` : targetLine.toFixed(1);
+  return `Watch for ${targetStr} or better (+${needed.toFixed(1)} pt)`;
 };
 
 export const buildWhyPickReasons = (rec, game) => {

@@ -226,12 +226,16 @@ const TodayPlayCard = ({
             <span className="font-semibold text-slate-200">{bookName}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono font-semibold text-indigo-300">Bet {sizeSummary}</span>
-            {isSmartRisk && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-indigo-200 font-semibold">Smart Risk</span>
-              </>
-            )}
+            <span aria-hidden="true">·</span>
+            <span
+              className="inline-flex items-center gap-1 text-slate-300 font-medium"
+              title={`Model confidence${conf.score !== null ? `: ${conf.score}/100` : ''}`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${conf.dotCls}`} aria-hidden="true" />
+              <span>
+                {conf.label} Conf{conf.score !== null ? ` ${conf.score}` : ''}
+              </span>
+            </span>
           </div>
 
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">

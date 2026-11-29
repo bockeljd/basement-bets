@@ -6,6 +6,7 @@ import {
   explainPickPlainly,
   fetchWithRetry,
   getBetTimingGuidance,
+  getCloseCallTargetText,
   getConfidenceMeta,
   getLiveGameStatus,
   getOutcomeOutlineClasses,
@@ -665,5 +666,43 @@ describe('Today recommendations', () => {
         maxTags: 2,
       })
     ).toEqual(['sharp_price_edge', 'rlm_confirmed']);
+  });
+
+  it('derives fallback 0-100 confidence scores for Close Call leans and formats watch targets', () => {
+    const med = getConfidenceMeta({ bet_type: 'SPREAD', win_prob: 0.542, ev: 0.014 });
+    expect(med.tier).toBe('MEDIUM');
+    expect(med.label).toBe('Medium');
+    expect(med.score).toBe(67);
+    expect(med.dotCls).toBe('bg-amber-400');
+
+    const high = getConfidenceMeta({ bet_type: 'SPREAD', win_prob: 0.58, ev: 0.03 });
+    expect(high.tier).toBe('HIGH');
+    expect(high.label).toBe('High');
+    expect(high.score).toBe(82);
+
+    const low = getConfidenceMeta({ bet_type: 'SPREAD', win_prob: 0.54, ev: -0.01 });
+    expect(low.tier).toBe('LOW');
+    expect(low.label).toBe('Low');
+    expect(low.score).toBe(49);
+
+    expect(
+      getCloseCallTargetText({
+        bet_type: 'SPREAD',
+        selection: 'Hampton Pirates +9.5',
+        market_line: 9.5,
+        fair_line: 8.0,
+        edge_points: 1.5,
+      })
+    ).toBe('Watch for +10.5 or better (+1.0 pt)');
+
+    expect(
+      getCloseCallTargetText({
+        bet_type: 'TOTAL',
+        selection: 'OVER 145.5',
+        market_line: 145.5,
+        fair_line: 148.5,
+        edge_points: 3.0,
+      })
+    ).toBe('Watch for 144.5 or lower (1.0 pt better)');
   });
 });

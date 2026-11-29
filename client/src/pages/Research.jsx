@@ -20,6 +20,7 @@ import ParlayRecommendations from '../components/ParlayRecommendations';
 import TodayDataHealthStrip, { summarizeDataHealth } from '../components/today/TodayDataHealthStrip';
 import SlatePublication from '../components/today/SlatePublication';
 import TodayPlayCard from '../components/today/TodayPlayCard';
+import TodayCloseCallCard from '../components/today/TodayCloseCallCard';
 import TodayFullBoardTable from '../components/today/TodayFullBoardTable';
 import TodayMatchupModal from '../components/today/TodayMatchupModal';
 import ModelLogicDialog from '../components/today/ModelLogicDialog';
@@ -1397,11 +1398,16 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
             <section className="pt-2 space-y-3" aria-labelledby="close-calls-heading">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
-                  <h3 id="close-calls-heading" className="text-sm font-bold text-indigo-200 tracking-tight">
-                    Close Calls (Almost Official Bets)
-                  </h3>
+                  <div className="flex items-center gap-2">
+                    <h3 id="close-calls-heading" className="text-sm font-bold text-indigo-200 tracking-tight">
+                      Close Calls (Almost Official Bets)
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/30 text-[11px] font-mono font-bold text-indigo-200">
+                      {closestLeans.length}
+                    </span>
+                  </div>
                   <p className="text-xs text-slate-400">
-                    Games where our line differs from the sportsbook, just shy of an official bet. Pass unless odds move in your favor.
+                    Games where our line differs from the sportsbook, just shy of an official bet. Pass unless odds move to the target.
                   </p>
                 </div>
                 <button
@@ -1413,158 +1419,18 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {closestLeans.map(({ id, game, lean, meta, ctx }) => {
-                  const reasonTxt = safeReasonText(lean.reason || meta?.reason);
-                  const projScore = getProjectedScore(game, { context: ctx }, lean);
-                  const liveInfo = getLiveGameStatus(game, lean, ctx);
-                  const leanSurface = getOutcomeOutlineClasses(liveInfo.trendVerdict, 'lean');
-                  const isLeanSettled = Boolean(leanSurface.outcome);
-                  const leanCoverDisplay = (liveInfo.coverText || '')
-                    .replace(/^Bet Won\b/i, 'Lean Hit')
-                    .replace(/^Bet Lost\b/i, 'Lean Missed');
-                  return (
-                    <article
-                      key={id}
-                      className={`min-w-0 rounded-2xl p-4 flex flex-col justify-between gap-3 transition-colors ${leanSurface.cardCls}`}
-                    >
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
-                          {liveInfo.isLive ? (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 font-bold text-[10px]">
-                              <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
-                              LIVE {liveInfo.hasScore ? `(${liveInfo.awayScore}-${liveInfo.homeScore})` : ''}
-                              {liveInfo.periodLabel ? ` · ${liveInfo.periodLabel}` : ''}
-                            </span>
-                          ) : liveInfo.isFinal ? (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-bold text-[10px]">
-                              FINAL {liveInfo.hasScore ? `(${liveInfo.awayScore}-${liveInfo.homeScore})` : ''}
-                            </span>
-                          ) : (
-                            <span>{fmtTimeEt(game.start_time)} ET</span>
-                          )}
-                          <span className={`px-2 py-0.5 rounded-full border font-bold text-[10px] ${leanSurface.badgeCls}`}>
-                            {leanSurface.outcome === 'WON'
-                              ? 'Close Call · Lean Hit'
-                              : leanSurface.outcome === 'LOST'
-                                ? 'Close Call · Lean Miss'
-                                : leanSurface.outcome === 'PUSH'
-                                  ? 'Close Call · Push'
-                                  : 'Close Call'}
-                          </span>
-                        </div>
-                        <div className="text-xs font-semibold text-slate-200 leading-snug break-words">
-                          {game.away_team} @ {game.home_team}
-                        </div>
-                        {(liveInfo.isLive || liveInfo.isFinal || isLeanSettled) && leanCoverDisplay && (
-                          <div className="space-y-1">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${
-                                isLeanSettled
-                                  ? leanSurface.badgeCls
-                                  : liveInfo.coverTone === 'win'
-                                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                                    : liveInfo.coverTone === 'loss'
-                                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
-                                      : liveInfo.coverTone === 'tossup'
-                                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-                                        : 'bg-slate-800 border-slate-700 text-slate-200'
-                              }`}
-                            >
-                              {leanCoverDisplay}
-                            </span>
-                            {liveInfo.trendDetail && (
-                              <p className="text-[11px] text-slate-300 leading-snug">{liveInfo.trendDetail}</p>
-                            )}
-                          </div>
-                        )}
-                        {projScore && (
-                          <div className="text-[11px] text-sky-300 font-medium leading-snug break-words">
-                            Projected Final: {projScore.text}
-                          </div>
-                        )}
-                        <div className="rounded-xl border border-indigo-500/25 bg-slate-950/75 px-3 py-2 space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-                            <span className="text-sm font-bold text-white leading-snug break-words">
-                              {lean.selection}{' '}
-                              {lean.price != null && (
-                                <span className="font-mono text-xs text-emerald-300">({fmtOdds(lean.price)})</span>
-                              )}
-                            </span>
-                            <span className="text-xs font-mono font-bold text-indigo-300">
-                              {lean.edge_points != null ? `${Math.abs(Number(lean.edge_points)).toFixed(1)} pt gap` : ''}{' '}
-                              {lean.ev_pct != null ? `(${fmtSigned(lean.ev_pct, 1)}%)` : ''}
-                            </span>
-                          </div>
-                          <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2">
-                            <span>Sportsbook: {lean.market_line != null ? lean.market_line : '—'} ({fmtOdds(lean.price)})</span>
-                            <span>·</span>
-                            <span className="text-indigo-300">Our Line: {lean.fair_line != null ? lean.fair_line : '—'}</span>
-                          </div>
-                        </div>
-                        {!liveInfo.isLive && !liveInfo.isFinal && !isLeanSettled && (() => {
-                          const mkt = Number(lean.market_line);
-                          const fair = Number(lean.fair_line);
-                          const bt = String(lean.bet_type || '').toUpperCase();
-                          if (!Number.isFinite(mkt) || !Number.isFinite(fair) || (bt !== 'SPREAD' && bt !== 'TOTAL')) return null;
-                          const edgeAbs = Number.isFinite(Number(lean.edge_points)) ? Math.abs(Number(lean.edge_points)) : Math.abs(fair - mkt);
-                          const targetGap = bt === 'TOTAL' ? 4.0 : 2.5;
-                          const needed = Math.max(0.5, Math.ceil((targetGap - edgeAbs) * 2) / 2);
-                          let targetText = `Needs ~${needed.toFixed(1)} pt better line`;
-                          if (bt === 'TOTAL') {
-                            const isOver = String(lean.selection || '').toUpperCase().startsWith('OVER');
-                            const targetLine = isOver ? mkt - needed : mkt + needed;
-                            targetText = `Watch for ${targetLine.toFixed(1)} or ${isOver ? 'lower' : 'higher'} (${needed.toFixed(1)} pts better)`;
-                          } else {
-                            const targetLine = mkt + needed;
-                            targetText = `Watch for ${targetLine > 0 ? `+${targetLine.toFixed(1)}` : targetLine.toFixed(1)} or better (${needed.toFixed(1)} pts better)`;
-                          }
-                          return (
-                            <div className="text-[11px] text-amber-200/95 bg-amber-500/10 border border-amber-500/25 rounded-lg px-2 py-1 font-medium">
-                              {targetText}
-                            </div>
-                          );
-                        })()}
-                        {reasonTxt && (
-                          <p className="text-[11px] text-slate-400 line-clamp-2">{reasonTxt}</p>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2 pt-2 border-t border-slate-800/80">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenGameDetails(game)}
-                          aria-label={`Details for ${game.away_team} at ${game.home_team}`}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer"
-                        >
-                          <BarChart2 size={12} aria-hidden="true" />
-                          <span>Details</span>
-                        </button>
-                        {onAddBet && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onAddBet({
-                                sport: game.sport || leagueFilter,
-                                game: `${game.away_team} @ ${game.home_team}`,
-                                market: lean.bet_type,
-                                pick: lean.selection,
-                                line: lean.market_line,
-                                odds: lean.price,
-                                book: lean.book || 'Consensus',
-                              })
-                            }
-                            aria-label={`Add Bet ${lean.selection}`}
-                            className="inline-flex items-center justify-center gap-1 min-h-[44px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
-                          >
-                            <PlusCircle size={12} aria-hidden="true" />
-                            <span>Add Bet</span>
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {closestLeans.map(({ id, game, lean, meta, ctx }) => (
+                  <TodayCloseCallCard
+                    key={id}
+                    game={game}
+                    lean={lean}
+                    meta={meta}
+                    ctx={ctx}
+                    onOpenDetails={handleOpenGameDetails}
+                    onAddBet={onAddBet}
+                  />
+                ))}
               </div>
             </section>
           )}
