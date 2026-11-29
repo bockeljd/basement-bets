@@ -434,31 +434,40 @@ class GradingService:
             e.home_team,
             e.away_team,
             CASE
-              WHEN m.market_type = 'TOTAL' AND UPPER(TRIM(m.pick)) IN ('OVER', 'UNDER') THEN UPPER(TRIM(m.pick))
-              WHEN m.market_type = 'TOTAL' AND UPPER(COALESCE(m.selection, '')) LIKE 'OVER%%' THEN 'OVER'
-              WHEN m.market_type = 'TOTAL' AND UPPER(COALESCE(m.selection, '')) LIKE 'UNDER%%' THEN 'UNDER'
-              WHEN m.market_type IN ('SPREAD', 'MONEYLINE') AND (
+              WHEN m.market_type IN ('TOTAL', 'TOTAL_1H') AND (
+                UPPER(TRIM(COALESCE(m.pick, ''))) IN ('OVER', '1H OVER')
+                OR UPPER(COALESCE(m.selection, '')) LIKE '%%OVER%%'
+                OR UPPER(COALESCE(m.pick, '')) LIKE '%%OVER%%'
+              ) THEN 'OVER'
+              WHEN m.market_type IN ('TOTAL', 'TOTAL_1H') AND (
+                UPPER(TRIM(COALESCE(m.pick, ''))) IN ('UNDER', '1H UNDER')
+                OR UPPER(COALESCE(m.selection, '')) LIKE '%%UNDER%%'
+                OR UPPER(COALESCE(m.pick, '')) LIKE '%%UNDER%%'
+              ) THEN 'UNDER'
+              WHEN m.market_type IN ('SPREAD', 'SPREAD_1H', 'MONEYLINE') AND (
                 LOWER(TRIM(m.pick)) = 'home'
                 OR LOWER(TRIM(m.pick)) = LOWER(TRIM(e.home_team))
-                OR LOWER(TRIM(COALESCE(m.selection, ''))) LIKE (LOWER(TRIM(e.home_team)) || ' %%')
+                OR TRIM(REPLACE(REPLACE(LOWER(TRIM(COALESCE(m.pick, ''))), '1h ', ''), ' 1h', '')) = LOWER(TRIM(e.home_team))
+                OR TRIM(REPLACE(REPLACE(LOWER(TRIM(COALESCE(m.selection, ''))), '1h ', ''), ' 1h', '')) LIKE (LOWER(TRIM(e.home_team)) || ' %%')
               ) THEN 'HOME'
-              WHEN m.market_type IN ('SPREAD', 'MONEYLINE') AND (
+              WHEN m.market_type IN ('SPREAD', 'SPREAD_1H', 'MONEYLINE') AND (
                 LOWER(TRIM(m.pick)) = 'away'
                 OR LOWER(TRIM(m.pick)) = LOWER(TRIM(e.away_team))
-                OR LOWER(TRIM(COALESCE(m.selection, ''))) LIKE (LOWER(TRIM(e.away_team)) || ' %%')
+                OR TRIM(REPLACE(REPLACE(LOWER(TRIM(COALESCE(m.pick, ''))), '1h ', ''), ' 1h', '')) = LOWER(TRIM(e.away_team))
+                OR TRIM(REPLACE(REPLACE(LOWER(TRIM(COALESCE(m.selection, ''))), '1h ', ''), ' 1h', '')) LIKE (LOWER(TRIM(e.away_team)) || ' %%')
               ) THEN 'AWAY'
               ELSE NULL
             END AS side
           FROM model_predictions m
           JOIN events e ON e.id = m.event_id
           WHERE (
-              (m.market_type IN ('SPREAD','TOTAL') AND m.close_line IS NULL)
+              (m.market_type IN ('SPREAD','TOTAL','SPREAD_1H','TOTAL_1H') AND m.close_line IS NULL)
               OR (m.market_type='MONEYLINE' AND m.close_price IS NULL)
             )
             AND e.start_time < CURRENT_TIMESTAMP
             AND e.start_time > (CURRENT_TIMESTAMP - (%(d)s || ' days')::interval)
             {ev_clause}
-            AND m.market_type IN ('SPREAD', 'TOTAL', 'MONEYLINE')
+            AND m.market_type IN ('SPREAD', 'TOTAL', 'MONEYLINE', 'SPREAD_1H', 'TOTAL_1H')
             AND UPPER(COALESCE(m.market_type, '')) <> 'AUTO'
             AND m.pick IS NOT NULL
             AND TRIM(m.pick) <> ''
@@ -478,26 +487,44 @@ class GradingService:
             c.base_price,
             s.line_value,
             s.price,
-            s.captured_at
+            s.captured_at,
+            s.close_book,
+            s.close_book_tier
           FROM candidates c
           JOIN LATERAL (
-            SELECT line_value, price, captured_at
+            SELECT
+              line_value,
+              price,
+              captured_at,
+              book AS close_book,
+              CASE
+                WHEN c.book IS NOT NULL AND TRIM(c.book) <> '' AND LOWER(book) = LOWER(c.book) THEN 0
+                WHEN LOWER(COALESCE(book, '')) IN ('pinnacle', 'circa sports', 'circa', 'lowvig', 'bookmaker', 'betonline', 'betonlineag') THEN 1
+                WHEN LOWER(COALESCE(book, '')) = 'consensus' THEN 2
+                ELSE 3
+              END AS close_book_tier
             FROM odds_snapshots
             WHERE event_id = c.event_id
               AND market_type = c.market_type
               AND side = c.side
-              AND COALESCE(book, '') NOT IN ('action_open', 'open')
-              AND (c.league <> 'NCAAM' OR (lower(book)=lower(c.book) AND abs(price)>=100))
+              AND COALESCE(book, '') NOT IN ('action_open', 'open', '', 'unknown')
+              AND LOWER(COALESCE(book, '')) NOT LIKE 'action!_book!_%%' ESCAPE '!'
+              AND (LOWER(COALESCE(book, '')) = 'consensus' OR ABS(COALESCE(price, 0)) >= 100)
               AND captured_at < c.start_time
               AND (
-                (c.market_type IN ('SPREAD', 'TOTAL') AND line_value IS NOT NULL)
+                (c.market_type IN ('SPREAD', 'TOTAL', 'SPREAD_1H', 'TOTAL_1H') AND line_value IS NOT NULL)
                 OR (c.market_type = 'MONEYLINE' AND price IS NOT NULL AND price != 0)
               )
             ORDER BY
+              CASE WHEN captured_at >= c.start_time - INTERVAL '4 hours' THEN 0 ELSE 1 END ASC,
+              CASE
+                WHEN c.book IS NOT NULL AND TRIM(c.book) <> '' AND LOWER(book) = LOWER(c.book) THEN 0
+                WHEN LOWER(COALESCE(book, '')) IN ('pinnacle', 'circa sports', 'circa', 'lowvig', 'bookmaker', 'betonline', 'betonlineag') THEN 1
+                WHEN LOWER(COALESCE(book, '')) = 'consensus' THEN 2
+                ELSE 3
+              END ASC,
               captured_at DESC,
-              (CASE WHEN LOWER(COALESCE(book, '')) IN ('pinnacle', 'circa sports', 'bookmaker') THEN 0
-                    WHEN LOWER(COALESCE(book, '')) = 'consensus' THEN 1
-                    ELSE 2 END) ASC, id DESC
+              id DESC
             LIMIT 1
           ) s ON TRUE
           WHERE c.side IS NOT NULL
@@ -508,10 +535,11 @@ class GradingService:
             line_value,
             price,
             captured_at,
+            close_book_tier,
             CASE
-              WHEN market_type = 'SPREAD' AND base_line IS NOT NULL THEN ROUND((base_line - line_value)::numeric, 2)::double precision
-              WHEN market_type = 'TOTAL' AND side = 'OVER' AND base_line IS NOT NULL THEN ROUND((line_value - base_line)::numeric, 2)::double precision
-              WHEN market_type = 'TOTAL' AND side = 'UNDER' AND base_line IS NOT NULL THEN ROUND((base_line - line_value)::numeric, 2)::double precision
+              WHEN market_type IN ('SPREAD', 'SPREAD_1H') AND base_line IS NOT NULL THEN ROUND((base_line - line_value)::numeric, 2)::double precision
+              WHEN market_type IN ('TOTAL', 'TOTAL_1H') AND side = 'OVER' AND base_line IS NOT NULL THEN ROUND((line_value - base_line)::numeric, 2)::double precision
+              WHEN market_type IN ('TOTAL', 'TOTAL_1H') AND side = 'UNDER' AND base_line IS NOT NULL THEN ROUND((base_line - line_value)::numeric, 2)::double precision
               WHEN market_type = 'MONEYLINE' AND base_price IS NOT NULL AND base_price != 0 AND price IS NOT NULL AND price != 0 THEN
                 ROUND(
                   ((
@@ -529,10 +557,15 @@ class GradingService:
         )
         UPDATE model_predictions m
         SET
-          close_line = CASE WHEN c.market_type IN ('SPREAD','TOTAL') THEN c.line_value ELSE m.close_line END,
+          close_line = CASE WHEN c.market_type IN ('SPREAD','TOTAL','SPREAD_1H','TOTAL_1H') THEN c.line_value ELSE m.close_line END,
           close_price = c.price,
           close_captured_at = c.captured_at,
-          clv_method = CASE WHEN c.market_type='MONEYLINE' THEN 'odds_snapshot_ml_prob_before_tip' ELSE 'odds_snapshot_before_tip' END,
+          clv_method = CASE
+            WHEN c.market_type='MONEYLINE' THEN 'odds_snapshot_ml_prob_before_tip'
+            WHEN c.close_book_tier = 0 THEN 'odds_snapshot_same_book_before_tip'
+            WHEN c.close_book_tier = 1 THEN 'odds_snapshot_sharp_before_tip'
+            ELSE 'odds_snapshot_before_tip'
+          END,
           clv_points = c.clv_val
         FROM computed c
         WHERE m.id=c.mid

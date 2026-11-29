@@ -600,6 +600,25 @@ def main():
         print(json.dumps(published_holdout(days), indent=2))
         return
 
+    if mode == "price_edge_clv":
+        from src.services.ncaam_price_edge_backtest import run_price_edge_and_clv_report
+
+        report = run_price_edge_and_clv_report(days=days, limit_games=limit)
+        out_path = os.getenv('BACKTEST_OUTPUT_PATH', 'backtest_output.json')
+        try:
+            with open(out_path, 'w') as f:
+                json.dump(report, f, indent=2, default=str)
+            print(f"[price_edge_clv] wrote full report to {out_path}")
+        except Exception as e:
+            print(f"[price_edge_clv] failed to write {out_path}: {e}")
+        print(json.dumps({
+            "days": report.get("days"),
+            "odds_coverage": report.get("odds_coverage"),
+            "all_games_model_clv": report.get("all_games_model_clv"),
+            "price_discrepancy_backtest": report.get("price_discrepancy_backtest"),
+        }, indent=2, default=str))
+        return
+
     # Use fixed weights if provided
     print('[backtest] env overrides:', {
         'NCAAM_W_BASE': os.getenv('NCAAM_W_BASE'),

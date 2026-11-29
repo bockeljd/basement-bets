@@ -8,7 +8,7 @@ on:
         required: true
         default: "14"
       mode:
-        description: "Backtest mode: mae|simulate"
+        description: "Backtest mode: mae|simulate|tune_weights|published_holdout|price_edge_clv"
         required: true
         default: "simulate"
       limit:

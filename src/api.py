@@ -6317,6 +6317,19 @@ async def rebuild_ncaam_live_calibration(user: dict = Depends(get_current_user))
     return rebuild_live_calibration(persist=True)
 
 
+@app.get("/api/ncaam/edge-clv-diagnostics")
+async def get_ncaam_edge_clv_diagnostics(
+    response: Response,
+    days: int = 60,
+    limit_games: int = 600,
+):
+    """Read-only full-slate CLV and top-down price-discrepancy backtest diagnostics."""
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    from src.services.ncaam_price_edge_backtest import run_price_edge_and_clv_report
+
+    return run_price_edge_and_clv_report(days=days, limit_games=limit_games)
+
+
 @app.api_route("/api/jobs/ingest_events/{league}", methods=["GET", "POST"])
 async def trigger_event_ingestion(league: str, date: Optional[str] = None, authorized: bool = Depends(verify_cron_secret)):
     """
