@@ -211,6 +211,46 @@ export const normalizeMovementTag = (tag) => {
   return { label: String(tag || '').replace(/_/g, ' '), tone: 'slate' };
 };
 
+const PRICE_EDGE_TAG_PRIORITY = ['sharp_price_edge', 'top_down_spread_edge', 'lagging_book_edge'];
+
+export const dedupeMovementTags = (rawTags, { isSmartRisk = false, maxTags = 2 } = {}) => {
+  if (!Array.isArray(rawTags) || maxTags <= 0) return [];
+  const cleaned = rawTags
+    .map((t) => String(t || '').trim())
+    .filter(Boolean)
+    .filter((t) => {
+      const low = t.toLowerCase();
+      if (/^disagree=/i.test(low)) return false;
+      if (isSmartRisk && low === 'smart_risk_high_return') return false;
+      return true;
+    });
+
+  const bestPriceEdge = PRICE_EDGE_TAG_PRIORITY.find((p) =>
+    cleaned.some((t) => t.toLowerCase() === p)
+  );
+  const priceEdgeSet = new Set(PRICE_EDGE_TAG_PRIORITY);
+
+  const seenLabels = new Set();
+  const out = [];
+  let addedPriceEdge = false;
+
+  for (const tag of cleaned) {
+    const low = tag.toLowerCase();
+    let candidate = tag;
+    if (priceEdgeSet.has(low)) {
+      if (addedPriceEdge) continue;
+      candidate = bestPriceEdge;
+      addedPriceEdge = true;
+    }
+    const labelKey = normalizeMovementTag(candidate).label.toLowerCase();
+    if (seenLabels.has(labelKey)) continue;
+    seenLabels.add(labelKey);
+    out.push(candidate);
+    if (out.length >= maxTags) break;
+  }
+  return out;
+};
+
 export const getRecEv = (rec) => {
   if (!rec) return null;
   const raw = rec.ev ?? rec.ev_raw ?? rec.expected_value ?? rec.ev_per_unit;

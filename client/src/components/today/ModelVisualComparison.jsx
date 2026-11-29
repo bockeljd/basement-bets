@@ -5,7 +5,7 @@ import { Target, Layers } from 'lucide-react';
  * Visual Sportsbook vs. Basement Model comparison bar + projected final score.
  * Highlights the point cushion between the sportsbook line and independent ratings.
  */
-const ModelVisualComparison = ({ visualData, projectedScore, compact = false }) => {
+const ModelVisualComparison = ({ visualData, projectedScore, compact = false, embedded = false }) => {
   if (!visualData && !projectedScore) return null;
 
   const leftPct = visualData ? Math.min(visualData.bookPct, visualData.fairPct) : 0;
@@ -13,9 +13,13 @@ const ModelVisualComparison = ({ visualData, projectedScore, compact = false }) 
 
   return (
     <div
-      className={`rounded-xl border border-slate-800/90 bg-slate-950/75 ${
-        compact ? 'p-3 space-y-2.5' : 'p-4 space-y-3'
-      }`}
+      className={
+        embedded
+          ? 'space-y-2.5'
+          : `rounded-xl border border-slate-800/90 bg-slate-950/75 ${
+              compact ? 'p-3 space-y-2.5' : 'p-4 space-y-3'
+            }`
+      }
     >
       {/* Projected Final Score (full mode only; compact tiles show it in the metric strip) */}
       {!compact && projectedScore && (

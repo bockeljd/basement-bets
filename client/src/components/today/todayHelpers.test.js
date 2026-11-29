@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCachedAnalysisResult,
+  dedupeMovementTags,
   dedupeBoardGames,
   explainPickPlainly,
   fetchWithRetry,
@@ -648,5 +649,21 @@ describe('Today recommendations', () => {
     expect(fhTotal.howItWins).toContain('1st Half:');
     expect(fhTotal.howItWins).toContain('67+ first-half points');
     expect(fhTotal.shortRule).toBe('1st Half: Needs 67+ combined pts');
+  });
+
+  it('deduplicates overlapping price-edge tags and filters raw diagnostic tags', () => {
+    expect(
+      dedupeMovementTags(['lagging_book_edge', 'top_down_spread_edge', 'disagree=1.0'], {
+        isSmartRisk: false,
+        maxTags: 2,
+      })
+    ).toEqual(['top_down_spread_edge']);
+
+    expect(
+      dedupeMovementTags(['lagging_book_edge', 'sharp_price_edge', 'rlm_confirmed', 'smart_risk_high_return'], {
+        isSmartRisk: true,
+        maxTags: 2,
+      })
+    ).toEqual(['sharp_price_edge', 'rlm_confirmed']);
   });
 });
