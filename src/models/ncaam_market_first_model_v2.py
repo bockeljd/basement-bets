@@ -3676,6 +3676,17 @@ class NCAAMMarketFirstModelV2(BaseModel):
         if p_val >= 1.0:
             return 1.0
         cal = self._load_winprob_calibration()
+        # No usable current-season calibration curve (e.g. n_obs=0 early in the season):
+        # raw model probabilities have been badly overconfident (avg predicted ~60% vs ~47%
+        # actual over 285 graded picks), so shrink toward 50% instead of trusting them raw.
+        # Symmetric around 0.5, so p and 1-p stay coherent in _binary_probabilities.
+        if (cal or {}).get('source') == 'raw_fallback' and len((cal or {}).get('points') or []) < 2:
+            try:
+                k = float(os.getenv('NCAAM_WINPROB_FALLBACK_SHRINK', '0.4'))
+                k = max(0.0, min(1.0, k))
+            except Exception:
+                k = 0.4
+            return 0.5 + k * (p_val - 0.5)
         try:
             default_blend = '0.25' if is_early_season else '0.35'
             blend_w = float(os.getenv('NCAAM_WINPROB_CAL_BLEND', default_blend))
