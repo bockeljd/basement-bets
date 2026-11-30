@@ -4336,7 +4336,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
                 line_qual = (q_price >= -120) and ((s_le is not None and s_le >= 1.0) or (m_le is not None and m_le >= 1.0))
                 ev_qual = (s_ev is not None and s_ev >= 0.02) or (m_ev is not None and m_ev >= 0.02)
-                if not (line_qual or ev_qual):
+                if abs(float(market_line_s)) >= 15.0:
+                    if not line_qual:
+                        return None
+                elif not (line_qual or ev_qual):
                     return None
 
                 if sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= 0.02)):

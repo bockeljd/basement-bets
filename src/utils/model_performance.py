@@ -834,3 +834,73 @@ def dedupe_and_merge_history(canonical_rows: list, fallback_rows: list, extra_co
         merged.append(row)
 
     return merged
+
+
+def compute_live_quote_status(
+    market_type: str,
+    side: str,
+    locked_line,
+    locked_price,
+    locked_book: str,
+    latest_quote: dict | None,
+) -> dict | None:
+    """Compare a locked recommendation against the latest retail sportsbook quote."""
+    if not latest_quote or not isinstance(latest_quote, dict):
+        return None
+    try:
+        latest_price = int(latest_quote.get("price"))
+        locked_p = int(locked_price)
+    except Exception:
+        return None
+
+    mkt = str(market_type or "").strip().upper()
+    side_u = str(side or "").strip().upper()
+    latest_book = str(latest_quote.get("book") or locked_book or "").strip()
+    locked_b = str(locked_book or "").strip()
+    cap_raw = latest_quote.get("captured_at")
+    captured_at = cap_raw.isoformat() if hasattr(cap_raw, "isoformat") else (str(cap_raw) if cap_raw else None)
+    price_delta = latest_price - locked_p
+
+    is_ml = mkt in ("MONEYLINE", "ML", "H2H")
+    if is_ml:
+        latest_line = None
+        line_delta = None
+        if price_delta >= 5:
+            status, label = "BETTER", "Better Price"
+        elif price_delta >= -5:
+            status, label = "AVAILABLE", "Available"
+        elif price_delta >= -15:
+            status, label = "MOVED_SLIGHT", "Slightly Worse"
+        else:
+            status, label = "MOVED_PAST", "Line Moved Past"
+    else:
+        try:
+            latest_line = float(latest_quote.get("line_value") if latest_quote.get("line_value") is not None else latest_quote.get("line"))
+            locked_l = float(locked_line)
+        except Exception:
+            return None
+        if mkt in ("TOTAL", "TOTAL_1H"):
+            line_delta = round(locked_l - latest_line, 2) if side_u == "OVER" else round(latest_line - locked_l, 2)
+        else:
+            line_delta = round(latest_line - locked_l, 2)
+
+        if line_delta >= 0.5 or (abs(line_delta) < 1e-6 and price_delta >= 5):
+            status, label = "BETTER", "Better Line"
+        elif abs(line_delta) < 1e-6 and price_delta >= -5:
+            status, label = "AVAILABLE", "Available"
+        elif (abs(line_delta) < 1e-6 and price_delta < -5) or (-0.5 <= line_delta < 0):
+            status, label = "MOVED_SLIGHT", "Slightly Moved"
+        else:
+            status, label = "MOVED_PAST", "Line Moved Past"
+
+    return {
+        "book": latest_book or locked_b,
+        "line": latest_line,
+        "price": latest_price,
+        "captured_at": captured_at,
+        "same_book": bool(locked_b and latest_book and locked_b.lower() == latest_book.lower()),
+        "line_delta": line_delta,
+        "price_delta": price_delta,
+        "status": status,
+        "label": label,
+    }

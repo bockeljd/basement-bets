@@ -1,4 +1,5 @@
 """Refresh provisional Top 6 slots and commit eligible picks at their game cutoffs."""
+import os
 from datetime import datetime, timedelta
 
 from src.database import _exec, get_db_connection, ensure_recommended_slates_tables
@@ -112,10 +113,11 @@ def publish_slate(date_et=None):
                 item.update(opposite_price=row["opposite_price"], opposite_captured_at=row["opposite_at"].isoformat())
             candidates.append(item)
         provisional = rank_top6_items(candidates, limit=6-len(seen)) if len(seen)<6 else []
+        lock_immediate = str(os.getenv("NCAAM_LOCK_IMMEDIATE", "1")).strip().lower() not in ("0", "false", "no")
         pending = []
         for item in provisional:
             deadline = datetime.fromisoformat(item["locks_at"])
-            if deadline - now > timedelta(minutes=10):
+            if not lock_immediate and deadline - now > timedelta(minutes=10):
                 pending.append(item)
                 continue
             # The scheduled checker runs every five minutes. Never backdate a late run.

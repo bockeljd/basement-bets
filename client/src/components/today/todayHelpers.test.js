@@ -581,8 +581,25 @@ describe('Today recommendations', () => {
           closest_lean: { selection: 'OVER 154.5', ev: 0.012, edge_points: 1.1 },
         },
       },
+      'action:ncaam:999': {
+        is_actionable: true,
+        locked: true,
+        locked_at: '2026-11-30T14:00:00Z',
+        locked_rank: 1,
+        live_quote: { book: 'Caesars', line: 26.5, price: -110, status: 'MOVED_PAST' },
+        rec: { selection: 'West Florida +28.5', market_line: 28.5, price: -110, book: 'Caesars' },
+        event: {
+          day_et: '2026-11-30',
+          home_team: 'Florida State',
+          away_team: 'West Florida',
+        },
+      },
     });
     expect(mapped['action:ncaam:123'].context.closest_lean.selection).toBe('OVER 154.5');
+    expect(mapped['action:ncaam:999'].locked).toBe(true);
+    expect(mapped['action:ncaam:999'].lockedAt).toBe('2026-11-30T14:00:00Z');
+    expect(mapped['action:ncaam:999'].lockedRank).toBe(1);
+    expect(mapped['action:ncaam:999'].liveQuote.status).toBe('MOVED_PAST');
     const directKey = makeMatchupKey('2026-11-26', 'Georgetown Hoyas', 'Texas Longhorns');
     expect(mappedByKey[directKey]).toBe(mapped['action:ncaam:123']);
     const swappedBoardRow = {

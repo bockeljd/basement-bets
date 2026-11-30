@@ -32,10 +32,10 @@ export default function SlatePublication({ day }) {
   const hasProvisional = (slate?.provisional?.length || 0) > 0;
   const hasLockedPicks = (slate?.picks?.length || 0) > 0;
   const labels = {
-    rolling: hasProvisional
-      ? `${slate.provisional.length} pick${slate.provisional.length === 1 ? '' : 's'} ready (lock 30–40 min before tip)`
-      : hasLockedPicks
-        ? `${slate.picks.length} locked · Watching remaining games`
+    rolling: hasLockedPicks
+      ? `${slate.picks.length} Official Pick${slate.picks.length === 1 ? '' : 's'} Locked · Watching remaining games`
+      : hasProvisional
+        ? `${slate.provisional.length} qualifying pick${slate.provisional.length === 1 ? '' : 's'} · Verifying retail lock`
         : "0 Recommended Bets Right Now · Checking live odds until 30 min before each tip",
     locked: `Locked at ${time}`,
     stale_odds: "Paused — odds are older than 90 min, refreshing before lock",

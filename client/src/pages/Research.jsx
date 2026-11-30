@@ -704,7 +704,18 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       const meta = lookupTopPickForGame(game, rowTopPicks, rowTopPicksByKey);
       if (meta?.isActionable && meta.rec) {
         seenIds.add(game.id);
-        plays.push({ id: game.id, game, analyzedAt: meta.analyzedAt, rec: meta.rec, context: meta.context || null, conf: getConfidenceMeta(meta.rec) });
+        plays.push({
+          id: game.id,
+          game,
+          analyzedAt: meta.analyzedAt,
+          locked: Boolean(meta.locked),
+          lockedAt: meta.lockedAt || null,
+          lockedRank: meta.lockedRank ?? null,
+          liveQuote: meta.liveQuote || null,
+          rec: meta.rec,
+          context: meta.context || null,
+          conf: getConfidenceMeta(meta.rec),
+        });
       }
     });
 
@@ -727,10 +738,27 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         day_et: ev.day_et || selectedDate,
       };
       seenIds.add(eid);
-      plays.push({ id: eid, game: synthGame, analyzedAt: meta.analyzedAt, rec: meta.rec, context: meta.context || null, conf: getConfidenceMeta(meta.rec) });
+      plays.push({
+        id: eid,
+        game: synthGame,
+        analyzedAt: meta.analyzedAt,
+        locked: Boolean(meta.locked),
+        lockedAt: meta.lockedAt || null,
+        lockedRank: meta.lockedRank ?? null,
+        liveQuote: meta.liveQuote || null,
+        rec: meta.rec,
+        context: meta.context || null,
+        conf: getConfidenceMeta(meta.rec),
+      });
     });
 
     plays.sort((a, b) => {
+      const lockA = a.locked ? 0 : 1;
+      const lockB = b.locked ? 0 : 1;
+      if (lockA !== lockB) return lockA - lockB;
+      if (a.locked && b.locked && a.lockedRank != null && b.lockedRank != null && a.lockedRank !== b.lockedRank) {
+        return Number(a.lockedRank) - Number(b.lockedRank);
+      }
       const riskA = hasTop6RiskFlag(a.rec) ? 1 : 0;
       const riskB = hasTop6RiskFlag(b.rec) ? 1 : 0;
       if (riskA !== riskB) return riskA - riskB;
@@ -848,7 +876,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     const leans = [];
     gamesForLeague.forEach((game) => {
       const meta = lookupTopPickForGame(game, rowTopPicks, rowTopPicksByKey);
-      if (meta?.isActionable) return;
+      if (meta?.isActionable || meta?.locked) return;
       const ctx = meta?.context || null;
       const lean = ctx?.closest_lean || null;
       if (!lean || !lean.selection) return;
@@ -1436,6 +1464,9 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                   rank={item.slateRank}
                   game={item.game}
                   rec={item.rec}
+                  locked={Boolean(item.locked)}
+                  lockedAt={item.lockedAt}
+                  liveQuote={item.liveQuote}
                   analyzedAt={leagueFilter === 'NCAAM' ? item.analyzedAt : null}
                   context={item.context}
                   bankroll={bankroll}

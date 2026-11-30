@@ -8,6 +8,9 @@ import {
   Zap,
   Clock,
   Eye,
+  Lock,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import ModelVisualComparison from './ModelVisualComparison';
 import {
@@ -57,12 +60,18 @@ const TodayPlayCard = ({
   rank,
   game,
   rec,
+  locked = false,
+  lockedAt = null,
+  liveQuote = null,
   context = null,
   analyzedAt = null,
   bankroll = null,
   onOpenDetails,
   onAddBet,
 }) => {
+  const isLocked = Boolean(locked || rec?.locked);
+  const effLockedAt = lockedAt || rec?.locked_at || null;
+  const effLiveQuote = liveQuote || rec?.live_quote || null;
   const conf = getConfidenceMeta(rec);
   const evDecimal = getRecEv(rec);
   const betType = String(rec?.bet_type || rec?.market_type || 'BET').toUpperCase();
@@ -123,6 +132,12 @@ const TodayPlayCard = ({
 
   const isMoneyline = betType === 'ML' || betType === 'MONEYLINE' || betType === 'H2H';
   const isSpreadType = betType === 'SPREAD' || betType === 'SPREAD_1H';
+  const formatLineVal = (val) => {
+    if (isMoneyline || val === null || val === undefined) return '';
+    return isSpreadType ? fmtSigned(val, 1) : Number(val).toFixed(1);
+  };
+  const liveLineDisplay = effLiveQuote ? formatLineVal(effLiveQuote.line) : '';
+  const lockedLineDisplay = formatLineVal(rec?.market_line);
   const fairDisplay =
     isMoneyline
       ? fmtPct(winProb, 1)
@@ -202,6 +217,18 @@ const TodayPlayCard = ({
               )}
               <span>{liveBadgeText}</span>
             </span>
+          ) : isLocked ? (
+            <span
+              title={
+                effLockedAt
+                  ? `Official Pick locked at ${fmtTimeEt(effLockedAt)} ET — graded at this exact locked line`
+                  : 'Official Pick locked — graded at this exact locked line'
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 text-emerald-200 text-[11px] font-bold"
+            >
+              <Lock size={11} aria-hidden="true" />
+              <span>Official · Locked</span>
+            </span>
           ) : timing && timingUi ? (
             <span
               title={timing.reason}
@@ -236,6 +263,12 @@ const TodayPlayCard = ({
                 {conf.label} Conf{conf.score !== null ? ` ${conf.score}` : ''}
               </span>
             </span>
+            {!isLocked && !liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-slate-400">Provisional</span>
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
@@ -259,6 +292,31 @@ const TodayPlayCard = ({
             <p className="today-play-body text-xs text-slate-400 leading-snug">
               {plainBet.shortRule || plainBet.howItWins}
             </p>
+          )}
+
+          {!liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && isLocked && effLiveQuote && (
+            <div
+              className={`flex items-start gap-1.5 text-xs leading-snug pt-0.5 ${
+                effLiveQuote.status === 'MOVED_PAST' || effLiveQuote.status === 'MOVED_SLIGHT'
+                  ? 'text-amber-300'
+                  : 'text-emerald-300'
+              }`}
+            >
+              {effLiveQuote.status === 'MOVED_PAST' || effLiveQuote.status === 'MOVED_SLIGHT' ? (
+                <AlertTriangle size={13} className="shrink-0 mt-0.5" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 size={13} className="shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              <span>
+                {effLiveQuote.status === 'MOVED_PAST'
+                  ? `Line moved to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book} — official pick graded at ${lockedLineDisplay || fmtOdds(rec?.price)}; wait or pass if you missed it.`
+                  : effLiveQuote.status === 'MOVED_SLIGHT'
+                    ? `Moved slightly to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book}`
+                    : effLiveQuote.status === 'BETTER'
+                      ? `Better price now: ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book}`
+                      : `Still available at ${effLiveQuote.book} (${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)})`}
+              </span>
+            </div>
           )}
         </div>
 
@@ -453,7 +511,9 @@ const TodayPlayCard = ({
                   {confTitle}
                   {conf.score !== null ? ` (${conf.score})` : ''}
                   {sizeInfo?.tierLabel ? ` · ${sizeInfo.tierLabel}` : ''}
-                  {analyzedAt && (
+                  {isLocked && effLockedAt ? (
+                    <> · Locked {fmtTimeEt(effLockedAt)} ET</>
+                  ) : analyzedAt && (
                     <>
                       {' · '}Updated {fmtTimeEt(analyzedAt)} ET
                       {game?.start_time && (

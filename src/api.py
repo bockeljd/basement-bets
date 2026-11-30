@@ -3820,6 +3820,41 @@ async def get_ncaam_top_picks(request: Request, date: Optional[str] = None, days
                 """,
                 (list(event_ids),),
             ).fetchall()
+
+            locked_rows = []
+            try:
+                locked_rows = _exec(
+                    conn,
+                    """
+                    SELECT i.event_id, i.rank, i.prediction_id, i.selection, i.bet_line, i.bet_price, i.market_type, i.snapshot,
+                           lq.book AS live_book, lq.line_value AS live_line, lq.price AS live_price, lq.captured_at AS live_captured_at
+                    FROM recommended_slate_items i
+                    JOIN recommended_slates rs ON rs.id = i.slate_id
+                    LEFT JOIN LATERAL (
+                        SELECT o.book, o.line_value, o.price, o.captured_at
+                        FROM odds_snapshots o
+                        WHERE o.event_id = i.event_id
+                          AND o.market_type = i.market_type
+                          AND o.side = upper(COALESCE(i.snapshot->>'side', ''))
+                          AND o.price IS NOT NULL
+                          AND o.captured_at <= NOW()
+                          AND o.captured_at >= NOW() - interval '90 minutes'
+                          AND lower(COALESCE(o.book, '')) IN ('draftkings', 'fanduel', 'betmgm', 'caesars', 'betrivers', 'bet365', 'espnbet', 'fanatics')
+                        ORDER BY (lower(COALESCE(o.book, '')) = lower(COALESCE(i.snapshot->>'book', ''))) DESC,
+                                 o.captured_at DESC,
+                                 o.id DESC
+                        LIMIT 1
+                    ) lq ON TRUE
+                    WHERE rs.league = 'NCAAM'
+                      AND rs.source = 'cached'
+                      AND i.event_id = ANY(%s)
+                      AND i.rank BETWEEN 1 AND 6
+                    ORDER BY i.rank ASC
+                    """,
+                    (list(event_ids),),
+                ).fetchall()
+            except Exception:
+                locked_rows = []
         def _clean_no_bet_reason(raw):
             txt = str(raw or '').strip()
             if not txt:
@@ -3861,7 +3896,7 @@ async def get_ncaam_top_picks(request: Request, date: Optional[str] = None, days
             return {}
 
         cached = [r for r in cached if (dict(r).get('reason') or '') != 'Data Unavailable']
-        if cached:
+        if cached or locked_rows:
             current_ver = getattr(NCAAMMarketFirstModelV2, 'VERSION', '')
             picks = {}
             actionable_cached = 0
@@ -3892,8 +3927,87 @@ async def get_ncaam_top_picks(request: Request, date: Optional[str] = None, days
                 else:
                     stale_cached_picks[eid] = entry
 
+            # Overlay official locked picks so they never fluctuate back to Close Calls or lose grading parity
+            if locked_rows:
+                from src.utils.model_performance import compute_live_quote_status
+
+                for lr in locked_rows:
+                    ld = dict(lr)
+                    eid = ld.get('event_id')
+                    if not eid:
+                        continue
+                    snap = ld.get('snapshot')
+                    if isinstance(snap, str):
+                        try:
+                            snap = json.loads(snap)
+                        except Exception:
+                            snap = {}
+                    snap = dict(snap) if isinstance(snap, dict) else {}
+                    existing = picks.get(eid) or {}
+                    existing_rec = existing.get('rec') if isinstance(existing.get('rec'), dict) else {}
+
+                    locked_mkt = snap.get('bet_type') or snap.get('market_type') or ld.get('market_type') or existing_rec.get('bet_type')
+                    locked_side = snap.get('side') or existing_rec.get('side')
+                    locked_line = snap.get('market_line') if snap.get('market_line') is not None else ld.get('bet_line')
+                    locked_price = snap.get('price') if snap.get('price') is not None else ld.get('bet_price')
+                    locked_book = snap.get('book') or existing_rec.get('book') or ''
+                    locked_at_val = snap.get('locked_at') or existing.get('analyzed_at')
+                    locked_rank = ld.get('rank')
+
+                    live_q = None
+                    if ld.get('live_price') is not None:
+                        live_q = compute_live_quote_status(
+                            locked_mkt,
+                            locked_side,
+                            locked_line,
+                            locked_price,
+                            locked_book,
+                            {
+                                'book': ld.get('live_book'),
+                                'line_value': ld.get('live_line'),
+                                'price': ld.get('live_price'),
+                                'captured_at': ld.get('live_captured_at'),
+                            },
+                        )
+
+                    locked_rec = {
+                        **existing_rec,
+                        **snap,
+                        'bet_type': locked_mkt,
+                        'market_type': locked_mkt,
+                        'selection': snap.get('selection') or ld.get('selection') or existing_rec.get('selection'),
+                        'market_line': locked_line,
+                        'price': locked_price,
+                        'book': locked_book,
+                        'side': locked_side,
+                        'prediction_id': ld.get('prediction_id') or snap.get('prediction_id') or existing_rec.get('prediction_id'),
+                        'locked': True,
+                        'locked_at': locked_at_val,
+                        'locked_rank': locked_rank,
+                        'live_quote': live_q,
+                    }
+                    mv_locked = snap.get('model_version') or existing.get('model_version') or current_ver
+                    locked_entry = {
+                        'rec': locked_rec,
+                        'analyzed_at': snap.get('computed_at') or existing.get('analyzed_at') or locked_at_val,
+                        'event': existing.get('event') or event_meta.get(eid),
+                        'locked': True,
+                        'locked_at': locked_at_val,
+                        'locked_rank': locked_rank,
+                        'live_quote': live_q,
+                        'source': 'locked',
+                        'is_actionable': True,
+                        'odds_status': 'actionable',
+                        'reason': None,
+                        'model_version': mv_locked,
+                        'context': existing.get('context') or {},
+                    }
+                    picks[eid] = locked_entry
+                    fresh_cached_picks[eid] = locked_entry
+                    stale_cached_picks.pop(eid, None)
+
             # Fast-return unless caller explicitly requested compute_missing or stale rows need recomputing
-            if (not compute_missing) and (not has_stale_version):
+            if (not compute_missing) and (not has_stale_version) and (cached or len(picks) >= len(event_ids)):
                 run_meta = None
                 try:
                     with get_db_connection() as conn2:
