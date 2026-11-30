@@ -3,15 +3,17 @@ from fastapi import FastAPI, HTTPException, Request, Response, Security, Depends
 from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.security.api_key import APIKeyHeader
 import os
 
 from src.models.odds_client import OddsAPIClient
-from src.database import fetch_all_bets, insert_model_prediction, fetch_model_history, init_db
+from src.database import fetch_all_bets, insert_model_prediction, fetch_model_history, init_db, reuse_db_connection
 from src.utils.model_performance import norm_outcome, is_decided, payout_per_unit, roi_per_unit, conf_bucket
 from typing import Optional
 
 app = FastAPI()
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # Register Extensions
 from src.api_extensions.ncaam_bracket_api import router as bracket_router
@@ -40,9 +42,17 @@ def _make_etag(payload: Any) -> str:
     return 'W/"' + hashlib.sha1(b).hexdigest() + '"'
 
 
-def _cached_json(request: Request, key: str, ttl_s: int, build_fn: Callable[[], Any]) -> JSONResponse:
+def _cached_json(
+    request: Request,
+    key: str,
+    ttl_s: int,
+    build_fn: Callable[[], Any],
+    *,
+    swr_s: Optional[int] = None,
+    bypass: bool = False,
+) -> JSONResponse:
     now = time.time()
-    hit = _HTTP_CACHE.get(key)
+    hit = None if bypass else _HTTP_CACHE.get(key)
     if hit and hit[0] > now:
         payload, etag = hit[1], hit[2]
     else:
@@ -55,7 +65,9 @@ def _cached_json(request: Request, key: str, ttl_s: int, build_fn: Callable[[], 
     if inm and inm.strip() == etag:
         return JSONResponse(status_code=304, content=None, headers={'ETag': etag})
 
-    return JSONResponse(content=payload, headers={'ETag': etag, 'Cache-Control': f'public, max-age={ttl_s}'})
+    swr = int(swr_s) if swr_s is not None else max(300, int(ttl_s) * 10)
+    cc = f"public, max-age={int(ttl_s)}, s-maxage={int(ttl_s)}, stale-while-revalidate={swr}"
+    return JSONResponse(content=payload, headers={'ETag': etag, 'Cache-Control': cc})
 
 
 # --- Security Configuration ---
@@ -69,12 +81,13 @@ async def check_access_key(request: Request, call_next):
     # Allow public access to root, favicon, or OPTIONS (CORS preflight)
     if request.method == "OPTIONS":
          return await call_next(request)
-         
+
     if request.url.path.startswith("/api"):
-        # 1. Skip ALL security for /api/jobs/ here. 
+        # 1. Skip ALL security for /api/jobs/ here.
         # These paths MUST be handled by Depends(verify_cron_secret) or explicit checks.
         if request.url.path.startswith("/api/jobs/"):
-            return await call_next(request)
+            with reuse_db_connection():
+                return await call_next(request)
 
         # Allow public diagnostic endpoints + read-only UI endpoints
         from src.utils.ncaam_season import current_ncaam_season_end_year
@@ -85,6 +98,9 @@ async def check_access_key(request: Request, call_next):
             "/api/data-health",
             "/api/board",
             "/api/ncaam/top-picks",
+            "/api/ncaam/publication-status",
+            "/api/ncaam/matchup-profiles",
+            "/api/ncaam/today-bundle",
             "/api/ncaam/bracket/current",
             "/api/ncaam/bracket/current/debug",
             f"/api/ncaam/bracket/{active_bracket_year}",
@@ -94,19 +110,23 @@ async def check_access_key(request: Request, call_next):
         }
 
         if request.url.path in public_paths:
-            return await call_next(request)
+            with reuse_db_connection():
+                return await call_next(request)
 
         # 2. Check Client Key (Basement Password) for all other /api paths
         client_key = request.headers.get(API_KEY_NAME)
         if client_key:
             client_key = client_key.strip()
-            
+
         server_key = settings.BASEMENT_PASSWORD
-        
+
         # If Password is set on Server, enforce it
         if server_key and client_key != server_key:
              return JSONResponse(status_code=403, content={"message": "Forbidden: Invalid Basement Password"})
-             
+
+        with reuse_db_connection():
+            return await call_next(request)
+
     response = await call_next(request)
     return response
 
@@ -1035,11 +1055,17 @@ async def get_actuals_model_reconciliation(
     """Compare actual placed DK/FD bets against model recommendations and theoretical ROI."""
     try:
         from src.sync_jobs import DEFAULT_USER_ID
-        from src.database import fetch_all_bets, fetch_model_history
+        from src.database import fetch_model_history
         from src.services.bet_sync_service import compute_actuals_model_reconciliation
 
         user_id = str((user or {}).get("sub") or DEFAULT_USER_ID)
-        bets = fetch_all_bets(user_id=user_id) or []
+        cached_engine = _analytics_engines.get(user_id)
+        last_refresh = _analytics_refresh_times.get(user_id)
+        if cached_engine is not None and last_refresh and (datetime.now() - last_refresh) <= ANALYTICS_TTL:
+            bets = cached_engine.get_all_bets(user_id=user_id) or []
+        else:
+            from src.database import fetch_all_bets
+            bets = fetch_all_bets(user_id=user_id) or []
         preds = fetch_model_history(
             limit=1200,
             league=league,
@@ -2370,19 +2396,27 @@ def _format_data_health_notes(source: str, notes: Optional[str], row_count: Opti
     return raw
 
 
+def _build_data_health() -> dict:
+    from src.database import get_db_connection, _exec
+
+    with get_db_connection() as conn:
+        rows = _exec(
+            conn,
+            "SELECT source, last_success_at, last_row_count, status, notes, updated_at FROM data_health ORDER BY source ASC",
+        ).fetchall()
+        items = []
+        for r in rows:
+            d = dict(r)
+            d["human_notes"] = _format_data_health_notes(d.get("source"), d.get("notes"), d.get("last_row_count"))
+            items.append(d)
+        return {"status": "success", "items": items}
+
+
 @app.get("/api/data-health")
-async def get_data_health():
+async def get_data_health(request: Request):
     """Return latest data pipeline health status."""
     try:
-        from src.database import get_db_connection, _exec
-        with get_db_connection() as conn:
-            rows = _exec(conn, "SELECT source, last_success_at, last_row_count, status, notes, updated_at FROM data_health ORDER BY source ASC").fetchall()
-            items = []
-            for r in rows:
-                d = dict(r)
-                d["human_notes"] = _format_data_health_notes(d.get("source"), d.get("notes"), d.get("last_row_count"))
-                items.append(d)
-            return {"status": "success", "items": items}
+        return _cached_json(request, "data_health", ttl_s=60, build_fn=_build_data_health, swr_s=600)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -3171,12 +3205,54 @@ def _compute_live_game_pace(
 def _enrich_ncaam_board_with_live_scores(items: list[dict], start_date, end_date) -> None:
     from zoneinfo import ZoneInfo
 
-    today_et = datetime.now(ZoneInfo("America/New_York")).date()
+    if not items:
+        return
+
+    now_utc = datetime.now(timezone.utc)
+    et_tz = ZoneInfo("America/New_York")
+    today_et = now_utc.astimezone(et_tz).date()
+    active_dates = set()
+    has_unknown_start_time = False
+    for item in items:
+        if item.get("final") or str(item.get("status") or "").upper() in ("FINAL", "POST", "COMPLETED"):
+            continue
+        raw_st = item.get("start_time")
+        st_dt = None
+        if isinstance(raw_st, datetime):
+            st_dt = raw_st if raw_st.tzinfo else raw_st.replace(tzinfo=timezone.utc)
+        elif isinstance(raw_st, str) and raw_st.strip():
+            try:
+                s_iso = raw_st.strip()
+                if s_iso.endswith("Z"):
+                    s_iso = s_iso[:-1] + "+00:00"
+                st_dt = datetime.fromisoformat(s_iso)
+                if st_dt.tzinfo is None:
+                    st_dt = st_dt.replace(tzinfo=timezone.utc)
+            except Exception:
+                st_dt = None
+        if st_dt is None:
+            has_unknown_start_time = True
+            continue
+        if (now_utc - timedelta(hours=8)) <= st_dt <= (now_utc + timedelta(minutes=5)):
+            day_et_val = item.get("day_et")
+            if hasattr(day_et_val, "year"):
+                active_dates.add(day_et_val)
+            elif isinstance(day_et_val, str) and len(day_et_val) >= 10:
+                try:
+                    active_dates.add(datetime.strptime(day_et_val[:10], "%Y-%m-%d").date())
+                except Exception:
+                    active_dates.add(st_dt.astimezone(et_tz).date())
+            else:
+                active_dates.add(st_dt.astimezone(et_tz).date())
+
+    if not active_dates and not has_unknown_start_time:
+        return
+
     total_days = max(1, (end_date - start_date).days + 1)
     live_games: list[dict] = []
     for offset in range(min(total_days, 3)):
         d = start_date + timedelta(days=offset)
-        if d > today_et + timedelta(days=1):
+        if not has_unknown_start_time and (d > today_et + timedelta(days=1) or d not in active_dates):
             continue
         live_games.extend(_fetch_espn_live_scoreboard_date(d.strftime("%Y%m%d")))
 
@@ -3271,9 +3347,10 @@ _EVENTS_VENUE_COLS_ENSURED = False
 
 
 def _ensure_events_venue_columns() -> None:
-    """Idempotently add neutral_site & venue metadata columns to events once per worker."""
+    """Idempotently add neutral_site & venue metadata columns to events when explicitly requested."""
     global _EVENTS_VENUE_COLS_ENSURED
-    if _EVENTS_VENUE_COLS_ENSURED:
+    if _EVENTS_VENUE_COLS_ENSURED or os.getenv("AUTO_MIGRATE_ON_REQUEST") != "1":
+        _EVENTS_VENUE_COLS_ENSURED = True
         return
     try:
         from src.database import get_admin_db_connection, _exec
@@ -3294,21 +3371,7 @@ def _ensure_events_venue_columns() -> None:
     _EVENTS_VENUE_COLS_ENSURED = True
 
 
-@app.get("/api/board")
-async def get_board(request: Request, league: str, date: Optional[str] = None, days: int = 1, live: bool = True):
-    """
-    Generic lightweight board backed by DB odds snapshots.
-
-    Params:
-      - league: 'NCAAM' | 'NFL' | 'EPL'
-      - date: YYYY-MM-DD (interpreted in America/New_York)
-      - days: number of days forward from `date` to include (default 1)
-
-    Returns (when available):
-      - spread (home/away) + odds
-      - total (O/U) + odds
-      - moneyline (home/away/draw) odds
-    """
+def _build_board_data(league: str, date: Optional[str] = None, days: int = 1, live: bool = True):
     from src.database import get_db_connection, _exec
     from zoneinfo import ZoneInfo
 
@@ -3337,7 +3400,10 @@ async def get_board(request: Request, league: str, date: Optional[str] = None, d
     away_key_sql = team_key_sql("e.away_team")
 
     query = f"""
-    WITH base_events AS (
+    WITH bounds AS (
+      SELECT %(start_date)s::date AS d_start, %(end_date)s::date AS d_end
+    ),
+    base_events AS (
       SELECT e.*,
         DATE(e.start_time AT TIME ZONE 'America/New_York') AS day_et,
         {home_key_sql} AS home_key,
@@ -3348,8 +3414,11 @@ async def get_board(request: Request, league: str, date: Optional[str] = None, d
           ELSE 2
         END AS src_rank
       FROM events e
+      CROSS JOIN bounds b
       WHERE e.league = %(league)s
-        AND DATE(e.start_time AT TIME ZONE 'America/New_York') BETWEEN %(start_date)s AND %(end_date)s
+        AND e.start_time >= (b.d_start::timestamp AT TIME ZONE 'America/New_York') - INTERVAL '1 day'
+        AND e.start_time < ((b.d_end + 1)::timestamp AT TIME ZONE 'America/New_York') + INTERVAL '1 day'
+        AND DATE(e.start_time AT TIME ZONE 'America/New_York') BETWEEN b.d_start AND b.d_end
     ),
     dedup_events AS (
       SELECT *
@@ -3416,8 +3485,26 @@ async def get_board(request: Request, league: str, date: Optional[str] = None, d
             _enrich_ncaam_board_with_live_scores(items, start_date, end_date)
         return items
 
-    # Keep TTL short to avoid stale lines.
-    return _cached_json(request, cache_key, ttl_s=int(os.getenv('BOARD_TTL_SECONDS', '30')), build_fn=_build)
+    return cache_key, _build
+
+
+@app.get("/api/board")
+async def get_board(request: Request, league: str, date: Optional[str] = None, days: int = 1, live: bool = True):
+    """
+    Generic lightweight board backed by DB odds snapshots.
+
+    Params:
+      - league: 'NCAAM' | 'NFL' | 'EPL'
+      - date: YYYY-MM-DD (interpreted in America/New_York)
+      - days: number of days forward from `date` to include (default 1)
+
+    Returns (when available):
+      - spread (home/away) + odds
+      - total (O/U) + odds
+      - moneyline (home/away/draw) odds
+    """
+    cache_key, _build = _build_board_data(league=league, date=date, days=days, live=live)
+    return _cached_json(request, cache_key, ttl_s=int(os.getenv('BOARD_TTL_SECONDS', '30')), build_fn=_build, swr_s=300)
 
 
 @app.get("/api/ncaam/board")
@@ -3426,19 +3513,15 @@ async def get_ncaam_board(request: Request, date: Optional[str] = None, days: in
     return await get_board(request=request, league="NCAAM", date=date, days=days)
 
 
-@app.get("/api/ncaam/top-picks")
-async def get_ncaam_top_picks(request: Request, date: Optional[str] = None, days: int = 1, limit_games: int = 25, compute_missing: bool = False, relax_gates: bool = False, max_compute: int = 20, refresh: bool = False):
-    """Return top model pick per game for the NCAAM board window.
-
-    Goal: allow UI to render a 'Top pick' badge without firing /analyze for every row.
-
-    Notes:
-    - This still runs model analysis server-side, but it's a single request and is TTL-cached.
-    - Hard-capped to avoid expensive work.
-
-    Returns:
-      { generated_at, date, days, picks: { [event_id]: { rec, analyzed_at } } }
-    """
+def _get_ncaam_top_picks_data(
+    date: Optional[str] = None,
+    days: int = 1,
+    limit_games: int = 25,
+    compute_missing: bool = False,
+    relax_gates: bool = False,
+    max_compute: int = 20,
+    refresh: bool = False,
+) -> dict:
     from src.database import get_db_connection, _exec
     from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
     _ensure_events_venue_columns()
@@ -3457,37 +3540,39 @@ async def get_ncaam_top_picks(request: Request, date: Optional[str] = None, days
         limit_games = int(limit_games)
     except Exception:
         limit_games = 25
-    # Allow the UI to request larger slates on busy Saturdays.
-    # Still capped to keep this endpoint from becoming too expensive.
     limit_games = max(1, min(limit_games, 250))
 
-    # New behavior: serve precomputed daily picks when available (built by background job).
-    # compute_missing/refresh can still be used for ad-hoc computation, but UI prefers cached when fresh.
     cache_key = f"{date}:{days}:{limit_games}:{'compute' if compute_missing else 'cached'}"
     now = datetime.now()
     cached = _top_picks_cache.get(cache_key)
-    # When compute_missing=True or refresh=True, bypass in-memory cache so UI gets fresh recs.
     if (not compute_missing) and (not refresh) and cached and (now - cached["at"]) < TOP_PICKS_TTL:
-        payload = cached["data"]
-        # Attach ETag so browser/clients can revalidate cheaply.
-        etag = _make_etag(payload)
-        inm = request.headers.get('if-none-match')
-        if inm and inm.strip() == etag:
-            return JSONResponse(status_code=304, content=None, headers={'ETag': etag})
-        payload = jsonable_encoder(payload)
-        return JSONResponse(content=payload, headers={'ETag': etag, 'Cache-Control': f"public, max-age={int(os.getenv('TOP_PICKS_TTL_SECONDS', '90'))}"})
+        return jsonable_encoder(cached["data"])
 
-    # Pull the same board window as /api/board, but NCAAM only.
     from src.utils.ncaam_slate import team_key_sql
 
     start_date = datetime.strptime(date, "%Y-%m-%d").date()
     end_date = (start_date + timedelta(days=days - 1))
     top_picks_events_sql = f"""
-            WITH base_events AS (
+            WITH bounds AS (
+              SELECT %(start)s::date AS d_start, %(end)s::date AS d_end
+            ),
+            base_events AS (
               SELECT e.*,
                 DATE(e.start_time AT TIME ZONE 'America/New_York') AS day_et,
                 {team_key_sql("e.home_team")} AS home_key,
                 {team_key_sql("e.away_team")} AS away_key,
+                CASE
+                  WHEN e.id LIKE 'action:ncaam:%%' THEN 0
+                  WHEN e.id LIKE 'espn:ncaam:%%' THEN 1
+                  ELSE 2
+                END AS src_rank
+              FROM events e
+              CROSS JOIN bounds b
+              WHERE e.league = 'NCAAM'
+                AND e.start_time >= (b.d_start::timestamp AT TIME ZONE 'America/New_York') - INTERVAL '1 day'
+                AND e.start_time < ((b.d_end + 1)::timestamp AT TIME ZONE 'America/New_York') + INTERVAL '1 day'
+                AND DATE(e.start_time AT TIME ZONE 'America/New_York') BETWEEN b.d_start AND b.d_end
+            ),
                 CASE
                   WHEN e.id LIKE 'action:ncaam:%%' THEN 0
                   WHEN e.id LIKE 'espn:ncaam:%%' THEN 1
@@ -4048,12 +4133,7 @@ async def get_ncaam_top_picks(request: Request, date: Optional[str] = None, days
                     'picks': picks,
                 }
                 _top_picks_cache[cache_key] = {"at": now, "data": data}
-                data = jsonable_encoder(data)
-                etag = _make_etag(data)
-                inm = request.headers.get('if-none-match')
-                if inm and inm.strip() == etag:
-                    return JSONResponse(status_code=304, content=None, headers={'ETag': etag})
-                return JSONResponse(content=data, headers={'ETag': etag, 'Cache-Control': f"public, max-age={int(os.getenv('TOP_PICKS_TTL_SECONDS', '90'))}"})
+                return jsonable_encoder(data)
             else:
                 compute_missing = True
     except Exception as e:
@@ -4273,14 +4353,29 @@ async def get_ncaam_top_picks(request: Request, date: Optional[str] = None, days
     }
 
     _top_picks_cache[cache_key] = {"at": now, "data": data}
+    return jsonable_encoder(data)
 
+
+@app.get("/api/ncaam/top-picks")
+async def get_ncaam_top_picks(request: Request, date: Optional[str] = None, days: int = 1, limit_games: int = 25, compute_missing: bool = False, relax_gates: bool = False, max_compute: int = 20, refresh: bool = False):
+    """Return top model pick per game for the NCAAM board window."""
+    data = _get_ncaam_top_picks_data(
+        date=date,
+        days=days,
+        limit_games=limit_games,
+        compute_missing=compute_missing,
+        relax_gates=relax_gates,
+        max_compute=max_compute,
+        refresh=refresh,
+    )
     etag = _make_etag(data)
     inm = request.headers.get('if-none-match')
     if inm and inm.strip() == etag:
         return JSONResponse(status_code=304, content=None, headers={'ETag': etag})
-
-    data = jsonable_encoder(data)
-    return JSONResponse(content=data, headers={'ETag': etag, 'Cache-Control': f"public, max-age={int(os.getenv('TOP_PICKS_TTL_SECONDS', '90'))}"})
+    return JSONResponse(
+        content=data,
+        headers={'ETag': etag, 'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=600'},
+    )
 
 def _ensure_utc(data: list) -> list:
     """
@@ -4483,124 +4578,125 @@ async def get_net_team(team: str, asof_date: str | None = None):
     return { 'team': team, 'row': row }
 
 
-@app.get("/api/ncaam/matchup-profiles")
-async def get_matchup_profiles(request: Request, date: str | None = None):
-    """Return KenPom + Torvik profiles for all teams playing on the given ET date.
-
-    Used by the March Madness tab to render team profile cards alongside picks.
-    Returns: { matchups: [ { event_id, home, away, home_kenpom, away_kenpom, home_torvik, away_torvik } ] }
-    """
+def _build_matchup_profiles_payload(date: str) -> dict:
     from src.database import get_db_connection, _exec
     from src.services.edge_engine_ncaab import build_team_mapper
 
-    if not date:
-        with get_db_connection() as conn:
-            date = _exec(conn, "SELECT (NOW() AT TIME ZONE 'America/New_York')::date::text").fetchone()[0]
+    with get_db_connection() as conn:
+        events = _exec(conn, """
+            SELECT e.id, e.home_team, e.away_team, e.start_time,
+                   DATE(e.start_time AT TIME ZONE 'America/New_York') as day_et
+            FROM events e
+            WHERE e.league = 'NCAAM'
+              AND e.start_time >= (%s::date::timestamp AT TIME ZONE 'America/New_York') - INTERVAL '1 day'
+              AND e.start_time < ((%s::date + 1)::timestamp AT TIME ZONE 'America/New_York') + INTERVAL '1 day'
+              AND DATE(e.start_time AT TIME ZONE 'America/New_York') = %s::date
+            ORDER BY e.start_time
+            LIMIT 100
+        """, (date, date, date)).fetchall()
 
-    try:
-        with get_db_connection() as conn:
-            # Get today's NCAAM events
-            events = _exec(conn, """
-                SELECT e.id, e.home_team, e.away_team, e.start_time,
-                       DATE(e.start_time AT TIME ZONE 'America/New_York') as day_et
-                FROM events e
-                WHERE e.league = 'NCAAM'
-                  AND DATE(e.start_time AT TIME ZONE 'America/New_York') = %s
-                ORDER BY e.start_time
-                LIMIT 100
-            """, (date,)).fetchall()
+        map_team = build_team_mapper(conn)
+        teams = set()
+        mapped_events = []
+        for ev in events:
+            h_map = map_team(ev['home_team'])
+            a_map = map_team(ev['away_team'])
+            teams.add(h_map)
+            teams.add(a_map)
+            mapped_events.append({
+                **dict(ev),
+                '_mapped_home': h_map,
+                '_mapped_away': a_map
+            })
 
-            # Collect all unique team names using the standard mapper
-            map_team = build_team_mapper(conn)
-            teams = set()
-            mapped_events = []
-            for ev in events:
-                h_map = map_team(ev['home_team'])
-                a_map = map_team(ev['away_team'])
-                teams.add(h_map)
-                teams.add(a_map)
-                
-                # store the mapped names so we can look them up easily below
-                mapped_events.append({
-                    **dict(ev),
-                    '_mapped_home': h_map,
-                    '_mapped_away': a_map
-                })
-
-            # Bulk fetch KenPom ratings (prefer current-season daily snapshot, fallback to kenpom_ratings)
-            kenpom_map = {}
-            if teams:
-                from datetime import date as _date
-                from src.utils.ncaam_season import season_start_date_for_game
-                season_floor = str(season_start_date_for_game(_date.today()))
+        kenpom_map = {}
+        if teams:
+            from datetime import date as _date
+            from src.utils.ncaam_season import season_start_date_for_game
+            season_floor = str(season_start_date_for_game(_date.today()))
+            krow = _exec(conn, """
+                SELECT team_name, rank, conf AS conference, record,
+                       adj_em, adj_o, adj_d, adj_t, updated_at
+                FROM kenpom_team_ratings_daily
+                WHERE asof_date = (
+                    SELECT MAX(asof_date) FROM kenpom_team_ratings_daily WHERE asof_date >= %s
+                )
+                  AND team_name = ANY(%s)
+            """, (season_floor, list(teams),)).fetchall()
+            if not krow:
                 krow = _exec(conn, """
-                    SELECT team_name, rank, conf AS conference, record,
+                    SELECT team_name, rank, conference, record,
                            adj_em, adj_o, adj_d, adj_t, updated_at
-                    FROM kenpom_team_ratings_daily
-                    WHERE asof_date = (
-                        SELECT MAX(asof_date) FROM kenpom_team_ratings_daily WHERE asof_date >= %s
-                    )
-                      AND team_name = ANY(%s)
-                """, (season_floor, list(teams),)).fetchall()
-                if not krow:
-                    krow = _exec(conn, """
-                        SELECT team_name, rank, conference, record,
-                               adj_em, adj_o, adj_d, adj_t, updated_at
-                        FROM kenpom_ratings
-                        WHERE team_name = ANY(%s)
-                    """, (list(teams),)).fetchall()
-                for r in krow:
-                    kenpom_map[r['team_name']] = dict(r)
-
-            # Bulk fetch Torvik ratings (team_ratings table if it exists)
-            torvik_map = {}
-            try:
-                trow = _exec(conn, """
-                    SELECT team_name, adj_o, adj_d, adj_net, barthag, rank
-                    FROM torvik_ratings
+                    FROM kenpom_ratings
                     WHERE team_name = ANY(%s)
                 """, (list(teams),)).fetchall()
-                for r in trow:
-                    torvik_map[r['team_name']] = dict(r)
-            except Exception:
-                pass  # table may not exist
+            for r in krow:
+                kenpom_map[r['team_name']] = dict(r)
 
-            # Build response
-            matchups = []
-            for ev in mapped_events:
-                st = ev.get('start_time')
-                if hasattr(st, 'isoformat'):
-                    try:
-                        import pytz
-                        st = st.astimezone(pytz.utc).isoformat().replace('+00:00', 'Z')
-                    except Exception:
-                        st = st.isoformat()
-                home = ev['home_team']
-                away = ev['away_team']
-                h_map = ev['_mapped_home']
-                a_map = ev['_mapped_away']
-                hk = dict(kenpom_map.get(h_map) or {})
-                ak = dict(kenpom_map.get(a_map) or {})
-                # Remove datetime objects that aren't JSON serializable
-                for k in list(hk.keys()):
-                    if hasattr(hk[k], 'isoformat'):
-                        hk[k] = str(hk[k])
-                for k in list(ak.keys()):
-                    if hasattr(ak[k], 'isoformat'):
-                        ak[k] = str(ak[k])
-                matchups.append({
-                    'event_id': ev['id'],
-                    'home_team': home,
-                    'away_team': away,
-                    'start_time': st,
-                    'day_et': str(ev.get('day_et', '')),
-                    'home_kenpom': hk,
-                    'away_kenpom': ak,
-                    'home_torvik': torvik_map.get(h_map, {}),
-                    'away_torvik': torvik_map.get(a_map, {}),
-                })
+        torvik_map = {}
+        try:
+            trow = _exec(conn, """
+                SELECT team_name, adj_o, adj_d, adj_net, barthag, rank
+                FROM torvik_ratings
+                WHERE team_name = ANY(%s)
+            """, (list(teams),)).fetchall()
+            for r in trow:
+                torvik_map[r['team_name']] = dict(r)
+        except Exception:
+            pass
 
-        return { 'date': date, 'matchups': matchups }
+        matchups = []
+        for ev in mapped_events:
+            st = ev.get('start_time')
+            if hasattr(st, 'isoformat'):
+                try:
+                    import pytz
+                    st = st.astimezone(pytz.utc).isoformat().replace('+00:00', 'Z')
+                except Exception:
+                    st = st.isoformat()
+            home = ev['home_team']
+            away = ev['away_team']
+            h_map = ev['_mapped_home']
+            a_map = ev['_mapped_away']
+            hk = dict(kenpom_map.get(h_map) or {})
+            ak = dict(kenpom_map.get(a_map) or {})
+            for k in list(hk.keys()):
+                if hasattr(hk[k], 'isoformat'):
+                    hk[k] = str(hk[k])
+            for k in list(ak.keys()):
+                if hasattr(ak[k], 'isoformat'):
+                    ak[k] = str(ak[k])
+            matchups.append({
+                'event_id': ev['id'],
+                'home_team': home,
+                'away_team': away,
+                'start_time': st,
+                'day_et': str(ev.get('day_et', '')),
+                'home_kenpom': hk,
+                'away_kenpom': ak,
+                'home_torvik': torvik_map.get(h_map, {}),
+                'away_torvik': torvik_map.get(a_map, {}),
+            })
+
+    return {'date': date, 'matchups': matchups}
+
+
+@app.get("/api/ncaam/matchup-profiles")
+async def get_matchup_profiles(request: Request, date: str | None = None):
+    """Return KenPom + Torvik profiles for all teams playing on the given ET date."""
+    from zoneinfo import ZoneInfo
+
+    if not date:
+        date = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+
+    try:
+        return _cached_json(
+            request,
+            f"matchup_profiles:{date}",
+            ttl_s=120,
+            build_fn=lambda: _build_matchup_profiles_payload(date),
+            swr_s=600,
+        )
     except Exception as e:
         print(f"[matchup-profiles] error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -5009,16 +5105,12 @@ _NCAAM_SLATES = """(SELECT DISTINCT ON (date_et) * FROM recommended_slates
     ORDER BY date_et, (source='cached') DESC, created_at, id)"""
 
 
-@app.get("/api/ncaam/publication-status")
-def ncaam_publication_status(date: str):
-    """Report provisional candidates and immutable per-game publications."""
+def _build_ncaam_publication_status_payload(day) -> dict:
+    from zoneinfo import ZoneInfo
     from src.database import get_db_connection, _exec
-    try:
-        day = datetime.strptime(date, "%Y-%m-%d").date()
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Expected YYYY-MM-DD")
+    from src.utils.ncaam_slate import SLATE_CTE
+
     with get_db_connection() as conn:
-        from src.utils.ncaam_slate import SLATE_CTE
         cache = _exec(conn, SLATE_CTE + """
             SELECT count(*) AS cached_games,
                    max(d.computed_at) AS latest_computed_at,
@@ -5043,15 +5135,28 @@ def ncaam_publication_status(date: str):
                    max(q.captured_at) FILTER (WHERE e.start_time > now()+interval '30 minutes') AS upcoming_odds_at
             FROM daily_top_picks d JOIN dedup_events e ON e.id=d.event_id
             LEFT JOIN LATERAL (
-                SELECT o.captured_at FROM odds_snapshots o WHERE o.event_id=d.event_id
-                AND o.price IS NOT NULL AND o.captured_at <= now()
-                AND lower(o.book) NOT IN ('','consensus','open','action_open','unknown')
-                AND lower(o.book) NOT LIKE 'action\\_book\\_%%'
-                ORDER BY o.captured_at DESC LIMIT 1
+                SELECT MAX(q1.captured_at) AS captured_at
+                FROM (
+                    VALUES ('SPREAD','HOME'),('SPREAD','AWAY'),
+                           ('TOTAL','OVER'),('TOTAL','UNDER'),
+                           ('MONEYLINE','HOME'),('MONEYLINE','AWAY')
+                ) AS m(mt, sd)
+                CROSS JOIN LATERAL (
+                    SELECT o.captured_at
+                    FROM odds_snapshots o
+                    WHERE o.event_id = d.event_id
+                      AND o.market_type = m.mt
+                      AND o.side = m.sd
+                      AND o.price IS NOT NULL
+                      AND o.captured_at <= now()
+                      AND lower(o.book) NOT IN ('','consensus','open','action_open','unknown')
+                      AND lower(o.book) NOT LIKE 'action\\_book\\_%%'
+                    ORDER BY o.captured_at DESC
+                    LIMIT 1
+                ) q1
             ) q ON true WHERE d.league='NCAAM' AND d.date_et=%s
         """, (day, day, day)).fetchone()
         evaluation = dict(cache)
-        from zoneinfo import ZoneInfo
         is_today_eval = day == datetime.now(ZoneInfo("America/New_York")).date()
         lo_at = evaluation.get("upcoming_odds_at")
         if lo_at is not None and getattr(lo_at, "tzinfo", None) is None:
@@ -5077,7 +5182,6 @@ def ncaam_publication_status(date: str):
                 FROM recommended_slate_items i LEFT JOIN events e ON e.id=i.event_id
                 WHERE i.slate_id=%s AND i.rank BETWEEN 1 AND 6 ORDER BY i.rank
             """, (slate['id'],)).fetchall()
-            from zoneinfo import ZoneInfo
             board = slate['board']
             if board is not None:
                 is_today = day == datetime.now(ZoneInfo("America/New_York")).date()
@@ -5101,6 +5205,122 @@ def ncaam_publication_status(date: str):
         else:
             state = "unconfirmed"
     return {"day": day, "evaluation": evaluation, "status": state, "locked_at": None, "picks": []}
+
+
+@app.get("/api/ncaam/publication-status")
+def ncaam_publication_status(request: Request, date: str):
+    """Report provisional candidates and immutable per-game publications."""
+    try:
+        day = datetime.strptime(date, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Expected YYYY-MM-DD")
+    return _cached_json(
+        request,
+        f"pub_status:{day.isoformat()}",
+        ttl_s=30,
+        build_fn=lambda: _build_ncaam_publication_status_payload(day),
+        swr_s=300,
+    )
+
+
+def _cached_payload_value(key: str, ttl_s: int, build_fn: Callable[[], Any], bypass: bool = False) -> Any:
+    now_ts = time.time()
+    hit = None if bypass else _HTTP_CACHE.get(key)
+    if hit and hit[0] > now_ts:
+        return hit[1]
+    payload = jsonable_encoder(build_fn())
+    etag = _make_etag(payload)
+    _HTTP_CACHE[key] = (now_ts + ttl_s, payload, etag)
+    return payload
+
+
+@app.get("/api/ncaam/today-bundle")
+async def get_ncaam_today_bundle(
+    request: Request,
+    date: Optional[str] = None,
+    days: int = 3,
+    limit_games: int = 250,
+    refresh: bool = False,
+):
+    """Consolidated single-request bootstrap for the NCAAM Today view."""
+    from zoneinfo import ZoneInfo
+
+    if not date:
+        date = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+
+    try:
+        days = max(1, min(int(days), 7))
+    except Exception:
+        days = 3
+
+    try:
+        limit_games = max(1, min(int(limit_games), 250))
+    except Exception:
+        limit_games = 250
+
+    try:
+        day_obj = datetime.strptime(date, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Expected YYYY-MM-DD")
+
+    def _build_bundle():
+        board_key, board_builder = _build_board_data(league="NCAAM", date=date, days=days, live=True)
+        board_data = _cached_payload_value(
+            board_key,
+            int(os.getenv('BOARD_TTL_SECONDS', '30')),
+            board_builder,
+            bypass=bool(refresh),
+        )
+        top_picks_data = _get_ncaam_top_picks_data(
+            date=date,
+            days=days,
+            limit_games=limit_games,
+            refresh=bool(refresh),
+        )
+        pub_data = _cached_payload_value(
+            f"pub_status:{day_obj.isoformat()}",
+            30,
+            lambda: _build_ncaam_publication_status_payload(day_obj),
+            bypass=bool(refresh),
+        )
+        try:
+            matchups_data = _cached_payload_value(
+                f"matchup_profiles:{date}",
+                120,
+                lambda: _build_matchup_profiles_payload(date),
+                bypass=bool(refresh),
+            )
+        except Exception:
+            matchups_data = {"date": date, "matchups": []}
+        try:
+            health_data = _cached_payload_value(
+                "data_health",
+                60,
+                _build_data_health,
+                bypass=bool(refresh),
+            )
+        except Exception:
+            health_data = {"status": "error", "items": []}
+
+        return {
+            "date": date,
+            "days": days,
+            "board": board_data,
+            "top_picks": top_picks_data,
+            "publication_status": pub_data,
+            "matchup_profiles": matchups_data,
+            "data_health": health_data,
+        }
+
+    bundle_key = f"today_bundle:{date}:{days}:{limit_games}"
+    return _cached_json(
+        request,
+        bundle_key,
+        ttl_s=30,
+        build_fn=_build_bundle,
+        swr_s=600,
+        bypass=bool(refresh),
+    )
 
 
 @app.get("/api/ncaam/top6/rank-performance")
@@ -5956,7 +6176,7 @@ async def get_ncaam_parlays_today(
     persist: bool = False,
 ):
     """2-leg and 3-leg parlay recommendations for today's NCAAM slate."""
-    response.headers["Cache-Control"] = "no-store, max-age=0"
+    response.headers["Cache-Control"] = "private, max-age=30, stale-while-revalidate=300"
     return _compute_ncaam_parlays_today(
         min_ev_per_unit=min_ev_per_unit,
         parlay_odds_lo=parlay_odds_lo,

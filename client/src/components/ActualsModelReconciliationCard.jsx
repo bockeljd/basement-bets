@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw, Target } from 'lucide-react';
 import api from '../api/axios';
+import { loadCache } from '../utils/httpCache';
 
 const fmtOdds = (o) => {
   if (o === null || o === undefined || o === '') return '—';
@@ -18,12 +19,13 @@ const fmtCurrency = (val) =>
   }).format(Number(val || 0));
 
 export default function ActualsModelReconciliationCard() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const cachedInit = loadCache('/api/actuals/model-reconciliation', { lookback_days: 120 })?.payload || null;
+  const [data, setData] = useState(cachedInit);
+  const [loading, setLoading] = useState(!cachedInit);
   const [error, setError] = useState(null);
 
   const loadReconciliation = async () => {
-    setLoading(true);
+    setLoading((prev) => (data ? prev : true));
     setError(null);
     try {
       const res = await api.get('/api/actuals/model-reconciliation', {

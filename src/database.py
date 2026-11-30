@@ -1,5 +1,6 @@
 import json
 import os
+import contextvars
 import psycopg2
 import psycopg2.extensions
 import psycopg2.extras
@@ -14,17 +15,107 @@ import threading
 # Runtime Constant
 DB_TYPE = 'postgres'
 _THREAD_LOCAL_DB = threading.local()
+_REQUEST_DB_HOLDER: contextvars.ContextVar = contextvars.ContextVar("request_db_holder", default=None)
+
+
+@contextmanager
+def reuse_db_connection():
+    """Reuse a single pooled connection across multiple get_db_connection() calls in one request/scope."""
+    existing = _REQUEST_DB_HOLDER.get()
+    if existing is not None:
+        # Nested scope: reuse the outer holder without closing prematurely.
+        yield existing
+        return
+
+    holder = {"conn": None, "in_use": False, "lock": threading.Lock()}
+    token = _REQUEST_DB_HOLDER.set(holder)
+    try:
+        yield holder
+    finally:
+        _REQUEST_DB_HOLDER.reset(token)
+        with holder["lock"]:
+            conn = holder["conn"]
+            holder["conn"] = None
+            holder["in_use"] = False
+        if conn is not None and not conn.closed:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _yield_reused_conn(conn):
+    if conn.info.transaction_status == psycopg2.extensions.TRANSACTION_STATUS_INERROR:
+        conn.rollback()
+    return conn
+
 
 @contextmanager
 def get_db_connection(*, dedicated=False):
     """
     Serverless-safe connection manager.
     Connects to the POOLED url (DATABASE_URL) for standard runtime queries.
-    When DB_REUSE_CONNECTION=1 (batch worker jobs / backtests), reuses a single warm
-    thread-local connection to avoid hundreds of redundant TLS handshakes.
+    Reuses a single warm connection when inside `reuse_db_connection()` or when
+    DB_REUSE_CONNECTION=1 (batch worker jobs / backtests).
     """
     if not settings.DATABASE_URL:
         raise RuntimeError("DATABASE_URL is not set.")
+
+    holder = None if dedicated else _REQUEST_DB_HOLDER.get()
+    if holder is not None:
+        acquired_holder = False
+        with holder["lock"]:
+            if not holder["in_use"]:
+                holder["in_use"] = True
+                acquired_holder = True
+        if acquired_holder:
+            conn = holder["conn"]
+            try:
+                if conn is None or conn.closed:
+                    conn = psycopg2.connect(
+                        settings.DATABASE_URL,
+                        cursor_factory=psycopg2.extras.DictCursor,
+                    )
+                    holder["conn"] = conn
+                else:
+                    try:
+                        _yield_reused_conn(conn)
+                    except Exception:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        conn = psycopg2.connect(
+                            settings.DATABASE_URL,
+                            cursor_factory=psycopg2.extras.DictCursor,
+                        )
+                        holder["conn"] = conn
+                yield conn
+            except Exception as e:
+                if conn and not conn.closed:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        holder["conn"] = None
+                raise e
+            finally:
+                if conn and not conn.closed:
+                    try:
+                        if conn.info.transaction_status == psycopg2.extensions.TRANSACTION_STATUS_INERROR:
+                            conn.rollback()
+                    except Exception:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                        holder["conn"] = None
+                with holder["lock"]:
+                    holder["in_use"] = False
+            return
 
     reuse = os.getenv("DB_REUSE_CONNECTION", "").strip().lower() in ("1", "true", "yes")
     if reuse and not dedicated:
@@ -2710,19 +2801,11 @@ def fetch_all_bets(user_id=None, limit=None):
         WHERE user_id = %s
         ORDER BY COALESCE(date_et::text, date) DESC
         """
-        # include raw_text so the UI can infer the matchup/event for display
         params = [user_id]
         if limit:
             query += " LIMIT %s"
             params.append(limit)
-        with get_db_connection() as conn:
-            # Defensive migration: prod DB may lag new columns.
-            try:
-                _exec(conn, "ALTER TABLE bets ADD COLUMN IF NOT EXISTS event_text TEXT;")
-            except Exception:
-                pass
-            cursor = _exec(conn, query, tuple(params))
-            return [dict(r) for r in cursor.fetchall()]
+        params_arg = tuple(params)
     else:
         query = """
         SELECT id, user_id, account_id, provider, date, date_et, sport, bet_type,
@@ -2733,14 +2816,26 @@ def fetch_all_bets(user_id=None, limit=None):
         """
         if limit:
             query += f" LIMIT {int(limit)}"
-        with get_db_connection() as conn:
-            # Defensive migration: prod DB may lag new columns.
-            try:
-                _exec(conn, "ALTER TABLE bets ADD COLUMN IF NOT EXISTS event_text TEXT;")
-            except Exception:
-                pass
-            cursor = _exec(conn, query)
+        params_arg = None
+
+    with get_db_connection() as conn:
+        try:
+            cursor = _exec(conn, query, params_arg)
             return [dict(r) for r in cursor.fetchall()]
+        except Exception as e:
+            if getattr(e, "pgcode", None) == "42703" or "event_text" in str(e).lower():
+                try:
+                    conn.rollback()
+                    _exec(conn, "ALTER TABLE bets ADD COLUMN IF NOT EXISTS event_text TEXT;")
+                    conn.commit()
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                cursor = _exec(conn, query, params_arg)
+                return [dict(r) for r in cursor.fetchall()]
+            raise
 
 def fetch_latest_balance_snapshots(user_id: str | None = None):
     """Fetch latest balance snapshot per provider, with optional per-account detail.

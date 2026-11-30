@@ -6,15 +6,25 @@ const api = axios.create({
     baseURL: config.API_URL
 });
 
-// Only cache a few read-heavy endpoints.
+// Cache read-heavy endpoints for instant SWR paint + ETag revalidation.
 const CACHEABLE_GETS = new Set([
     '/api/board',
     '/api/ncaam/top-picks',
     '/api/ncaam/history',
     '/api/ncaam/publication-status',
-    '/api/financials',
-    '/api/data-health',
+    '/api/ncaam/today-bundle',
     '/api/ncaam/matchup-profiles',
+    '/api/ncaam/recommended-slate/yesterday',
+    '/api/ncaam/live-calibration',
+    '/api/ncaam/model-learning',
+    '/api/ncaam/parlays/performance-report',
+    '/api/ncaam/parlays/today',
+    '/api/research/history',
+    '/api/actuals/model-reconciliation',
+    '/api/dashboard',
+    '/api/financials',
+    '/api/financials/inplay/series',
+    '/api/data-health',
 ]);
 
 // Request Interceptor: Inject Token Dynamically
@@ -57,6 +67,31 @@ api.interceptors.response.use(
                 if (url === '/api/ncaam/top-picks' && params && Object.prototype.hasOwnProperty.call(params, 'refresh')) {
                     const { refresh: _omitRefresh, ...baseParams } = params;
                     saveCache(url, baseParams, response.data, etag);
+                }
+                if (url === '/api/ncaam/today-bundle' && response.data && typeof response.data === 'object') {
+                    const b = response.data;
+                    const bDate = b.date || params?.date;
+                    const bDays = b.days ?? params?.days ?? 3;
+                    const bLimit = params?.limit_games ?? 250;
+                    if (params && Object.prototype.hasOwnProperty.call(params, 'refresh')) {
+                        const { refresh: _omitR, ...baseBundleParams } = params;
+                        saveCache(url, baseBundleParams, b, etag);
+                    }
+                    if (Array.isArray(b.board) && bDate) {
+                        saveCache('/api/board', { league: 'NCAAM', date: bDate, days: bDays }, b.board, null);
+                    }
+                    if (b.top_picks && bDate) {
+                        saveCache('/api/ncaam/top-picks', { date: bDate, days: bDays, limit_games: bLimit }, b.top_picks, null);
+                    }
+                    if (b.publication_status && bDate) {
+                        saveCache('/api/ncaam/publication-status', { date: bDate }, b.publication_status, null);
+                    }
+                    if (b.matchup_profiles && bDate) {
+                        saveCache('/api/ncaam/matchup-profiles', { date: bDate }, b.matchup_profiles, null);
+                    }
+                    if (b.data_health) {
+                        saveCache('/api/data-health', undefined, b.data_health, null);
+                    }
                 }
             }
         } catch {

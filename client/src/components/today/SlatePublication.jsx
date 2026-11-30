@@ -3,29 +3,58 @@ import api from '../../api/axios';
 import { loadCache } from '../../utils/httpCache';
 import { fmtOdds, fmtTimeEt, getTodayEtStr } from './todayHelpers';
 
-export default function SlatePublication({ day }) {
+export default function SlatePublication({ day, initialData = null }) {
   const [result, setResult] = useState(
-    () => loadCache('/api/ncaam/publication-status', { date: day })?.payload || null
+    () => (initialData?.day === day ? initialData : null) || loadCache('/api/ncaam/publication-status', { date: day })?.payload || null
   );
   useEffect(() => {
-    const cached = loadCache('/api/ncaam/publication-status', { date: day })?.payload;
+    if (initialData?.day === day) {
+      setResult(initialData);
+    }
+  }, [initialData, day]);
+
+  useEffect(() => {
+    const cached = (initialData?.day === day ? initialData : null) || loadCache('/api/ncaam/publication-status', { date: day })?.payload;
     if (cached) setResult(cached);
     let active = true;
     let timer;
+    const isFinishedStatus = (d) => ['locked', 'no_eligible_picks'].includes(d?.status);
+
     async function refresh() {
       let finished = false;
       try {
         const { data } = await api.get('/api/ncaam/publication-status', { params: { date: day } });
         if (active) setResult(data);
-        finished = ['locked', 'no_eligible_picks'].includes(data.status);
+        finished = isFinishedStatus(data);
       } catch {
-        if (active) setResult({ day, status: 'unavailable' });
+        if (active && !cached) setResult({ day, status: 'unavailable' });
       }
-      if (active && !finished && day === getTodayEtStr()) timer = setTimeout(refresh, 30000);
+      if (active && !finished && day === getTodayEtStr()) {
+        timer = setTimeout(() => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            timer = setTimeout(refresh, 60000);
+          } else {
+            refresh();
+          }
+        }, 60000);
+      }
     }
-    refresh();
+
+    if (initialData?.day === day) {
+      if (!isFinishedStatus(initialData) && day === getTodayEtStr()) {
+        timer = setTimeout(() => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            timer = setTimeout(refresh, 60000);
+          } else {
+            refresh();
+          }
+        }, 60000);
+      }
+    } else {
+      refresh();
+    }
     return () => { active = false; clearTimeout(timer); };
-  }, [day]);
+  }, [day, initialData]);
 
   const slate = result?.day === day ? result : null;
   const time = slate?.locked_at ? fmtTimeEt(slate.locked_at) + ' ET' : '';

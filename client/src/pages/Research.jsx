@@ -76,6 +76,9 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   const [rowTopPicksByKey, setRowTopPicksByKey] = useState({});
   const [matchupProfiles, setMatchupProfiles] = useState({});
   const [dataHealth, setDataHealth] = useState([]);
+  const [publicationStatus, setPublicationStatus] = useState(
+    () => loadCache('/api/ncaam/publication-status', { date: getTodayEtStr() })?.payload || null
+  );
   const [degradedMode, setDegradedMode] = useState(false);
   const [degradedAsOf, setDegradedAsOf] = useState(null);
 
@@ -138,35 +141,66 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     };
     const topPicksParams = forceRefresh ? { ...baseTopPicksParams, refresh: true } : baseTopPicksParams;
 
+    const applyMatchupProfiles = (profilePayload) => {
+      const list = profilePayload?.matchups || profilePayload?.profiles;
+      if (!Array.isArray(list)) return;
+      const mProf = {};
+      list.forEach((p) => {
+        if (p?.event_id) mProf[p.event_id] = p;
+      });
+      setMatchupProfiles(mProf);
+    };
+
     // Instant SWR hydration so repeat visits & date/league switches render immediately without skeleton flash.
     let hydratedFromCache = false;
     if (!forceRefresh) {
-      const cachedBoard = loadCache('/api/board', boardParams);
-      if (Array.isArray(cachedBoard?.payload)) {
-        setEdges(dedupeBoardGames(cachedBoard.payload));
+      const cachedBundle =
+        leagueFilter === 'NCAAM'
+          ? loadCache('/api/ncaam/today-bundle', baseTopPicksParams)?.payload
+          : null;
+      if (cachedBundle && Array.isArray(cachedBundle.board)) {
+        setEdges(dedupeBoardGames(cachedBundle.board));
         hydratedFromCache = true;
-      }
-      if (leagueFilter === 'NCAAM') {
-        const cachedTop =
-          loadCache('/api/ncaam/top-picks', baseTopPicksParams) ||
-          loadCache('/api/ncaam/top-picks', topPicksParams);
-        if (cachedTop?.payload?.picks && typeof cachedTop.payload.picks === 'object') {
-          const { mapped, mappedByKey } = mapTopPicksPayload(cachedTop.payload.picks);
+        if (cachedBundle.top_picks?.picks && typeof cachedBundle.top_picks.picks === 'object') {
+          const { mapped, mappedByKey } = mapTopPicksPayload(cachedBundle.top_picks.picks);
           setRowTopPicks(mapped);
           setRowTopPicksByKey(mappedByKey);
         }
-        const cachedProfiles = loadCache('/api/ncaam/matchup-profiles', { date: selectedDate });
-        if (Array.isArray(cachedProfiles?.payload?.profiles)) {
-          const mProf = {};
-          cachedProfiles.payload.profiles.forEach((p) => {
-            if (p?.event_id) mProf[p.event_id] = p;
-          });
-          setMatchupProfiles(mProf);
+        if (cachedBundle.publication_status?.day === selectedDate) {
+          setPublicationStatus(cachedBundle.publication_status);
         }
-      }
-      const cachedHealth = loadCache('/api/data-health');
-      if (Array.isArray(cachedHealth?.payload?.items)) {
-        setDataHealth(cachedHealth.payload.items);
+        applyMatchupProfiles(cachedBundle.matchup_profiles);
+        if (Array.isArray(cachedBundle.data_health?.items)) {
+          setDataHealth(cachedBundle.data_health.items);
+        }
+      } else {
+        const cachedBoard = loadCache('/api/board', boardParams);
+        if (Array.isArray(cachedBoard?.payload)) {
+          setEdges(dedupeBoardGames(cachedBoard.payload));
+          hydratedFromCache = true;
+        }
+        if (leagueFilter === 'NCAAM') {
+          const cachedTop =
+            loadCache('/api/ncaam/top-picks', baseTopPicksParams) ||
+            loadCache('/api/ncaam/top-picks', topPicksParams);
+          if (cachedTop?.payload?.picks && typeof cachedTop.payload.picks === 'object') {
+            const { mapped, mappedByKey } = mapTopPicksPayload(cachedTop.payload.picks);
+            setRowTopPicks(mapped);
+            setRowTopPicksByKey(mappedByKey);
+          }
+          const cachedPub = loadCache('/api/ncaam/publication-status', { date: selectedDate });
+          if (cachedPub?.payload?.day === selectedDate) {
+            setPublicationStatus(cachedPub.payload);
+          } else {
+            setPublicationStatus(null);
+          }
+          const cachedProfiles = loadCache('/api/ncaam/matchup-profiles', { date: selectedDate });
+          applyMatchupProfiles(cachedProfiles?.payload);
+        }
+        const cachedHealth = loadCache('/api/data-health');
+        if (Array.isArray(cachedHealth?.payload?.items)) {
+          setDataHealth(cachedHealth.payload.items);
+        }
       }
     }
 
@@ -181,35 +215,31 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       err?.name === 'CanceledError' ||
       err?.name === 'AbortError';
 
-    // Secondary metadata fetches run in background so they never block Best Bets / Board paint.
-    fetchWithRetry(() => api.get('/api/data-health', { signal: controller.signal }), {
-      retries: 1,
-      delayMs: 600,
-      signal: controller.signal,
-    })
-      .then((healthRes) => {
-        if (controller.signal.aborted || scheduleReqSeqRef.current !== reqSeq) return;
-        if (Array.isArray(healthRes?.data?.items)) {
-          setDataHealth(healthRes.data.items);
-        }
+    const fetchLegacySchedule = async () => {
+      // Secondary metadata fetches run in background so they never block Best Bets / Board paint.
+      fetchWithRetry(() => api.get('/api/data-health', { signal: controller.signal }), {
+        retries: 1,
+        delayMs: 600,
+        signal: controller.signal,
       })
-      .catch(() => {});
-
-    if (leagueFilter === 'NCAAM') {
-      api
-        .get('/api/ncaam/matchup-profiles', { params: { date: selectedDate }, signal: controller.signal })
-        .then((matchupRes) => {
+        .then((healthRes) => {
           if (controller.signal.aborted || scheduleReqSeqRef.current !== reqSeq) return;
-          const mProfiles = {};
-          (matchupRes?.data?.profiles || []).forEach((p) => {
-            if (p?.event_id) mProfiles[p.event_id] = p;
-          });
-          setMatchupProfiles(mProfiles);
+          if (Array.isArray(healthRes?.data?.items)) {
+            setDataHealth(healthRes.data.items);
+          }
         })
         .catch(() => {});
-    }
 
-    try {
+      if (leagueFilter === 'NCAAM') {
+        api
+          .get('/api/ncaam/matchup-profiles', { params: { date: selectedDate }, signal: controller.signal })
+          .then((matchupRes) => {
+            if (controller.signal.aborted || scheduleReqSeqRef.current !== reqSeq) return;
+            applyMatchupProfiles(matchupRes?.data);
+          })
+          .catch(() => {});
+      }
+
       const [boardRes, topPicksRes, mlbRes] = await Promise.all([
         fetchWithRetry(() => api.get('/api/board', { params: boardParams, signal: controller.signal }), {
           retries: 1,
@@ -229,6 +259,43 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           ? api.get('/api/mlb/predictions', { params: { lookback_days: BOARD_DAYS_DEFAULT }, signal: controller.signal }).catch(() => ({ data: { predictions: [] } }))
           : Promise.resolve({ data: { predictions: [] } }),
       ]);
+
+      return { boardRes, topPicksRes, mlbRes };
+    };
+
+    try {
+      let boardRes;
+      let topPicksRes;
+      let mlbRes = { data: { predictions: [] } };
+
+      if (leagueFilter === 'NCAAM') {
+        try {
+          const bundleRes = await fetchWithRetry(
+            () => api.get('/api/ncaam/today-bundle', { params: topPicksParams, signal: controller.signal }),
+            { retries: 1, delayMs: 500, signal: controller.signal }
+          );
+          if (controller.signal.aborted || scheduleReqSeqRef.current !== reqSeq) return;
+          const b = bundleRes?.data;
+          if (b && Array.isArray(b.board)) {
+            boardRes = { data: b.board };
+            topPicksRes = { data: b.top_picks || null };
+            if (b.publication_status?.day === selectedDate) {
+              setPublicationStatus(b.publication_status);
+            }
+            applyMatchupProfiles(b.matchup_profiles);
+            if (Array.isArray(b.data_health?.items)) {
+              setDataHealth(b.data_health.items);
+            }
+          } else {
+            ({ boardRes, topPicksRes, mlbRes } = await fetchLegacySchedule());
+          }
+        } catch (bundleErr) {
+          if (isCanceledErr(bundleErr)) throw bundleErr;
+          ({ boardRes, topPicksRes, mlbRes } = await fetchLegacySchedule());
+        }
+      } else {
+        ({ boardRes, topPicksRes, mlbRes } = await fetchLegacySchedule());
+      }
 
       if (controller.signal.aborted || scheduleReqSeqRef.current !== reqSeq) return;
 
@@ -1352,7 +1419,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       {/* Active Tab Panel */}
       {activeSubTab === 'top_plays' && (
         <section role="tabpanel" aria-labelledby="today-tab-top_plays" className="space-y-5">
-          {leagueFilter === 'NCAAM' && <SlatePublication day={selectedDate} />}
+          {leagueFilter === 'NCAAM' && <SlatePublication day={selectedDate} initialData={publicationStatus} />}
           {(scopedTopPlays.length > 1 || actionablePlays.length > top6SlatePlays.length) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               {scopedTopPlays.length > 1 ? (

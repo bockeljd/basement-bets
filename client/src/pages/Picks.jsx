@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api/axios';
+import { loadCache } from '../utils/httpCache';
 import {
   RefreshCw,
   ArrowUpDown,
@@ -99,17 +100,26 @@ const etDaysAgoIso = (days) => {
 };
 
 export default function Picks({ onAddBet }) {
-  const [history, setHistory] = useState([]);
+  const cachedInitHistory = loadCache('/api/research/history', { limit: 20000, lookback_days: 400 })?.payload;
+  const [history, setHistory] = useState(() => (Array.isArray(cachedInitHistory) ? cachedInitHistory : []));
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(null);
   const [isGrading, setIsGrading] = useState(false);
   const [gradeMessage, setGradeMessage] = useState(null);
-  const [yesterdayReco, setYesterdayReco] = useState(null);
-  const [liveCalibration, setLiveCalibration] = useState(null);
+  const [yesterdayReco, setYesterdayReco] = useState(
+    () => loadCache('/api/ncaam/recommended-slate/yesterday')?.payload || null
+  );
+  const [liveCalibration, setLiveCalibration] = useState(
+    () => loadCache('/api/ncaam/live-calibration')?.payload || null
+  );
   const [parlayError, setParlayError] = useState(false);
   const parlayRequest = useRef(0);
-  const [parlayReport, setParlayReport] = useState(null);
-  const [modelLearning, setModelLearning] = useState(null);
+  const [parlayReport, setParlayReport] = useState(
+    () => loadCache('/api/ncaam/parlays/performance-report', { days: 400 })?.payload || null
+  );
+  const [modelLearning, setModelLearning] = useState(
+    () => loadCache('/api/ncaam/model-learning')?.payload || null
+  );
   const [lastRefreshedAt, setLastRefreshedAt] = useState(null);
 
   const defaultNcaamSeason = useMemo(() => getCurrentNcaamSeasonShort(), []);
@@ -146,7 +156,7 @@ export default function Picks({ onAddBet }) {
     setParlayError(false);
     try {
       const { data } = await api.get('/api/ncaam/parlays/performance-report', {
-        params: { days: 400, _t: Date.now() },
+        params: { days: 400 },
       });
       if (request === parlayRequest.current) setParlayReport(data);
     } catch {
@@ -155,34 +165,23 @@ export default function Picks({ onAddBet }) {
   };
 
   const load = async () => {
-    setLoading(true);
+    const hasCachedRows = Array.isArray(loadCache('/api/research/history', { limit: 20000, lookback_days: 400 })?.payload);
+    setLoading(!hasCachedRows && history.length === 0);
     setErr(null);
-    const cacheHeaders = { 'Cache-Control': 'no-cache' };
     void loadParlays();
-    const ts = Date.now();
     try {
       const [res, ysRes, liveCalRes, learningRes] = await Promise.all([
         api.get('/api/research/history', {
-          params: { limit: 20000, lookback_days: 400, _t: ts },
-          headers: cacheHeaders,
+          params: { limit: 20000, lookback_days: 400 },
         }),
         api
-          .get('/api/ncaam/recommended-slate/yesterday', {
-            params: { _t: ts },
-            headers: cacheHeaders,
-          })
+          .get('/api/ncaam/recommended-slate/yesterday')
           .catch(() => ({ data: null })),
         api
-          .get('/api/ncaam/live-calibration', {
-            params: { _t: ts },
-            headers: cacheHeaders,
-          })
+          .get('/api/ncaam/live-calibration')
           .catch(() => ({ data: null })),
         api
-          .get('/api/ncaam/model-learning', {
-            params: { _t: ts },
-            headers: cacheHeaders,
-          })
+          .get('/api/ncaam/model-learning')
           .catch(() => ({ data: null })),
       ]);
 
@@ -193,7 +192,7 @@ export default function Picks({ onAddBet }) {
 
       if (!(Array.isArray(rows) && rows.length > 0)) {
         const n = await api
-          .get('/api/ncaam/history', { params: { limit: 2000, _t: ts }, headers: cacheHeaders })
+          .get('/api/ncaam/history', { params: { limit: 2000 } })
           .catch(() => ({ data: [] }));
         rows = n.data || [];
       }
@@ -224,24 +223,16 @@ export default function Picks({ onAddBet }) {
           await api.post('/api/research/grade', null, {
             params: { backfill_pending: true, backfill_days: 7, max_grade_rows: 1000 },
           });
-          const ts2 = Date.now();
           void loadParlays();
           const [res2, ys2, liveCal2] = await Promise.all([
             api.get('/api/research/history', {
-              params: { limit: 20000, lookback_days: 400, _t: ts2 },
-              headers: cacheHeaders,
+              params: { limit: 20000, lookback_days: 400 },
             }),
             api
-              .get('/api/ncaam/recommended-slate/yesterday', {
-                params: { _t: ts2 },
-                headers: cacheHeaders,
-              })
+              .get('/api/ncaam/recommended-slate/yesterday')
               .catch(() => ({ data: ysRes?.data || null })),
             api
-              .get('/api/ncaam/live-calibration', {
-                params: { _t: ts2 },
-                headers: cacheHeaders,
-              })
+              .get('/api/ncaam/live-calibration')
               .catch(() => ({ data: liveCalRes?.data || null })),
           ]);
           rows = res2.data || rows;

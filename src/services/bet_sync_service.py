@@ -965,16 +965,27 @@ def compute_actuals_model_reconciliation(
         if str(b.get("category") or "Bet").lower() != "transaction"
     ]
 
-    # Index predictions by (away/home token signatures + date) for fast matching
-    pred_index: List[Tuple[str, set[str], set[str], Dict[str, Any]]] = []
+    # Index predictions by parsed date so each bet only scans the +/- 1 day window.
+    from collections import defaultdict
+    from datetime import timedelta
+
+    preds_by_date: Dict[datetime.date, List[Tuple[str, str, set[str], set[str], Dict[str, Any]]]] = defaultdict(list)
     for p in predictions or []:
         ev_date = str(p.get("date_et") or p.get("start_time") or "")[:10]
+        if not ev_date:
+            continue
+        try:
+            p_dt = datetime.strptime(ev_date, "%Y-%m-%d").date()
+        except Exception:
+            continue
         home = str(p.get("home_team") or "")
         away = str(p.get("away_team") or "")
         h_toks = _tokenize_team_words(home)
         a_toks = _tokenize_team_words(away)
-        if ev_date and (h_toks or a_toks):
-            pred_index.append((ev_date, h_toks, a_toks, p))
+        if h_toks or a_toks:
+            p_sport = str(p.get("sport") or p.get("league") or "").upper()
+            p_mkt = str(p.get("market_type") or "").upper()
+            preds_by_date[p_dt].append((p_sport, p_mkt, h_toks, a_toks, p))
 
     aligned_rows: List[Dict[str, Any]] = []
     faded_rows: List[Dict[str, Any]] = []
@@ -1000,26 +1011,20 @@ def compute_actuals_model_reconciliation(
 
         best_pred = None
         best_score = 0
-        for p_date, h_toks, a_toks, p in pred_index:
-            p_sport = str(p.get("sport") or p.get("league") or "").upper()
-            if b_sport and p_sport and b_sport not in (p_sport, "OTHER", "UNKNOWN") and p_sport != b_sport:
-                continue
-            try:
-                p_dt = datetime.strptime(p_date, "%Y-%m-%d").date()
-                if abs((p_dt - b_dt).days) > 1:
+        for delta_days in (-1, 0, 1):
+            for p_sport, p_mkt, h_toks, a_toks, p in preds_by_date.get(b_dt + timedelta(days=delta_days), ()):
+                if b_sport and p_sport and b_sport not in (p_sport, "OTHER", "UNKNOWN") and p_sport != b_sport:
                     continue
-            except Exception:
-                continue
 
-            overlap_h = len(b_tokens & h_toks)
-            overlap_a = len(b_tokens & a_toks)
-            if (overlap_h > 0 and overlap_a > 0) or (overlap_h + overlap_a >= 2) or (
-                (overlap_h > 0 or overlap_a > 0) and b_mkt == str(p.get("market_type") or "").upper()
-            ):
-                score = overlap_h * 2 + overlap_a * 2 + (3 if b_mkt == str(p.get("market_type") or "").upper() else 0)
-                if score > best_score:
-                    best_score = score
-                    best_pred = p
+                overlap_h = len(b_tokens & h_toks)
+                overlap_a = len(b_tokens & a_toks)
+                if (overlap_h > 0 and overlap_a > 0) or (overlap_h + overlap_a >= 2) or (
+                    (overlap_h > 0 or overlap_a > 0) and b_mkt == p_mkt
+                ):
+                    score = overlap_h * 2 + overlap_a * 2 + (3 if b_mkt == p_mkt else 0)
+                    if score > best_score:
+                        best_score = score
+                        best_pred = p
 
         if best_pred is None:
             continue

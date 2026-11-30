@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import api from '../api/axios';
+import { loadCache } from '../utils/httpCache';
 import { Zap, Target, Home, TrendingUp, Percent, RefreshCw, PlusCircle, Lock, Clock, Eye } from 'lucide-react';
 import { getRecommendedBetSize, getOutcomeOutlineClasses, getParlayTimingGuidance } from './today/todayHelpers';
 
@@ -267,22 +268,35 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
     abortRef.current = controller;
     const reqSeq = ++reqSeqRef.current;
 
-    if (loadedDateRef.current !== targetDate) {
-      setAllData(null);
-      setHomeFavData(null);
+    const dateParams = targetDate ? { date: targetDate } : {};
+    const mainParams = { ...dateParams, min_ev_per_unit: 0.02, parlay_odds_lo: -120, parlay_odds_hi: 500 };
+    const homeFavParams = { ...dateParams, strategy: 'home_fav', parlay_odds_lo: -165, parlay_odds_hi: 140 };
+
+    const cachedMain = loadCache('/api/ncaam/parlays/today', mainParams)?.payload || null;
+    const cachedHomeFav = loadCache('/api/ncaam/parlays/today', homeFavParams)?.payload || null;
+
+    if (cachedMain) {
+      loadedDateRef.current = targetDate;
+      setAllData(cachedMain);
+      setHomeFavData(cachedHomeFav);
+      setLoading(false);
+    } else {
+      if (loadedDateRef.current !== targetDate) {
+        setAllData(null);
+        setHomeFavData(null);
+      }
+      setLoading(true);
     }
-    setLoading(true);
     setErr(null);
 
     try {
-      const dateParams = targetDate ? { date: targetDate } : {};
       const [main, homeFav] = await Promise.all([
         api.get('/api/ncaam/parlays/today', {
-          params: { ...dateParams, min_ev_per_unit: 0.02, parlay_odds_lo: -120, parlay_odds_hi: 500 },
+          params: mainParams,
           signal: controller.signal,
         }),
         api.get('/api/ncaam/parlays/today', {
-          params: { ...dateParams, strategy: 'home_fav', parlay_odds_lo: -165, parlay_odds_hi: 140 },
+          params: homeFavParams,
           signal: controller.signal,
         }).catch((e) => {
           if (controller.signal.aborted || e?.code === 'ERR_CANCELED' || e?.name === 'CanceledError' || e?.name === 'AbortError') {

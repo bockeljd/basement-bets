@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import api from './api/axios';
-import { loadCache } from './utils/httpCache';
+import { loadCache, isCacheFresh } from './utils/httpCache';
 import { TrendingUp, BarChart3, LayoutDashboard, X, PlusCircle, RefreshCw, AlertCircle } from 'lucide-react';
 
 import Research from './pages/Research';
@@ -18,10 +18,18 @@ const SportsbookSyncHub = lazy(() => import('./components/SportsbookSyncHub'));
 
 const prefetchModelTab = () => {
     import('./pages/Picks').catch(() => {});
+    const cached = loadCache('/api/research/history', { limit: 20000, lookback_days: 400 });
+    if (!isCacheFresh(cached, 60000)) {
+        api.get('/api/research/history', { params: { limit: 20000, lookback_days: 400 } }).catch(() => {});
+    }
 };
 const prefetchActualsTab = () => {
     import('./components/TransactionView').catch(() => {});
     import('./components/ActualsPerformanceView').catch(() => {});
+    const cachedDash = loadCache('/api/dashboard');
+    if (!isCacheFresh(cachedDash, 60000)) {
+        api.get('/api/dashboard', { timeout: 25000 }).catch(() => {});
+    }
 };
 
 console.log("Basement Bets Frontend v1.6.5 Loaded at " + new Date().toISOString());
@@ -332,100 +340,106 @@ function App() {
         if (didLoad.current) return;
         didLoad.current = true;
 
-        // Single batch fetch - replaces 16 parallel API calls
+        const applyDashboardPayload = (d, inplay) => {
+            if (!d || typeof d !== 'object') return false;
+            setStats(d.stats || { total_bets: 0, total_profit: 0, win_rate: 0, roi: 0 });
+            setBets(d.bets || []);
+            setSportBreakdown(d.sport_breakdown || []);
+            setPlayerBreakdown(d.player_breakdown || []);
+            setMonthlyBreakdown(d.monthly_breakdown || []);
+
+            const rawBets = d.bets || [];
+            const apiBetBreakdown = d.bet_type_breakdown || [];
+
+            if (rawBets.length > 0) {
+                const freshBreakdown = {};
+                rawBets.forEach(bet => {
+                    const type = bet.bet_type || 'Unknown';
+                    if (!freshBreakdown[type]) {
+                        freshBreakdown[type] = { bet_type: type, bets: 0, wins: 0, profit: 0, wager: 0 };
+                    }
+                    freshBreakdown[type].bets += 1;
+                    freshBreakdown[type].profit += bet.profit;
+                    freshBreakdown[type].wager += bet.wager;
+                    if (bet.status && bet.status.toUpperCase() === 'WON') {
+                        freshBreakdown[type].wins += 1;
+                    }
+                });
+
+                const finalBreakdown = Object.values(freshBreakdown)
+                    .filter(item => item.bet_type !== 'Deposit' && item.bet_type !== 'Withdrawal' && item.bet_type !== 'Other')
+                    .map(item => ({
+                        ...item,
+                        win_rate: item.bets > 0 ? (item.wins / item.bets * 100) : 0,
+                        roi: item.wager > 0 ? (item.profit / item.wager * 100) : 0
+                    })).sort((a, b) => b.profit - a.profit);
+
+                setBetTypeBreakdown(finalBreakdown);
+            } else {
+                setBetTypeBreakdown(apiBetBreakdown);
+            }
+
+            const rawSnaps = d.balance_snapshots || {};
+            const mapped = {};
+            try {
+                Object.entries(rawSnaps).forEach(([provider, snap]) => {
+                    if (!provider) return;
+                    mapped[provider] = {
+                        balance: snap?.balance ?? 0,
+                        captured_at: snap?.captured_at || snap?.capturedAt || null,
+                        source: snap?.source || 'manual'
+                    };
+                });
+            } catch (e) { }
+            setBalances(mapped);
+            setFinancials(d.financials || { total_in_play: 0, total_deposited: 0, total_withdrawn: 0, realized_profit: 0 });
+            setReconciliation(d.reconciliation || null);
+            setTimeSeries(d.time_series || []);
+            if (Array.isArray(inplay?.series)) {
+                setInPlaySeries(inplay.series);
+            } else if (!inplay) {
+                setInPlaySeries((prev) => prev || []);
+            }
+            setDrawdown(d.drawdown || { max_drawdown: 0.0, current_drawdown: 0.0, peak_profit: 0.0 });
+            setEdgeBreakdown(d.edge_breakdown || []);
+
+            const ps = d.period_stats || {};
+            const defaultPeriod = { net_profit: 0, roi: 0, wins: 0, losses: 0, total_bets: 0, actual_win_rate: 0, implied_win_rate: 0 };
+            const allPeriod = ps['all'] || defaultPeriod;
+            const finAll = d?.financials?.net_bet_profit;
+            const allMerged = {
+                ...allPeriod,
+                net_profit: (finAll !== undefined && finAll !== null) ? Number(finAll) : allPeriod.net_profit,
+            };
+
+            setPeriodStats({
+                '7d': ps['7d'] || defaultPeriod,
+                '30d': ps['30d'] || defaultPeriod,
+                'ytd': ps['ytd'] || defaultPeriod,
+                'all': allMerged
+            });
+            return true;
+        };
+
+        // Single batch fetch - replaces 16 parallel API calls, hydrated immediately from SWR cache
         const reloadDashboard = async () => {
-            setLoading(true);
+            const cachedDash = loadCache('/api/dashboard')?.payload;
+            const cachedInplay = loadCache('/api/financials/inplay/series', { days: 120 })?.payload;
+            const hydrated = applyDashboardPayload(cachedDash, cachedInplay);
+            setLoading(!hydrated);
             try {
                 const [{ data: d }, { data: inplay }] = await Promise.all([
                     api.get('/api/dashboard', { timeout: 25000 }),
                     api.get('/api/financials/inplay/series', { params: { days: 120 }, timeout: 25000 }),
                 ]);
-
-                setStats(d.stats || { total_bets: 0, total_profit: 0, win_rate: 0, roi: 0 });
-                setBets(d.bets || []);
-                setSportBreakdown(d.sport_breakdown || []);
-                setPlayerBreakdown(d.player_breakdown || []);
-                setMonthlyBreakdown(d.monthly_breakdown || []);
-
-                // Re-calculate bet type breakdown from raw bets (matches previous behavior)
-                const rawBets = d.bets || [];
-                const apiBetBreakdown = d.bet_type_breakdown || [];
-
-                if (rawBets.length > 0) {
-                    const freshBreakdown = {};
-                    rawBets.forEach(bet => {
-                        const type = bet.bet_type || 'Unknown';
-                        if (!freshBreakdown[type]) {
-                            freshBreakdown[type] = { bet_type: type, bets: 0, wins: 0, profit: 0, wager: 0 };
-                        }
-                        freshBreakdown[type].bets += 1;
-                        freshBreakdown[type].profit += bet.profit;
-                        freshBreakdown[type].wager += bet.wager;
-                        if (bet.status && bet.status.toUpperCase() === 'WON') {
-                            freshBreakdown[type].wins += 1;
-                        }
-                    });
-
-                    const finalBreakdown = Object.values(freshBreakdown)
-                        .filter(item => item.bet_type !== 'Deposit' && item.bet_type !== 'Withdrawal' && item.bet_type !== 'Other')
-                        .map(item => ({
-                            ...item,
-                            win_rate: item.bets > 0 ? (item.wins / item.bets * 100) : 0,
-                            roi: item.wager > 0 ? (item.profit / item.wager * 100) : 0
-                        })).sort((a, b) => b.profit - a.profit);
-
-                    setBetTypeBreakdown(finalBreakdown);
-                } else {
-                    setBetTypeBreakdown(apiBetBreakdown);
-                }
-
-                // Balances from explicit snapshots
-                const rawSnaps = d.balance_snapshots || {};
-                const mapped = {};
-                try {
-                    Object.entries(rawSnaps).forEach(([provider, snap]) => {
-                        if (!provider) return;
-                        mapped[provider] = {
-                            balance: snap?.balance ?? 0,
-                            captured_at: snap?.captured_at || snap?.capturedAt || null,
-                            source: snap?.source || 'manual'
-                        };
-                    });
-                } catch (e) { }
-                setBalances(mapped);
-                setFinancials(d.financials || { total_in_play: 0, total_deposited: 0, total_withdrawn: 0, realized_profit: 0 });
-                setReconciliation(d.reconciliation || null);
-                setTimeSeries(d.time_series || []);
-                setInPlaySeries(inplay?.series || []);
-                setDrawdown(d.drawdown || { max_drawdown: 0.0, current_drawdown: 0.0, peak_profit: 0.0 });
-                setEdgeBreakdown(d.edge_breakdown || []);
-
-                const ps = d.period_stats || {};
-                const defaultPeriod = { net_profit: 0, roi: 0, wins: 0, losses: 0, total_bets: 0, actual_win_rate: 0, implied_win_rate: 0 };
-
-                // Source of truth: sportsbook financials (snapshots + cashflows). For all-time P/L,
-                // prefer financials.net_bet_profit over summing bet rows.
-                const allPeriod = ps['all'] || defaultPeriod;
-                const finAll = d?.financials?.net_bet_profit;
-                const allMerged = {
-                    ...allPeriod,
-                    net_profit: (finAll !== undefined && finAll !== null) ? Number(finAll) : allPeriod.net_profit,
-                };
-
-                setPeriodStats({
-                    '7d': ps['7d'] || defaultPeriod,
-                    '30d': ps['30d'] || defaultPeriod,
-                    'ytd': ps['ytd'] || defaultPeriod,
-                    'all': allMerged
-                });
-
+                applyDashboardPayload(d, inplay);
             } catch (err) {
                 console.error("API Error", err);
                 if (err?.response?.status === 403) {
                     try { localStorage.removeItem('basement_password'); } catch (e) { }
                     setShowLogin(true);
                     setError('Wrong password. Please log in again.');
-                } else {
+                } else if (!hydrated) {
                     setError(err?.response?.data?.message || err?.message || 'Failed to load dashboard.');
                 }
             } finally {

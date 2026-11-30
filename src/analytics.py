@@ -1,5 +1,43 @@
 from collections import defaultdict
+from datetime import date, datetime, timezone as _tz
+import re
 from src.database import fetch_all_bets, get_db_connection
+
+
+def _fast_parse_dt(raw, *, naive_utc: bool = False):
+    """Fast ISO-8601 datetime/date parser with dateutil fallback only for non-ISO text."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, datetime):
+        dt = raw
+    elif isinstance(raw, date):
+        return datetime(raw.year, raw.month, raw.day)
+    elif isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return None
+        if len(s) == 10 and s[4] == "-" and s[7] == "-":
+            try:
+                return datetime(int(s[0:4]), int(s[5:7]), int(s[8:10]))
+            except Exception:
+                pass
+        try:
+            s_iso = s[:-1] + "+00:00" if s.endswith("Z") else s
+            dt = datetime.fromisoformat(s_iso)
+        except Exception:
+            try:
+                from dateutil.parser import parse as parse_date  # type: ignore
+
+                dt = parse_date(s, fuzzy=True)
+            except Exception:
+                return None
+    else:
+        return None
+
+    if naive_utc and getattr(dt, "tzinfo", None) is not None:
+        return dt.astimezone(_tz.utc).replace(tzinfo=None)
+    return dt
+
 
 class AnalyticsEngine:
     def __init__(self, user_id=None):
@@ -21,27 +59,11 @@ class AnalyticsEngine:
             pass
     
     def _add_sortable_dates(self):
-        """Adds ISO-formatted sort_date field for proper date sorting.
-
-        Avoid hard dependency on python-dateutil (some runtimes/venvs omit it).
-        """
-        try:
-            from dateutil.parser import parse as parse_date  # type: ignore
-        except Exception:
-            parse_date = None
-
+        """Adds ISO-formatted sort_date field for proper date sorting."""
         for b in self.bets:
             raw_date = b.get('date', '')
             try:
-                dt = None
-                if parse_date is not None:
-                    dt = parse_date(raw_date, fuzzy=True)
-                else:
-                    # Best-effort ISO date/datetime parsing
-                    s = str(raw_date or '').strip()
-                    s0 = s.split('T')[0].split(' ')[0] if s else ''
-                    if len(s0) == 10:
-                        dt = datetime.strptime(s0, '%Y-%m-%d')
+                dt = _fast_parse_dt(raw_date)
                 if dt is not None:
                     b['sort_date'] = dt.strftime('%Y-%m-%d %H:%M:%S')
                     b['display_date'] = dt.strftime('%d/%m/%Y')
@@ -438,23 +460,15 @@ class AnalyticsEngine:
 
             
     def _to_day_key(self, s: str):
-        import re
-        from dateutil.parser import parse as parse_date
-
         if not s:
             return None
-        # Fast-path: already ISO date
-        if re.match(r"^\d{4}-\d{2}-\d{2}$", str(s)):
-            return str(s)
-        # If it looks like ISO datetime, keep date part
-        if re.match(r"^\d{4}-\d{2}-\d{2}T", str(s)):
-            return str(s).split('T')[0]
-        # Otherwise try to parse; if it fails, skip
-        try:
-            dt = parse_date(str(s), fuzzy=True)
-            return dt.strftime('%Y-%m-%d')
-        except Exception:
-            return None
+        txt = str(s).strip()
+        if len(txt) == 10 and txt[4] == "-" and txt[7] == "-":
+            return txt
+        if len(txt) >= 11 and txt[4] == "-" and txt[7] == "-" and txt[10] in ("T", " "):
+            return txt[:10]
+        dt = _fast_parse_dt(txt)
+        return dt.strftime('%Y-%m-%d') if dt is not None else None
 
 
     def get_time_series_profit(self, user_id=None):
@@ -615,36 +629,11 @@ class AnalyticsEngine:
         and adding subsequent transactions (deposits/withdrawals) and bet results.
         Returns a dict: { provider: { balance: float, last_bet: str|None } }
         """
-        try:
-            from dateutil.parser import parse as parse_date  # type: ignore
-        except Exception:
-            parse_date = None
         from src.database import get_db_connection
         from collections import defaultdict
 
         def _to_naive(d):
-            if not d:
-                return None
-            if isinstance(d, str):
-                if parse_date is not None:
-                    try:
-                        d = parse_date(d)
-                    except Exception:
-                        return None
-                else:
-                    # best-effort YYYY-MM-DD
-                    try:
-                        s = str(d).split('T')[0].split(' ')[0]
-                        if len(s) == 10:
-                            d = datetime.strptime(s, '%Y-%m-%d')
-                        else:
-                            return None
-                    except Exception:
-                        return None
-            if hasattr(d, 'replace') and hasattr(d, 'tzinfo') and d.tzinfo:
-                from datetime import timezone as _tz
-                return d.astimezone(_tz.utc).replace(tzinfo=None)
-            return d
+            return _fast_parse_dt(d, naive_utc=True)
 
         bets = self.bets
         if user_id and user_id != self.user_id:
@@ -771,8 +760,10 @@ class AnalyticsEngine:
                 wager = b.get('wager', 0.0)
                 
                 try:
-                    # Use fuzzy=True just in case, or assume YYYY-MM-DD
-                    bet_dt = parse_date(date_str)
+                    # Use fast ISO-aware parser with fuzzy fallback
+                    bet_dt = _fast_parse_dt(date_str)
+                    if bet_dt is None:
+                        raise ValueError("unparseable bet date")
                     
                     if not snapshot_dt:
                         if status == 'PENDING':
@@ -933,87 +924,54 @@ class AnalyticsEngine:
         """
         Aggregates financial flows from transactions table.
         """
-        from src.database import get_db_connection, fetch_latest_ledger_info
-        
-        query = """
-        SELECT type, description, amount 
-        FROM transactions 
-        WHERE (%(user_id)s IS NULL OR user_id = %(user_id)s)
-        """
+        from src.database import get_db_connection, fetch_latest_balance_snapshots, _exec
+
         total_deposits = 0.0
         total_withdrawals = 0.0
-        
+        all_tx_rows = []
+        tx_query = """
+        SELECT provider, COALESCE(account_id,'Main') as account_id, type, description, amount, date, created_at
+        FROM transactions
+        WHERE (%(user_id)s IS NULL OR user_id = %(user_id)s)
+        """
         try:
             with get_db_connection() as conn:
-                from src.database import _exec
-                cur = _exec(conn, query, {"user_id": user_id})
-                rows = cur.fetchall()
-                for r in rows:
-                    amt = float(r['amount'] or 0)
-                    typ = r['type']
-                    desc = r['description'] or ''
-
-                    if typ == 'Deposit':
-                        total_deposits += amt
-                    elif typ == 'Withdrawal':
-                        total_withdrawals += abs(amt)
+                try:
+                    all_tx_rows = [dict(r) for r in _exec(conn, tx_query, {"user_id": user_id}).fetchall()]
+                except Exception as col_err:
+                    if getattr(col_err, "pgcode", None) == "42703" or "account_id" in str(col_err).lower():
+                        try:
+                            conn.rollback()
+                            _exec(conn, "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS account_id TEXT;")
+                            conn.commit()
+                            all_tx_rows = [dict(r) for r in _exec(conn, tx_query, {"user_id": user_id}).fetchall()]
+                        except Exception:
+                            all_tx_rows = []
+                    else:
+                        raise
         except Exception as e:
-            # Transactions table may not exist yet - degrade gracefully
             print(f"[Analytics] Skipping transactions for financial summary (table may not exist): {e}")
-        
+
+        for r in all_tx_rows:
+            amt = float(r.get('amount') or 0)
+            typ = r.get('type')
+            if typ == 'Deposit':
+                total_deposits += amt
+            elif typ == 'Withdrawal':
+                total_withdrawals += abs(amt)
+
         # Snapshot-anchored balances (source of truth for "baseline")
-        from src.database import fetch_latest_balance_snapshots
         latest_snaps = fetch_latest_balance_snapshots(user_id=user_id)
-        # provider -> total
         snap_balances = {p: float((s.get('balance') or 0)) for p, s in (latest_snaps or {}).items()}
         snap_captured = {p: s.get('captured_at') for p, s in (latest_snaps or {}).items()}
-        # provider -> per-account dict
         snap_accounts = {p: (s.get('accounts') or {}) for p, s in (latest_snaps or {}).items()}
 
-        # Calculate "Total In Play" baseline from latest snapshots
         total_equity = sum(snap_balances.values())
-
-        # Keep the previous computed balances available (for debugging/analysis)
-        balances = self.get_balances(user_id=user_id)
-        
-        # Realized Profit = Simple Cash Out - Cash In
-        # This answers: "How much more/less money do I have from withdrawals vs deposits?"
         realized_profit = total_withdrawals - total_deposits
-        
-        # Net Betting Profit = What the betting activity produced (excludes flows)
-        # (Current Equity + Withdrawals) - Deposits = realized gains from betting
         net_bet_profit = (total_equity + total_withdrawals) - total_deposits
 
-        import re
-        from datetime import date, datetime, timezone as _tz
-
         def _to_naive_dt(x):
-            try:
-                from dateutil.parser import parse as parse_date
-                if isinstance(x, str):
-                    try:
-                        x = parse_date(x)
-                    except Exception:
-                        return None
-                if hasattr(x, 'tzinfo') and x.tzinfo:
-                    x = x.astimezone(_tz.utc).replace(tzinfo=None)
-                return x
-            except Exception:
-                # Fallback if dateutil is unavailable
-                try:
-                    if isinstance(x, str):
-                        s = x.strip()
-                        if s.endswith('Z'):
-                            s = s[:-1] + '+00:00'
-                        parsed = datetime.fromisoformat(s)
-                        if parsed.tzinfo:
-                            parsed = parsed.astimezone(_tz.utc).replace(tzinfo=None)
-                        return parsed
-                    if hasattr(x, 'tzinfo') and x.tzinfo:
-                        return x.astimezone(_tz.utc).replace(tzinfo=None)
-                    return x if isinstance(x, datetime) else None
-                except Exception:
-                    return None
+            return _fast_parse_dt(x, naive_utc=True)
 
         def _norm_prov(p_raw):
             s = str(p_raw or '').strip()
@@ -1044,7 +1002,7 @@ class AnalyticsEngine:
                 s = dt_val.strip()
                 if not s:
                     return
-                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+                if len(s) == 10 and s[4] == '-' and s[7] == '-' and s[:4].isdigit():
                     is_date_only = True
                 dt_naive = _to_naive_dt(s)
             elif isinstance(dt_val, datetime):
@@ -1077,47 +1035,32 @@ class AnalyticsEngine:
             elif snap_captured.get(p_snap):
                 _update_last_sync(p_snap, 'Main', snap_captured.get(p_snap))
 
-        # Breakdown by Provider + Account
+        # Breakdown + in-memory cashflow index from single transactions query
         provider_stats = defaultdict(lambda: {'deposited': 0.0, 'withdrawn': 0.0})
         provider_account_stats = defaultdict(lambda: {'deposited': 0.0, 'withdrawn': 0.0})
-        query_all = """
-        SELECT provider, COALESCE(account_id,'Main') as account_id, type, amount, date, created_at
-        FROM transactions
-        WHERE (%(user_id)s IS NULL OR user_id = %(user_id)s)
-        """
-        try:
-            with get_db_connection() as conn:
-                from src.database import _exec
-                # Defensive migration
-                try:
-                    _exec(conn, "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS account_id TEXT;")
-                except Exception:
-                    pass
-                cur = _exec(conn, query_all, {"user_id": user_id})
-                rows = cur.fetchall()
-                for r in rows:
-                    p = _norm_prov(r.get('provider'))
-                    if not p:
-                        continue
-                    acc = _norm_acc(r.get('account_id') or 'Main')
-                    _update_last_sync(p, acc, r.get('created_at') or r.get('date'))
-                    amt = float(r.get('amount') or 0)
-                    typ = r.get('type')
-
-                    if typ == 'Deposit':
-                        provider_stats[p]['deposited'] += amt
-                        provider_account_stats[(p, acc)]['deposited'] += amt
-                    elif typ == 'Withdrawal':
-                        provider_stats[p]['withdrawn'] += abs(amt)
-                        provider_account_stats[(p, acc)]['withdrawn'] += abs(amt)
-        except Exception as e:
-            # Transactions table may not exist yet - degrade gracefully
-            print(f"[Analytics] Skipping provider breakdown (table may not exist): {e}")
+        cashflows_by_exact = defaultdict(list)  # (raw_provider, raw_account_id) -> [(dt_naive, amount)]
+        for r in all_tx_rows:
+            raw_p = r.get('provider')
+            p = _norm_prov(raw_p)
+            if not p:
+                continue
+            raw_acc = r.get('account_id') or 'Main'
+            acc = _norm_acc(raw_acc)
+            _update_last_sync(p, acc, r.get('created_at') or r.get('date'))
+            amt = float(r.get('amount') or 0)
+            typ = r.get('type')
+            if typ == 'Deposit':
+                provider_stats[p]['deposited'] += amt
+                provider_account_stats[(p, acc)]['deposited'] += amt
+                cashflows_by_exact[(raw_p, str(raw_acc))].append((_to_naive_dt(r.get('date')), amt))
+            elif typ == 'Withdrawal':
+                provider_stats[p]['withdrawn'] += abs(amt)
+                provider_account_stats[(p, acc)]['withdrawn'] += abs(amt)
+                cashflows_by_exact[(raw_p, str(raw_acc))].append((_to_naive_dt(r.get('date')), amt))
 
         # Latest recorded sync/ingest runs per book + account
         try:
             with get_db_connection() as conn:
-                from src.database import _exec
                 ingest_rows = _exec(
                     conn,
                     """
@@ -1135,12 +1078,12 @@ class AnalyticsEngine:
         except Exception:
             pass
 
-        # Compute "computed" balances from ledger + settled bet P/L - open stakes (per provider & per account)
+        # Pre-group bets once so account breakdown loops run in O(B) instead of O(P * A * B)
         bet_profit = defaultdict(float)
         bet_profit_acc = defaultdict(float)
         open_stake_prov = defaultdict(float)
         open_stake_acc = defaultdict(float)
-        bets = []
+        bets_by_prov_acc = defaultdict(list)
         try:
             bets = self.bets or []
             if user_id and user_id != self.user_id:
@@ -1152,6 +1095,7 @@ class AnalyticsEngine:
                     continue
                 if b.get('bet_type') in ('Deposit', 'Withdrawal', 'Other'):
                     continue
+                bets_by_prov_acc[(prov, acc_b)].append(b)
                 _update_last_sync(prov, acc_b, b.get('created_at') or b.get('date_et') or b.get('date'))
                 st = str(b.get('status') or '').upper().strip()
                 if st in ('PENDING', 'OPEN'):
@@ -1170,6 +1114,7 @@ class AnalyticsEngine:
             bet_profit_acc = defaultdict(float)
             open_stake_prov = defaultdict(float)
             open_stake_acc = defaultdict(float)
+            bets_by_prov_acc = defaultdict(list)
 
         for req_p in ('DraftKings', 'FanDuel'):
             _ = provider_stats[req_p]
@@ -1185,13 +1130,11 @@ class AnalyticsEngine:
 
             accounts = dict(snap_accounts.get(p) or {})
             if not accounts and (p in snap_balances or p in snap_captured):
-                # Backward compatible: single baseline per provider (no account snapshots yet)
                 accounts = {'Main': {"balance": float(snap_balances.get(p, 0.0) or 0.0), "captured_at": snap_captured.get(p), "source": None}}
 
             base_accs = ['Main', 'User2'] if p in ('DraftKings', 'FanDuel') else ['Main']
             acc_ids = list(dict.fromkeys(base_accs + list(accounts.keys())))
 
-            # account rows
             prov_total_in_play = 0.0
             prov_total_ledger_in_play = 0.0
             prov_total_ledger_delta = 0.0
@@ -1205,76 +1148,27 @@ class AnalyticsEngine:
 
                 ledger_delta = 0.0
                 if has_snapshot:
-                    # 1) Settled bet P/L after snapshot
-                    for b in (bets or []):
-                        if _norm_prov(b.get('provider') or '') != p:
-                            continue
-                        if _norm_acc(b.get('account_id') or 'Main') != str(acc_id):
-                            continue
+                    for b in bets_by_prov_acc.get((p, str(acc_id)), ()):
                         st = str(b.get('status') or '').upper().strip()
-                        if st in ('PENDING', 'OPEN', 'VOID'):
-                            continue
-                        if (b.get('category') or '').lower() == 'transaction':
+                        if st == 'VOID':
                             continue
                         bc = _to_naive_dt(b.get('created_at'))
-                        if cap0:
-                            # Snapshot anchored: only include bets after baseline
-                            if not bc:
-                                continue
-                            if bc <= cap0:
-                                continue
-                        ledger_delta += float(b.get('profit') or 0)
-
-                    # 1b) Open/pending wagers after snapshot (reduce displayed balance immediately)
-                    for b in (bets or []):
-                        if _norm_prov(b.get('provider') or '') != p:
+                        if cap0 and (not bc or bc <= cap0):
                             continue
-                        if _norm_acc(b.get('account_id') or 'Main') != str(acc_id):
-                            continue
-                        st = str(b.get('status') or '').upper().strip()
-                        if st not in ('PENDING', 'OPEN'):
-                            continue
-                        bc = _to_naive_dt(b.get('created_at'))
-                        if cap0:
-                            if not bc:
-                                continue
-                            if bc <= cap0:
-                                continue
-                        try:
-                            w = float(b.get('wager') or 0.0)
-                        except Exception:
-                            w = 0.0
-                        if w > 0:
-                            ledger_delta -= w
-
-                    # 2) Cashflows (deposits/withdrawals) after snapshot
-                    # These should move the computed bankroll immediately, even before the next sportsbook snapshot.
-                    try:
-                        with get_db_connection() as conn:
-                            from src.database import _exec
-                            # Defensive migration
+                        if st in ('PENDING', 'OPEN'):
                             try:
-                                _exec(conn, "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS account_id TEXT;")
+                                w = float(b.get('wager') or 0.0)
                             except Exception:
-                                pass
+                                w = 0.0
+                            if w > 0:
+                                ledger_delta -= w
+                        else:
+                            ledger_delta += float(b.get('profit') or 0)
 
-                            tx_rows = _exec(conn, """
-                                SELECT date, type, amount
-                                FROM transactions
-                                WHERE (%(user_id)s IS NULL OR user_id = %(user_id)s)
-                                  AND provider = %(prov)s
-                                  AND COALESCE(account_id,'Main') = %(acc)s
-                                  AND type IN ('Deposit','Withdrawal')
-                            """, {"user_id": user_id, "prov": p, "acc": str(acc_id)}).fetchall()
-
-                        for tr in tx_rows:
-                            dt = _to_naive_dt(tr.get('date'))
-                            if cap0 and dt and dt <= cap0:
-                                continue
-                            # Deposits are positive, withdrawals often negative. Add raw amount.
-                            ledger_delta += float(tr.get('amount') or 0.0)
-                    except Exception:
-                        pass
+                    for dt, amt in cashflows_by_exact.get((p, str(acc_id)), ()):
+                        if cap0 and dt and dt <= cap0:
+                            continue
+                        ledger_delta += amt
 
                 ledger_in_play = (base_bal + float(ledger_delta or 0)) if has_snapshot else 0.0
 

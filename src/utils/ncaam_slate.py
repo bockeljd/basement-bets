@@ -68,7 +68,10 @@ def team_key_sql(col: str) -> str:
 
 
 SLATE_CTE = f"""
-WITH base_events AS (
+WITH bounds AS (
+      SELECT %s::date AS d_start, %s::date AS d_end
+    ),
+    base_events AS (
       SELECT e.*,
         DATE(e.start_time AT TIME ZONE 'America/New_York') AS day_et,
         {team_key_sql("e.home_team")} AS home_key,
@@ -79,8 +82,11 @@ WITH base_events AS (
           ELSE 2
         END AS src_rank
       FROM events e
+      CROSS JOIN bounds b
       WHERE e.league='NCAAM'
-        AND DATE(e.start_time AT TIME ZONE 'America/New_York') BETWEEN %s AND %s
+        AND e.start_time >= (b.d_start::timestamp AT TIME ZONE 'America/New_York') - INTERVAL '1 day'
+        AND e.start_time < ((b.d_end + 1)::timestamp AT TIME ZONE 'America/New_York') + INTERVAL '1 day'
+        AND DATE(e.start_time AT TIME ZONE 'America/New_York') BETWEEN b.d_start AND b.d_end
     ),
     dedup_events AS (
       SELECT *

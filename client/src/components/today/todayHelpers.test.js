@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cacheKey, loadCache, saveCache } from '../../utils/httpCache';
+import { cacheKey, isCacheFresh, loadCache, saveCache } from '../../utils/httpCache';
 import {
   buildCachedAnalysisResult,
   dedupeMovementTags,
@@ -739,5 +739,21 @@ describe('Today recommendations', () => {
     const loaded = loadCache('/api/ncaam/publication-status', { date: '2026-11-29' });
     expect(loaded.etag).toBe('W/"etag-1"');
     expect(loaded.payload).toEqual({ status: 'rolling' });
+
+    // Second read uses MEM_CACHE (no JSON.parse needed) unless localStorage string changed
+    const origParse = JSON.parse;
+    JSON.parse = () => {
+      throw new Error('should not re-parse unchanged localStorage payload');
+    };
+    try {
+      const memHit = loadCache('/api/ncaam/publication-status', { date: '2026-11-29' });
+      expect(memHit.payload).toEqual({ status: 'rolling' });
+    } finally {
+      JSON.parse = origParse;
+    }
+
+    expect(isCacheFresh({ at: new Date().toISOString() }, 60000)).toBe(true);
+    expect(isCacheFresh({ at: new Date(Date.now() - 120000).toISOString() }, 60000)).toBe(false);
+    expect(isCacheFresh(null, 60000)).toBe(false);
   });
 });
