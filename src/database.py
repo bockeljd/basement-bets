@@ -535,16 +535,36 @@ def init_snapshots_db():
     # Non-destructive migrations for existing tables
     migrations = [
         "ALTER TABLE odds_snapshots ADD COLUMN IF NOT EXISTS snapshot_key TEXT;",
-        "CREATE UNIQUE INDEX IF NOT EXISTS ux_odds_snapshots_snapshot_key ON odds_snapshots(snapshot_key);",
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_index ix
+                JOIN pg_class tbl ON tbl.oid = ix.indrelid
+                JOIN pg_namespace n ON n.oid = tbl.relnamespace
+                WHERE n.nspname = 'public'
+                  AND tbl.relname = 'odds_snapshots'
+                  AND ix.indisunique
+                  AND ARRAY(
+                      SELECT a.attname::text
+                      FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+                      JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = k.attnum
+                      ORDER BY k.ord
+                  ) = ARRAY['snapshot_key']::text[]
+            ) THEN
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_odds_snapshots_snapshot_key
+                    ON odds_snapshots(snapshot_key);
+            END IF;
+        END $$;
+        """,
         "ALTER TABLE odds_snapshots ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();",
         "ALTER TABLE odds_snapshots ALTER COLUMN created_at SET NOT NULL;",
         "ALTER TABLE odds_snapshots ALTER COLUMN captured_at TYPE TIMESTAMPTZ USING captured_at AT TIME ZONE 'UTC';",
         "ALTER TABLE odds_snapshots ALTER COLUMN captured_at SET NOT NULL;",
         "ALTER TABLE odds_snapshots ALTER COLUMN captured_at SET DEFAULT NOW();",
         # Indexes
-        "CREATE INDEX IF NOT EXISTS idx_snap_event ON odds_snapshots(event_id);",
         "CREATE INDEX IF NOT EXISTS idx_snap_captured ON odds_snapshots(captured_at DESC);",
-        "CREATE INDEX IF NOT EXISTS idx_snap_created ON odds_snapshots(created_at DESC);",
         "CREATE INDEX IF NOT EXISTS ix_odds_lookup ON odds_snapshots(event_id, market_type, side, captured_at DESC);",
         "ALTER TABLE game_results ADD COLUMN IF NOT EXISTS home_score_1h INTEGER;",
         "ALTER TABLE game_results ADD COLUMN IF NOT EXISTS away_score_1h INTEGER;",
