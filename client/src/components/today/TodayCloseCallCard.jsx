@@ -4,7 +4,6 @@ import ModelVisualComparison from './ModelVisualComparison';
 import {
   buildVisualModelData,
   dedupeMovementTags,
-  explainPickPlainly,
   fmtOdds,
   fmtPct,
   fmtSigned,
@@ -78,7 +77,6 @@ const TodayCloseCallCard = ({
   const leanCoverDisplay = (liveInfo.coverText || '')
     .replace(/^Bet Won\b/i, 'Lean Hit')
     .replace(/^Bet Lost\b/i, 'Lean Missed');
-  const plainBet = explainPickPlainly(lean, game);
   const reasonTxt = safeReasonText(lean?.reason || meta?.reason);
   const targetText =
     !liveInfo.isLive && !liveInfo.isFinal && !isLeanSettled ? getCloseCallTargetText(lean) : null;
@@ -185,12 +183,6 @@ const TodayCloseCallCard = ({
               </span>
             )}
           </div>
-
-          {plainBet?.shortRule && !/spread/i.test(String(lean?.bet_type || lean?.market_type || '')) && (
-            <p className="today-play-body text-xs text-slate-400 leading-snug">
-              {plainBet.shortRule}
-            </p>
-          )}
         </div>
 
         {/* Live / Final Lean Pace Pill */}

@@ -22,7 +22,6 @@ import {
   getRecEv,
   normalizeMovementTag,
   dedupeMovementTags,
-  explainPickPlainly,
   getProjectedScore,
   buildVisualModelData,
   getLiveGameStatus,
@@ -100,7 +99,6 @@ const TodayPlayCard = ({
   const liveInfo = getLiveGameStatus(game, rec, context);
   const modelSignals = getModelSignalData(rec, context, null, game);
   const cardSignals = modelSignals.pills.slice(0, movTags.length > 0 ? 1 : 2);
-  const plainBet = explainPickPlainly(rec, game);
   const bookName = rec?.book || 'Consensus';
   const isBetWon = liveInfo.trendVerdict === 'WON';
   const isBetLost = liveInfo.trendVerdict === 'LOST';
@@ -278,10 +276,6 @@ const TodayPlayCard = ({
               </span>
             )}
           </div>
-
-          {plainBet?.shortRule && !isSpreadType && (
-            <p className="today-play-body text-xs text-slate-400 leading-snug">{plainBet.shortRule}</p>
-          )}
 
           {!liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && isLocked && effLiveQuote && (
             <div
