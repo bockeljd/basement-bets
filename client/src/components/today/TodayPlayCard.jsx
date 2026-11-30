@@ -88,14 +88,6 @@ const TodayPlayCard = ({
               ? 'Spread'
               : betType;
   const isSmartRisk = conf.tier === 'SMART_RISK';
-  const confTitle =
-    conf.tier === 'SMART_RISK'
-      ? 'Smart Risk'
-      : conf.tier === 'HIGH'
-        ? 'High Confidence'
-        : conf.tier === 'MEDIUM'
-          ? 'Medium Confidence'
-          : 'Low Confidence';
   const winProb = rec?.calibrated_win_prob ?? rec?.win_prob;
   const sizeInfo = getRecommendedBetSize(rec, bankroll);
   const sizeSummary = sizeInfo ? sizeInfo.summary : conf.tier === 'HIGH' ? '1.5u' : '1u';
@@ -148,9 +140,8 @@ const TodayPlayCard = ({
   const sourceCount = visualData?.sources?.length || 0;
   const summaryMetaParts = [
     sourceCount > 0 ? `${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : null,
-    conf.score !== null ? `Conf ${conf.score}` : null,
   ].filter(Boolean);
-  const hasBreakdown = Boolean(visualData || timing?.reason || analyzedAt || conf.score !== null || sizeInfo?.tierLabel);
+  const hasBreakdown = Boolean(visualData || timing?.reason || analyzedAt);
 
   return (
     <article
@@ -256,11 +247,11 @@ const TodayPlayCard = ({
             <span aria-hidden="true">·</span>
             <span
               className="inline-flex items-center gap-1 text-slate-300 font-medium"
-              title={`Model confidence${conf.score !== null ? `: ${conf.score}/100` : ''}`}
+              title={`How much we trust this pick${conf.score !== null ? ` (${conf.score} out of 100)` : ''}. Based on edge size, how many models agree, and risk. It is not the chance of winning.`}
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${conf.dotCls}`} aria-hidden="true" />
               <span>
-                {conf.label} Conf{conf.score !== null ? ` ${conf.score}` : ''}
+                {conf.label} confidence
               </span>
             </span>
             {!isLocked && !liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && (
@@ -288,10 +279,8 @@ const TodayPlayCard = ({
             )}
           </div>
 
-          {(plainBet?.shortRule || plainBet?.howItWins) && (
-            <p className="today-play-body text-xs text-slate-400 leading-snug">
-              {plainBet.shortRule || plainBet.howItWins}
-            </p>
+          {plainBet?.shortRule && !isSpreadType && (
+            <p className="today-play-body text-xs text-slate-400 leading-snug">{plainBet.shortRule}</p>
           )}
 
           {!liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && isLocked && effLiveQuote && (
@@ -425,7 +414,7 @@ const TodayPlayCard = ({
               {winProb != null ? fmtPct(winProb, 1) : '—'}
             </div>
             <div className="text-[11px] text-slate-400 leading-snug">
-              {evDecimal !== null ? `+${(evDecimal * 100).toFixed(1)}% EV` : sizeInfo?.tierLabel || 'Model edge'}
+              {evDecimal !== null ? `+${(evDecimal * 100).toFixed(1)}% edge` : 'Model edge'}
             </div>
           </div>
 
@@ -508,14 +497,11 @@ const TodayPlayCard = ({
 
               <div className="text-[11px] text-slate-400 leading-snug space-y-0.5">
                 <p>
-                  {confTitle}
-                  {conf.score !== null ? ` (${conf.score})` : ''}
-                  {sizeInfo?.tierLabel ? ` · ${sizeInfo.tierLabel}` : ''}
                   {isLocked && effLockedAt ? (
-                    <> · Locked {fmtTimeEt(effLockedAt)} ET</>
+                    <>Locked {fmtTimeEt(effLockedAt)} ET</>
                   ) : analyzedAt && (
                     <>
-                      {' · '}Updated {fmtTimeEt(analyzedAt)} ET
+                      Updated {fmtTimeEt(analyzedAt)} ET
                       {game?.start_time && (
                         <> · Locks {fmtTimeEt(new Date(new Date(game.start_time).getTime() - 1800000))} ET</>
                       )}

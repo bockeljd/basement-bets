@@ -143,11 +143,11 @@ const TodayCloseCallCard = ({
           ) : (
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${conf.badgeCls}`}
-              title={`Model confidence score${conf.score !== null ? `: ${conf.score}/100` : ''}`}
+              title={`How much we trust this pick${conf.score !== null ? ` (${conf.score} out of 100)` : ''}. Based on edge size, how many models agree, and risk. It is not the chance of winning.`}
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${conf.dotCls}`} aria-hidden="true" />
               <span>
-                {conf.label} Conf{conf.score !== null ? ` · ${conf.score}` : ''}
+                {conf.label} confidence
               </span>
             </span>
           )}
@@ -187,7 +187,7 @@ const TodayCloseCallCard = ({
             )}
           </div>
 
-          {plainBet?.shortRule && (
+          {plainBet?.shortRule && !/spread/i.test(String(lean?.bet_type || lean?.market_type || '')) && (
             <p className="today-play-body text-xs text-slate-400 leading-snug">
               {plainBet.shortRule}
             </p>
