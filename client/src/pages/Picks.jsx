@@ -1845,7 +1845,7 @@ export default function Picks({ onAddBet }) {
                               </span>
                             )}
                             {confScore > 0 && (
-                              <span className="text-slate-500"> • {confTier} ({confScore})</span>
+                              <span className="text-slate-500" title={`Confidence score ${confScore}/100 — how much we trust the pick, not the chance of winning`}> • {confTier}</span>
                             )}
                           </div>
                         </div>
@@ -2131,7 +2131,7 @@ export default function Picks({ onAddBet }) {
                           {evPct != null ? `${evPct >= 0 ? '+' : ''}${evPct.toFixed(1)}% Edge` : '—'}
                         </div>
                         <span className={`inline-block mt-0.5 px-1.5 py-0.5 rounded border text-[10px] font-semibold ${tierCls}`}>
-                          {confTier}{confScore > 0 ? ` (${confScore})` : ''}
+                          {confTier}
                         </span>
                       </td>
                       <td data-label="Result" className="py-2.5 px-2.5 whitespace-nowrap">

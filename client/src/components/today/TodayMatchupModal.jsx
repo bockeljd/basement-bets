@@ -477,7 +477,7 @@ const TodayMatchupModal = ({
                           <strong className="text-emerald-300">
                             {fmtPct(topRec.calibrated_win_prob ?? topRec.win_prob, 1)} Win
                           </strong>{' '}
-                          (+{Number((topEv || 0) * 100).toFixed(1)}% EV)
+                          (+{Number((topEv || 0) * 100).toFixed(1)}% edge)
                         </p>
                         {sizeInfo && (
                           <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-400/35 text-xs text-indigo-100">

@@ -164,7 +164,7 @@ function ComboCard({ c, color = 'amber', bankroll = null, onAddBet = null }) {
                   )}
                 </div>
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  {Number.isFinite(legEv) && <span className="text-xs text-slate-400">{(legEv * 100).toFixed(1)}% EV</span>}
+                  {Number.isFinite(legEv) && <span className="text-xs text-slate-400">{(legEv * 100).toFixed(1)}% edge</span>}
                   <span className={`text-sm font-bold leading-snug break-words ${lWon ? 'text-emerald-300' : lLoss ? 'text-rose-300' : 'text-slate-200'}`}>{leg.team_pick}</span>
                 </div>
               </div>

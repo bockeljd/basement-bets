@@ -2124,8 +2124,7 @@ export const getRecommendedBetSize = (rec, bankroll = null) => {
     dollarStake,
     tierLabel,
     summary: unitsStr,
-    detailedLabel:
-      dollarStake != null ? `${unitsStr} · ${pctStr} ($${dollarStake})` : `${unitsStr} · ${pctStr} of bankroll`,
+    detailedLabel: unitsStr,
   };
 };
 

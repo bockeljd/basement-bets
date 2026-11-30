@@ -91,7 +91,6 @@ const TodayCloseCallCard = ({
 
   const summaryMetaParts = [
     sourceCount > 0 ? `${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : null,
-    conf.score !== null ? `Conf ${conf.score}` : null,
   ].filter(Boolean);
   const hasBreakdown = Boolean(reasonTxt || visualData || movTags.length > 0);
 
@@ -240,7 +239,7 @@ const TodayCloseCallCard = ({
               {winProb != null ? fmtPct(winProb, 1) : '—'}
             </div>
             <div className="text-[11px] text-slate-400 leading-snug">
-              {evPct != null ? `${fmtSigned(evPct, 1)}% EV` : 'Near gate'}
+              {evPct != null ? `${fmtSigned(evPct, 1)}% edge` : 'Near gate'}
             </div>
           </div>
 
