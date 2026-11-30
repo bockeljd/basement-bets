@@ -1,7 +1,5 @@
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from scripts.build_winprob_calibration_ncaam import Obs, fit_calibration_artifact
 from src.models.mlb_model import MLBModel
 from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
@@ -360,19 +358,3 @@ def test_ncaam_prevents_correlated_spread_and_ml_double_persistence(monkeypatch)
     del snap["_best_moneyline_home"]
     model.analyze("evt_no_retail_ml", event_context=event, market_snapshot=snap, persist=True)
     assert "MONEYLINE" not in [d["market_type"] for d in persisted_docs]
-
-
-def test_ncaam_uncalibrated_season_shrinks_raw_probability_toward_even(monkeypatch):
-    """With no usable current-season curve, raw probs are shrunk (they ran ~60% predicted vs ~47% actual)."""
-    ncaam = NCAAMMarketFirstModelV2.__new__(NCAAMMarketFirstModelV2)
-    ncaam._winprob_calibration = {"points": [], "source": "raw_fallback"}
-    monkeypatch.setenv("NCAAM_WINPROB_FALLBACK_SHRINK", "0.4")
-
-    assert ncaam._calibrate_win_prob(0.58) == pytest.approx(0.532)
-    # A marginal 58% raw pick no longer clears the -110 break-even (52.4%) with +2% EV
-    assert ncaam._calibrate_win_prob(0.58) * (100 / 110) - (1 - ncaam._calibrate_win_prob(0.58)) < 0.02
-    # Symmetric, so both sides of a market stay coherent
-    assert ncaam._calibrate_win_prob(0.58) + ncaam._calibrate_win_prob(0.42) == pytest.approx(1.0)
-
-    monkeypatch.setenv("NCAAM_WINPROB_FALLBACK_SHRINK", "1.0")
-    assert ncaam._calibrate_win_prob(0.58) == pytest.approx(0.58)

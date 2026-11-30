@@ -713,7 +713,26 @@ def test_compute_ncaam_parlays_today_excludes_started_games_contra_sharp_and_lea
             "context_json": {},
         },
         {
-            "event_id": "evt_lean1",
+            "event_id": "evt_lean_total",
+            "is_actionable": False,
+            "away_team": "LeanB",
+            "home_team": "HomeB",
+            "start_time": tip_4h,
+            "rec_json": None,
+            "context_json": {
+                "closest_lean": {
+                    "bet_type": "TOTAL",
+                    "side": "UNDER",
+                    "selection": "UNDER 142.5",
+                    "market_line": 142.5,
+                    "price": -110,
+                    "win_prob": 0.57,
+                    "ev": 0.05,
+                }
+            },
+        },
+        {
+            "event_id": "evt_lean_home_fav",
             "is_actionable": False,
             "away_team": "LeanA",
             "home_team": "HomeA",
@@ -732,18 +751,37 @@ def test_compute_ncaam_parlays_today_excludes_started_games_contra_sharp_and_lea
             },
         },
         {
-            "event_id": "evt_lean2",
+            "event_id": "evt_lean_away1",
             "is_actionable": False,
-            "away_team": "LeanB",
-            "home_team": "HomeB",
+            "away_team": "RoadDog1",
+            "home_team": "HomeC",
             "start_time": tip_4h,
             "rec_json": None,
             "context_json": {
                 "closest_lean": {
-                    "bet_type": "TOTAL",
-                    "side": "UNDER",
-                    "selection": "UNDER 142.5",
-                    "market_line": 142.5,
+                    "bet_type": "SPREAD",
+                    "side": "AWAY",
+                    "selection": "RoadDog1 +6.5",
+                    "market_line": 6.5,
+                    "price": -110,
+                    "win_prob": 0.56,
+                    "ev": 0.04,
+                }
+            },
+        },
+        {
+            "event_id": "evt_lean_away2",
+            "is_actionable": False,
+            "away_team": "RoadDog2",
+            "home_team": "HomeD",
+            "start_time": tip_4h,
+            "rec_json": None,
+            "context_json": {
+                "closest_lean": {
+                    "bet_type": "SPREAD",
+                    "side": "AWAY",
+                    "selection": "RoadDog2 +8.5",
+                    "market_line": 8.5,
                     "price": -110,
                     "win_prob": 0.57,
                     "ev": 0.05,
@@ -762,8 +800,100 @@ def test_compute_ncaam_parlays_today_excludes_started_games_contra_sharp_and_lea
     }
     assert "evt_started" not in all_leg_eids
     assert "evt_contra" not in all_leg_eids
-    assert "evt_lean1" in all_leg_eids and "evt_lean2" in all_leg_eids
+    assert "evt_lean_total" not in all_leg_eids
+    assert "evt_lean_home_fav" not in all_leg_eids
+    assert "evt_lean_away1" in all_leg_eids and "evt_lean_away2" in all_leg_eids
     assert res["official_daily_parlay"] is None
+    assert len(inserts) == 0
+
+
+def test_parlay_floors_and_underdog_ml_cap(monkeypatch):
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today, evaluate_value_underdog_ml_leg
+
+    now = datetime.now(timezone.utc)
+    today_et = now.astimezone(ZoneInfo("America/New_York")).date().isoformat()
+    tip_5h = (now + timedelta(minutes=300)).isoformat()
+
+    # +220 underdog ML must be rejected by updated (+110..+175) cap
+    assert evaluate_value_underdog_ml_leg(
+        event_id="evt_u220",
+        home_team="HomeU",
+        away_team="AwayU",
+        start_time=tip_5h,
+        side="AWAY",
+        ml_price=220,
+        ml_book="DraftKings",
+        fair_spread_home=-3.5,
+        sigma_spread=10.5,
+        conviction_sources=3,
+    ) is None
+
+    # Qualifying +145 underdog ML passes when fair probability covers updated >=0.38 & >=4% EV
+    assert evaluate_value_underdog_ml_leg(
+        event_id="evt_u145",
+        home_team="HomeU",
+        away_team="AwayU",
+        start_time=tip_5h,
+        side="AWAY",
+        ml_price=145,
+        ml_book="DraftKings",
+        fair_spread_home=-1.5,
+        sigma_spread=10.5,
+        conviction_sources=3,
+    ) is not None
+
+    # Lottery combos (> +320 / p_win < 0.28) appear in payout_band, NOT high_confidence or official_daily_parlay
+    # (+110 x +105 = +331 > +320, p_win = 0.526 * 0.526 = 0.2767 < 0.28)
+    dtp_rows = [
+        {
+            "event_id": "evt_dog1",
+            "is_actionable": True,
+            "away_team": "Dog1",
+            "home_team": "Fav1",
+            "start_time": tip_5h,
+            "rec_json": {
+                "bet_type": "SPREAD",
+                "side": "AWAY",
+                "selection": "Dog1 +4.5",
+                "market_line": 4.5,
+                "price": 110,
+                "book": "DraftKings",
+                "win_prob": 0.526,
+                "ev": 0.105,
+                "sharp_edge_pts": 1.0,
+                "movement_tags": ["sharp_price_edge"],
+            },
+            "context_json": {},
+        },
+        {
+            "event_id": "evt_dog2",
+            "is_actionable": True,
+            "away_team": "Dog2",
+            "home_team": "Fav2",
+            "start_time": tip_5h,
+            "rec_json": {
+                "bet_type": "SPREAD",
+                "side": "AWAY",
+                "selection": "Dog2 +5.5",
+                "market_line": 5.5,
+                "price": 105,
+                "book": "DraftKings",
+                "win_prob": 0.526,
+                "ev": 0.078,
+                "sharp_edge_pts": 1.0,
+                "movement_tags": ["sharp_price_edge"],
+            },
+            "context_json": {},
+        },
+    ]
+    inserts = []
+    _mock_parlay_db(monkeypatch, today_et=today_et, ml_rows=[], dtp_rows=dtp_rows, inserts_out=inserts)
+
+    res = compute_ncaam_parlays_today(date=today_et, persist=False)
+    assert res["high_confidence"] == []
+    assert res["official_daily_parlay"] is None
+    assert len(res["payout_band"]) == 1
+    assert res["payout_band"][0]["american_odds"] == 330 or res["payout_band"][0]["american_odds"] == 331
     assert len(inserts) == 0
 
 

@@ -45,7 +45,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
     - Structured narratives.
     """
     
-    VERSION = "2.5.0-topdown-spread-guard"
+    VERSION = "2.5.1-spread-edge-and-parlay-guard"
     
     # Optimized Model Weights (2026-02-01 Sniper Plan)
     # Target: 75% Market / 25% Torvik+KenPom
@@ -1465,10 +1465,18 @@ class NCAAMMarketFirstModelV2(BaseModel):
         # but keep Nov/Dec early-season spread cap tighter so unpriced roster variance doesn't overshoot market;
         # damp blowout spread cap on 25+ pt mismatches so walk-on garbage time doesn't inflate edges)
         is_early_season = game_month in (11, 12)
+        is_away_dog_lean = (
+            mu_market_spread is not None
+            and float(mu_market_spread) < 0.0
+            and mu_spread_final > float(mu_market_spread)
+        )
         effective_cap_spread = self.CAP_SPREAD
         if (os.getenv('NCAAM_CAP_SPREAD') is None) and agree_count >= 2:
             if is_early_season:
-                effective_cap_spread = min(self.CAP_SPREAD, 1.85 if agree_count >= 3 else 1.75)
+                if is_away_dog_lean and abs(float(mu_market_spread)) >= 6.0:
+                    effective_cap_spread = 2.25 if agree_count >= 3 else 2.05
+                else:
+                    effective_cap_spread = min(self.CAP_SPREAD, 1.85 if agree_count >= 3 else 1.75)
             else:
                 effective_cap_spread = max(self.CAP_SPREAD, 3.2)
         if (os.getenv('NCAAM_CAP_SPREAD') is None) and game_month == 11 and agree_count < 2:
@@ -1476,9 +1484,11 @@ class NCAAMMarketFirstModelV2(BaseModel):
         if (os.getenv('NCAAM_CAP_SPREAD') is None) and mu_market_spread is not None:
             abs_mkt_spread = abs(float(mu_market_spread))
             if abs_mkt_spread >= 25.0:
-                effective_cap_spread = min(effective_cap_spread, 1.85 if is_early_season else 2.4)
+                max_blowout = 2.05 if (is_early_season and is_away_dog_lean and agree_count >= 2) else (1.85 if is_early_season else 2.4)
+                effective_cap_spread = min(effective_cap_spread, max_blowout)
             elif abs_mkt_spread >= 15.0:
-                effective_cap_spread = min(effective_cap_spread, 1.95 if is_early_season else 2.6)
+                max_blowout = 2.15 if (is_early_season and is_away_dog_lean and agree_count >= 2) else (1.95 if is_early_season else 2.6)
+                effective_cap_spread = min(effective_cap_spread, max_blowout)
         if abs(mu_spread_final - mu_market_spread) > effective_cap_spread:
              mu_spread_final = mu_market_spread + (effective_cap_spread * math.copysign(1, mu_spread_final - mu_market_spread))
         # Post-cap shrinkage on extreme 4.5+ pt rating-vs-market clashes (curbs unpriced-lineup edge traps)
@@ -3460,7 +3470,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 elif abs_sp_line >= 22.0:
                     min_ev += 0.015 if has_sharp else 0.025
                 if (is_early or low_sample) and not has_sharp:
-                    if abs_sp_line < 6.0 and (agree_sp is not None and int(agree_sp) < 2):
+                    if abs_sp_line < 6.0 and os.getenv("NCAAM_DISABLE_UNDER6_GATE") is None:
                         min_ev += 0.012
                     elif low_sample and (agree_sp is not None and int(agree_sp) < 2):
                         min_ev += 0.008
@@ -3566,7 +3576,17 @@ class NCAAMMarketFirstModelV2(BaseModel):
             # Never relax lb10 for 0-consensus plays on retail book lag alone, or when sharp money/line is against us.
             has_sharp_steam = ("rlm_confirmed" in tags) or ("sharp_backing" in tags)
             if not has_contra:
-                if market == "SPREAD" and ev >= 0.035 and (
+                try:
+                    is_away_dog_mid_plus = (
+                        side_lower == "away"
+                        and market_line_home is not None
+                        and float(market_line_home) <= -6.0
+                    )
+                except Exception:
+                    is_away_dog_mid_plus = False
+                if market == "SPREAD" and is_away_dog_mid_plus and ev >= 0.028 and agree_sp is not None and int(agree_sp) >= 2:
+                    min_lb10 = min(min_lb10, 0.502)
+                elif market == "SPREAD" and ev >= 0.035 and (
                     (agree_sp is not None and int(agree_sp) >= 3)
                     or (agree_sp is not None and int(agree_sp) >= 2 and (ev >= 0.036 or has_sharp))
                     or (has_sharp_steam and ev >= 0.038)
@@ -3676,17 +3696,6 @@ class NCAAMMarketFirstModelV2(BaseModel):
         if p_val >= 1.0:
             return 1.0
         cal = self._load_winprob_calibration()
-        # No usable current-season calibration curve (e.g. n_obs=0 early in the season):
-        # raw model probabilities have been badly overconfident (avg predicted ~60% vs ~47%
-        # actual over 285 graded picks), so shrink toward 50% instead of trusting them raw.
-        # Symmetric around 0.5, so p and 1-p stay coherent in _binary_probabilities.
-        if (cal or {}).get('source') == 'raw_fallback' and len((cal or {}).get('points') or []) < 2:
-            try:
-                k = float(os.getenv('NCAAM_WINPROB_FALLBACK_SHRINK', '0.4'))
-                k = max(0.0, min(1.0, k))
-            except Exception:
-                k = 0.4
-            return 0.5 + k * (p_val - 0.5)
         try:
             default_blend = '0.25' if is_early_season else '0.35'
             blend_w = float(os.getenv('NCAAM_WINPROB_CAL_BLEND', default_blend))
@@ -4346,14 +4355,14 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 m_p = (mkt_res or {}).get('fair_win_prob')
 
                 line_qual = (q_price >= -120) and ((s_le is not None and s_le >= 1.0) or (m_le is not None and m_le >= 1.0))
-                ev_qual = (s_ev is not None and s_ev >= 0.02) or (m_ev is not None and m_ev >= 0.02)
+                ev_qual = (s_ev is not None and s_ev >= 0.03)
                 if abs(float(market_line_s)) >= 15.0:
                     if not line_qual:
                         return None
                 elif not (line_qual or ev_qual):
                     return None
 
-                if sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= 0.02)):
+                if sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= 0.03)):
                     td_prob = float(s_p)
                     td_ev = float(s_ev)
                 else:
@@ -4370,19 +4379,48 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     'top_down_line_edge_pts': round(float(best_le), 2),
                 }
 
-            td_home = _eval_topdown_spread_quote('home', best_home, market_line_s, fair_line_s)
-            if td_home is None and alt_retail_home:
-                td_alt_home = _eval_topdown_spread_quote('home', alt_retail_home, market_line_s, fair_line_s)
-                if td_alt_home is not None:
-                    best_home = alt_retail_home
-                    td_home = td_alt_home
+            def _select_best_topdown_spread_quote(
+                side_low: str,
+                target_side_line: float,
+                fair_side_line: float,
+                fallback_quotes: Tuple[Optional[Dict[str, Any]], ...],
+            ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+                slot_retail = list(((raw_bench_map.get(('SPREAD', side_low.upper())) or {}).get('retail')) or [])
+                pool = slot_retail + [q for q in fallback_quotes if isinstance(q, dict)]
+                seen_keys = set()
+                qualifying: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+                for cand_q in pool:
+                    dedupe_key = (
+                        str(cand_q.get('book') or '').strip().lower(),
+                        cand_q.get('line_value'),
+                        cand_q.get('price'),
+                    )
+                    if dedupe_key in seen_keys:
+                        continue
+                    seen_keys.add(dedupe_key)
+                    td_eval = _eval_topdown_spread_quote(side_low, cand_q, target_side_line, fair_side_line)
+                    if td_eval is not None:
+                        qualifying.append((cand_q, td_eval))
+                if not qualifying:
+                    return None, None
 
-            td_away = _eval_topdown_spread_quote('away', best_away, -market_line_s, -fair_line_s)
-            if td_away is None and alt_retail_away:
-                td_alt_away = _eval_topdown_spread_quote('away', alt_retail_away, -market_line_s, -fair_line_s)
-                if td_alt_away is not None:
-                    best_away = alt_retail_away
-                    td_away = td_alt_away
+                def _td_rank_key(pair: Tuple[Dict[str, Any], Dict[str, Any]]) -> Tuple[float, float, int]:
+                    cand_q, td_eval = pair
+                    bk_low = str(cand_q.get('book') or '').strip().lower()
+                    is_dk_fd = ('draftkings' in bk_low) or ('fanduel' in bk_low)
+                    ev_score = round(float(td_eval['top_down_ev']) + (0.004 if is_dk_fd else 0.0), 4)
+                    return (ev_score, float(td_eval['top_down_line_edge_pts']), int(cand_q.get('price') or -999))
+
+                qualifying.sort(key=_td_rank_key, reverse=True)
+                return qualifying[0]
+
+            td_sel_home_q, td_home = _select_best_topdown_spread_quote('home', market_line_s, fair_line_s, (best_home, alt_retail_home))
+            if td_sel_home_q is not None and td_home is not None:
+                best_home = td_sel_home_q
+
+            td_sel_away_q, td_away = _select_best_topdown_spread_quote('away', -market_line_s, -fair_line_s, (best_away, alt_retail_away))
+            if td_sel_away_q is not None and td_away is not None:
+                best_away = td_sel_away_q
 
             best_home_line = best_home.get('line_value')
             best_away_line = (best_away or {}).get('line_value')
@@ -4529,14 +4567,26 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "_agree_count_total": g_agree_tot,
             }
 
-            # Choose the higher-EV side, then gate it.
+            # Choose the highest-EV side that clears publish gates so a gated side
+            # (e.g., Home Favorite) never shadows a qualifying side (e.g., Away Dog).
             choices = [candidate for candidate, quote, target in (
                 (cand_home, best_home, market_line_s), (cand_away, best_away, -market_line_s)
             ) if executable(quote, target, max_diff=2.0)]
-            best = max(choices, key=lambda c: c["ev"], default=None)
+            sorted_choices = sorted(choices, key=lambda c: c["ev"], reverse=True)
+            best = sorted_choices[0] if sorted_choices else None
+            best_passed = False
+            if sorted_choices:
+                if relax_gates:
+                    best_passed = True
+                else:
+                    for cand in sorted_choices:
+                        if self._passes_publish_gates(cand, market_line_home=market_line_s, torvik_ok=torvik_ok):
+                            best = cand
+                            best_passed = True
+                            break
             if best:
                 candidates_eval.append(best)
-            if best and (relax_gates or self._passes_publish_gates(best, market_line_home=market_line_s, torvik_ok=torvik_ok)):
+            if best and best_passed:
                 # 1) Steam / movement handling
                 reason = self._steam_block_reason('SPREAD', str(best.get('side') or ''), snap.get('_market_consensus') if isinstance(snap, dict) else None, snap)
                 steam_hard_block = str(os.getenv('STEAM_HARD_BLOCK', '0')).strip() not in ('0', 'false', 'False', '')

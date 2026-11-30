@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -193,10 +194,10 @@ def evaluate_value_underdog_ml_leg(
     conviction_sources: int,
     calibrate_fn=None,
 ) -> Optional[dict]:
-    """Return a Smart-Risk Value Underdog ML leg (+110..+220) when model & consensus back the upset."""
+    """Return a Smart-Risk Value Underdog ML leg (+110..+175) when model & consensus back the upset."""
     try:
         pr = int(ml_price)
-        if not (110 <= pr <= 220):
+        if not (110 <= pr <= 175):
             return None
         if int(conviction_sources or 0) < 2:
             return None
@@ -211,7 +212,7 @@ def evaluate_value_underdog_ml_leg(
         ip = implied_prob_american(pr)
         prob_edge = wp - ip
         ev_leg = wp * (dec_from_american(pr) - 1.0) - (1.0 - wp)
-        if wp < 0.36 or prob_edge < 0.03 or ev_leg < 0.035:
+        if wp < 0.38 or prob_edge < 0.03 or ev_leg < 0.04:
             return None
         team_nm = home_team if side_up == "HOME" else away_team
         return {
@@ -920,6 +921,8 @@ def compute_ncaam_parlays_today(
 
     combos: List[dict] = []
     if _strategy != "home_fav":
+        gate_totals = str(os.getenv("NCAAM_GATE_LIVE_TOTALS", "1")).strip().lower() not in ("0", "false", "no")
+        gate_home_fav = str(os.getenv("NCAAM_GATE_HOME_FAV", "1")).strip().lower() not in ("0", "false", "no")
         try:
             seen_sp_eids = {leg.get("event_id") for leg in norm_legs if leg.get("event_id")}
             for srd in dtp_rows:
@@ -948,6 +951,22 @@ def compute_ncaam_parlays_today(
                         if isinstance(lean, dict):
                             bt = str(lean.get("bet_type") or "").upper()
                             if bt in ("SPREAD", "TOTAL"):
+                                if gate_totals and bt in ("TOTAL", "TOTAL_1H"):
+                                    continue
+                                if gate_home_fav and bt in ("SPREAD", "SPREAD_1H"):
+                                    lean_sel = str(lean.get("selection") or lean.get("pick") or "").strip().lower()
+                                    lean_home = str(srd.get("home_team") or "").strip().lower()
+                                    lean_side = str(lean.get("side") or "").strip().upper()
+                                    is_lean_home = (
+                                        lean_side == "HOME"
+                                        or (not lean_side and bool(lean_home) and lean_home in lean_sel)
+                                    )
+                                    lean_line = lean.get("market_line")
+                                    try:
+                                        if is_lean_home and lean_line is not None and float(lean_line) < 0.0:
+                                            continue
+                                    except Exception:
+                                        pass
                                 ev_val = float(lean.get("ev") or 0.0)
                                 wp_val = float(lean.get("win_prob") or 0.0)
                                 if ev_val >= 0.025 and wp_val >= 0.53 and not leg_has_contra_risk(lean.get("movement_tags")):
@@ -1357,7 +1376,16 @@ def compute_ncaam_parlays_today(
             ),
             reverse=True,
         )
-    high_conf, used_eids = get_independent_combos(sorted_by_win, 5)
+    if _strategy == "home_fav":
+        high_conf, used_eids = get_independent_combos(sorted_by_win, 5)
+    else:
+        high_conf_pool = [
+            c for c in sorted_by_win
+            if float(c.get("p_win") or 0.0) >= 0.30
+            and int(c.get("american_odds") or 999) <= 280
+            and not any(lg.get("is_value_underdog") for lg in (c.get("legs") or []))
+        ]
+        high_conf, used_eids = get_independent_combos(high_conf_pool, 5)
 
     plus_money = [c for c in combos_in_band if (c.get("american_odds") or 0) >= 100]
     sorted_plus_money = sorted(
@@ -1450,6 +1478,8 @@ def compute_ncaam_parlays_today(
                     legs = combo["legs"]
                     return (
                         is_today_et and combo.get("same_book")
+                        and float(combo.get("p_win") or 0.0) >= 0.28
+                        and int(combo.get("american_odds") or 999) <= 320
                         and publication_timing(now_utc, [leg.get("start_time") for leg in legs]) == "on_time"
                         and all(leg.get("quote_at") and not leg.get("is_lean_fallback") for leg in legs)
                     )

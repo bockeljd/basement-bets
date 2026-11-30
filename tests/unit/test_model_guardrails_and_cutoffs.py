@@ -616,3 +616,179 @@ def test_odds_selection_max_line_diff_keeps_spread_line_edge():
 
     wide = selector.get_best_price_for_side(snaps, "SPREAD", "AWAY", target_line=4.0, prefer_dk_fd=True, max_line_diff=2.0)
     assert wide is not None and wide["book"] == "DraftKings" and wide["line_value"] == 5.5
+
+
+def test_251_topdown_scans_all_retail_books_and_rejects_market_price_only(monkeypatch):
+    monkeypatch.delenv("NCAAM_GATE_LIVE_TOTALS", raising=False)
+    monkeypatch.delenv("NCAAM_GATE_HOME_FAV", raising=False)
+    monkeypatch.delenv("NCAAM_TOPDOWN_SPREAD_ENABLE", raising=False)
+    model = NCAAMMarketFirstModelV2()
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    jan_dt = datetime(2027, 1, 15, 23, 0, tzinfo=timezone.utc)
+    ev = {"id": "action:ncaam:990010", "home_team": "Home Team", "away_team": "Away Dog"}
+
+    # BetMGM +5.5 (-135) fails the -125 juice cap, but DraftKings +5.0 (-108) in _raw_snaps
+    # beats Pinnacle +4.0 by +1.0 pt and MUST still be found and published as CORE top_down_edge.
+    snap = {
+        "spread_home": -4.0,
+        "spread_price_home": -110,
+        "spread_price_away": -110,
+        "total": 144.0,
+        "_quote_as_of": jan_dt,
+        "_best_spread_home": {"line_value": -4.0, "price": -110, "book": "Consensus", "captured_at": jan_dt},
+        "_best_spread_away": {"line_value": 5.5, "price": -135, "book": "BetMGM", "captured_at": jan_dt},
+        "_best_total_over": {"line_value": 144.0, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_best_total_under": {"line_value": 144.0, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "SPREAD", "side": "HOME", "book": "Pinnacle", "line_value": -4.0, "price": -108, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "Pinnacle", "line_value": 4.0, "price": -108, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "BetMGM", "line_value": 5.5, "price": -135, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "DraftKings", "line_value": 5.0, "price": -108, "captured_at": jan_dt},
+        ],
+    }
+    recs = model._generate_recommendations(
+        mu_s=-4.1,
+        sig_s=10.5,
+        mu_t=144.0,
+        sig_t=13.5,
+        snap=snap,
+        event=ev,
+        torvik_view={"lean": "Home"},
+        relax_gates=False,
+        model_ctx={"game_month": 1, "min_rec_games": 15, "is_early_season": False, "agree_count": 3, "agree_count_total": 3},
+    )
+    sp_away = [r for r in recs if r["market"] == "SPREAD" and r["side"] == "away"]
+    assert len(sp_away) == 1
+    assert sp_away[0]["book"] == "DraftKings"
+    assert sp_away[0]["line"] == 5.0
+    assert sp_away[0]["price"] == -108
+    assert sp_away[0]["top_down_edge"] is True
+    assert model._passes_publish_gates(sp_away[0], -4.0, True) is True
+
+    # Market-only price edge (same 4.0 line at +102 vs market -110 = ~3% EV, 0.0 pt line edge, no sharp EV >= 3%)
+    # must NOT trigger top_down_edge.
+    snap_price_only = {
+        "spread_home": -4.0,
+        "spread_price_home": -110,
+        "spread_price_away": -110,
+        "total": 144.0,
+        "_quote_as_of": jan_dt,
+        "_best_spread_home": {"line_value": -4.0, "price": -110, "book": "FanDuel", "captured_at": jan_dt},
+        "_best_spread_away": {"line_value": 4.0, "price": 102, "book": "FanDuel", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "SPREAD", "side": "HOME", "book": "FanDuel", "line_value": -4.0, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "FanDuel", "line_value": 4.0, "price": 102, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "BetMGM", "line_value": -4.0, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "BetMGM", "line_value": 4.0, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "DraftKings", "line_value": -4.0, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "DraftKings", "line_value": 4.0, "price": -110, "captured_at": jan_dt},
+        ],
+    }
+    recs_po = model._generate_recommendations(
+        mu_s=-4.0,
+        sig_s=10.5,
+        mu_t=144.0,
+        sig_t=13.5,
+        snap=snap_price_only,
+        event=ev,
+        torvik_view={"lean": "Away"},
+        relax_gates=False,
+        model_ctx={"game_month": 1, "min_rec_games": 15, "is_early_season": False, "agree_count": 3, "agree_count_total": 3},
+    )
+    assert not any(r.get("top_down_edge") for r in recs_po)
+
+    # Sharp-only price EV >= 3% (same 4.0 line at +105 vs Pinnacle +4.0 at -115/+105 devigged ~51.1% -> EV ~4.8%) qualifies
+    snap_sharp_ev = {
+        **snap_price_only,
+        "_best_spread_away": {"line_value": 4.0, "price": 105, "book": "DraftKings", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "SPREAD", "side": "HOME", "book": "Pinnacle", "line_value": -4.0, "price": 102, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "Pinnacle", "line_value": 4.0, "price": -115, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "DraftKings", "line_value": 4.0, "price": 105, "captured_at": jan_dt},
+        ],
+    }
+    recs_se = model._generate_recommendations(
+        mu_s=-4.0,
+        sig_s=10.5,
+        mu_t=144.0,
+        sig_t=13.5,
+        snap=snap_sharp_ev,
+        event=ev,
+        torvik_view={"lean": "Away"},
+        relax_gates=False,
+        model_ctx={"game_month": 1, "min_rec_games": 15, "is_early_season": False, "agree_count": 3, "agree_count_total": 3},
+    )
+    assert any(r["market"] == "SPREAD" and r["side"] == "away" and r.get("top_down_edge") for r in recs_se)
+
+
+def test_251_gated_home_fav_does_not_shadow_qualifying_away_dog_and_role_hurdles(monkeypatch):
+    monkeypatch.delenv("NCAAM_GATE_HOME_FAV", raising=False)
+    monkeypatch.delenv("NCAAM_DISABLE_UNDER6_GATE", raising=False)
+    model = NCAAMMarketFirstModelV2()
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    monkeypatch.setattr(model, "_get_archetype_stats", lambda key: {"n": 80, "mean": 0.04, "sd": 0.10})
+    jan_dt = datetime(2027, 1, 15, 23, 0, tzinfo=timezone.utc)
+    ev = {"id": "action:ncaam:990011", "home_team": "Home Fav", "away_team": "Away Dog"}
+
+    # Even if Home Fav (-6.5 vs Pinnacle -8.0, or better home quote) has higher raw EV than Away Dog,
+    # NCAAM_GATE_HOME_FAV=1 blocks Home Fav and must let qualifying Away Dog publish.
+    snap = {
+        "spread_home": -8.0,
+        "spread_price_home": -110,
+        "spread_price_away": -110,
+        "total": 144.0,
+        "_quote_as_of": jan_dt,
+        "_best_spread_home": {"line_value": -6.0, "price": -105, "book": "DraftKings", "captured_at": jan_dt},
+        "_best_spread_away": {"line_value": 9.5, "price": -108, "book": "FanDuel", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "SPREAD", "side": "HOME", "book": "Pinnacle", "line_value": -8.0, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "Pinnacle", "line_value": 8.0, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "DraftKings", "line_value": -6.0, "price": -105, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "FanDuel", "line_value": 9.5, "price": -108, "captured_at": jan_dt},
+        ],
+    }
+    recs = model._generate_recommendations(
+        mu_s=-7.5,  # slightly favors away within top-down non-veto (-7.5 vs +9.5: diff -2.0 on home? away fair +7.5 vs +9.5 => +2.0)
+        sig_s=10.5,
+        mu_t=144.0,
+        sig_t=13.5,
+        snap=snap,
+        event=ev,
+        torvik_view={"lean": "Away"},
+        relax_gates=False,
+        model_ctx={"game_month": 1, "min_rec_games": 15, "is_early_season": False, "agree_count": 3, "agree_count_total": 3},
+    )
+    assert len([r for r in recs if r["market"] == "SPREAD"]) == 1
+    assert recs[0]["side"] == "away"
+
+    # Early-season away_dog >= 6.0 with 2+ model consensus qualifies down to lb10 = 0.502 / ev >= 0.028
+    away_dog_rec = {
+        "market": "SPREAD",
+        "side": "away",
+        "ev": 0.029,
+        "edge_points": 1.6,
+        "win_prob_lb10": 0.503,
+        "price": -110,
+        "movement_tags": [],
+        "_is_early_season": True,
+        "_min_rec_games": 5,
+        "_agree_count": 2,
+    }
+    assert model._passes_publish_gates(away_dog_rec, -8.5, True) is True
+    assert away_dog_rec["risk_tier"] == "SMART_RISK"
+
+    # Early-season under-6 spread gets the +0.012 hurdle even with 2+ model consensus (requires 3.2%, so 2.5% fails)
+    under6_rec = {
+        "market": "SPREAD",
+        "side": "away",
+        "ev": 0.025,
+        "edge_points": 1.2,
+        "win_prob_lb10": 0.525,
+        "price": -110,
+        "movement_tags": [],
+        "_is_early_season": True,
+        "_min_rec_games": 18,
+        "_agree_count": 2,
+    }
+    assert model._passes_publish_gates(under6_rec, -3.5, True) is False
+    assert abs(under6_rec["ev_cutoff"] - 0.032) < 1e-6
