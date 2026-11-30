@@ -3573,15 +3573,6 @@ def _get_ncaam_top_picks_data(
                 AND e.start_time < ((b.d_end + 1)::timestamp AT TIME ZONE 'America/New_York') + INTERVAL '1 day'
                 AND DATE(e.start_time AT TIME ZONE 'America/New_York') BETWEEN b.d_start AND b.d_end
             ),
-                CASE
-                  WHEN e.id LIKE 'action:ncaam:%%' THEN 0
-                  WHEN e.id LIKE 'espn:ncaam:%%' THEN 1
-                  ELSE 2
-                END AS src_rank
-              FROM events e
-              WHERE e.league = 'NCAAM'
-                AND DATE(e.start_time AT TIME ZONE 'America/New_York') BETWEEN %(start)s AND %(end)s
-            ),
             dedup_events AS (
               SELECT *
               FROM (

@@ -185,3 +185,44 @@ def test_today_bundle_endpoint_shape():
     assert body["publication_status"] == fake_pub
     assert "s-maxage=30" in (resp.headers.get("cache-control") or "")
     assert "stale-while-revalidate=600" in (resp.headers.get("cache-control") or "")
+
+
+def test_top_picks_and_board_sql_single_base_events_cte():
+    from src import api as api_mod
+    from src import database as db_mod
+
+    captured_sql = []
+
+    class _FakeCur:
+        def fetchall(self):
+            return []
+
+        def fetchone(self):
+            return None
+
+    class _FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_exec(_conn, sql, params=None):
+        captured_sql.append(sql)
+        return _FakeCur()
+
+    api_mod._top_picks_cache.clear()
+    with patch.object(db_mod, "get_db_connection", return_value=_FakeConn()), patch.object(
+        db_mod, "_exec", side_effect=_fake_exec
+    ), patch.object(api_mod, "_ingest_league_odds_window", return_value=0):
+        api_mod._get_ncaam_top_picks_data(date="2026-11-30", days=3, limit_games=50, refresh=True)
+        _, board_builder = api_mod._build_board_data(league="NCAAM", date="2026-11-30", days=3, live=False)
+        board_builder()
+
+    base_queries = [sql for sql in captured_sql if "base_events" in sql]
+    assert len(base_queries) == 2
+    for sql in base_queries:
+        assert "WITH bounds AS" in sql
+        assert sql.count("FROM events e") == 1
+        assert sql.count("END AS src_rank") == 1
+
