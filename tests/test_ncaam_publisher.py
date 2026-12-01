@@ -36,7 +36,8 @@ def test_postgres_publisher_freezes_first_six_and_retries(monkeypatch):
     from psycopg2.extensions import make_dsn
     from psycopg2.extras import Json
     from src import database as db
-    from src.services.ncaam_publisher import publish_slate
+    from src.services.ncaam_publisher import publish_slate, NCAAMMarketFirstModelV2
+    monkeypatch.setattr(NCAAMMarketFirstModelV2, "VERSION", "1.0.0-test")
 
     dsn = os.getenv("NCAAM_TEST_DATABASE_URL")
     if not dsn:
@@ -68,11 +69,11 @@ def test_postgres_publisher_freezes_first_six_and_retries(monkeypatch):
                      interval '1 day - 1 microsecond') AT TIME ZONE 'America/New_York')""", (event_id,event_id+" home",event_id+" away"))
                 db._exec(conn, """INSERT INTO model_predictions
                     (id,event_id,prediction_key,market_type,selection,model_version,bet_line,bet_price,book)
-                    VALUES (%s,%s,%s,'TOTAL','OVER','test',140,-110,'DraftKings')""",
+                    VALUES (%s,%s,%s,'TOTAL','OVER','1.0.0-test',140,-110,'DraftKings')""",
                     (prediction_id,event_id,prediction_id))
                 db._exec(conn, """INSERT INTO daily_top_picks
                     (date_et,event_id,is_actionable,model_version,rec_json)
-                    VALUES ((NOW() AT TIME ZONE 'America/New_York')::date,%s,true,'test',%s)""",
+                    VALUES ((NOW() AT TIME ZONE 'America/New_York')::date,%s,true,'1.0.0-test',%s)""",
                     (event_id,Json({"prediction_id": prediction_id,"side": "over","ev": 0.1})))
                 db._exec(conn, """INSERT INTO odds_snapshots
                     (event_id,market_type,side,line_value,price,book)
@@ -143,6 +144,42 @@ def test_postgres_publisher_freezes_first_six_and_retries(monkeypatch):
                 assert quotes["fanduel"]["TOTAL"]["OVER"]["price"] == (-105 if stage=="lock" else -115)
             official = db._exec(conn,"SELECT snapshot FROM recommended_slate_items WHERE event_id='event_3'").fetchone()[0]
             assert official["close_quotes"]["book"] == "DraftKings"
+            conn.commit()
+
+        # A release can replace future tickets only after the original games are rescored.
+        from src.scripts.build_daily_top_picks import upsert_pick
+        from src.api import ncaam_release_history
+        day = initial["slate_id"].split(":")[1]
+        new_version = "2.0.0-test"
+        monkeypatch.setattr(NCAAMMarketFirstModelV2, "VERSION", new_version)
+        assert publish_slate()["status"] == "awaiting_release_scores"
+        with db.get_db_connection() as conn:
+            original = dict(db._exec(conn, """
+                SELECT prediction_id,snapshot FROM recommended_slate_items WHERE event_id <> 'event_3'
+            """).fetchall())
+            for index in range(8):
+                upsert_pick(day, f"event_{index}", {"model_version": new_version, "recommendations": []}, conn=conn)
+            db._exec(conn, """INSERT INTO model_predictions
+                (id,event_id,prediction_key,market_type,selection,model_version,bet_line,bet_price,book)
+                VALUES ('new_pick','event_4','new_key','TOTAL','UNDER',%s,140,-110,'DraftKings')""", (new_version,))
+            db._exec(conn, """UPDATE daily_top_picks SET is_actionable=true,rec_json=%s
+                WHERE event_id='event_4'""", (Json({"prediction_id":"new_pick","side":"under","ev":0.1}),))
+            db._exec(conn, "UPDATE model_predictions SET outcome='LOST' WHERE id='prediction_4'")
+            conn.commit()
+        replaced = publish_slate()
+        assert [(i["rank"], i["event_id"], i["model_version"]) for i in replaced["items"]] == [
+            (1, "event_3", "1.0.0-test"), (2, "event_4", new_version)]
+        assert publish_slate()["items"] == replaced["items"]
+        history = ncaam_release_history()
+        assert {r["prediction_id"] for r in history} == set(original)
+        assert next(r for r in history if r["event_id"] == "event_4")["outcome"] == "LOST"
+        with db.get_db_connection() as conn:
+            archived = db._exec(conn, """SELECT i.prediction_id,i.snapshot FROM recommended_slate_items i
+                JOIN recommended_slates s ON s.id=i.slate_id WHERE s.source='superseded'""").fetchall()
+            assert dict(archived) == original
+            assert db._exec(conn, "SELECT snapshot->>'rank' FROM recommended_slate_items WHERE prediction_id='new_pick'").fetchone()[0] == '2'
+        monkeypatch.setattr(NCAAMMarketFirstModelV2, "VERSION", "1.0.0-test")
+        assert publish_slate()["status"] == "newer_release_active"
     finally:
         with admin.cursor() as cur:
             cur.execute(f"DROP SCHEMA {schema} CASCADE")

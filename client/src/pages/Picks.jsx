@@ -99,6 +99,40 @@ const etDaysAgoIso = (days) => {
   return dt.toISOString().slice(0, 10);
 };
 
+function PriorReleaseHistory() {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setFailed(false);
+    api.get('/api/ncaam/release-history')
+      .then(({ data }) => { if (active) setRows(data); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [open]);
+
+  return (
+    <details className="rounded-xl border border-slate-700 p-3 text-sm"
+      onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-semibold">Prior model releases</summary>
+      {open && (failed ? <p>Couldn’t load prior tickets. Reopen to retry.</p>
+        : rows === null ? <p>Loading tickets…</p>
+        : rows.length === 0 ? <p>No tickets have been replaced by a newer release.</p>
+        : <ul className="mt-2 divide-y divide-slate-800">
+            {rows.map(row => (
+              <li key={row.prediction_id} className="py-2">
+                <div>{row.away_team} @ {row.home_team} · {row.selection} · {formatLineAndOdds(row)} · {row.book}</div>
+                <div className="text-xs text-slate-400">{row.date_et} · v{row.model_version} · Rank {row.rank} · {formatOutcomeBadge(row.outcome).label}</div>
+              </li>
+            ))}
+          </ul>)}
+    </details>
+  );
+}
+
 export default function Picks({ onAddBet }) {
   const cachedInitHistory = loadCache('/api/research/history', { limit: 20000, lookback_days: 400 })?.payload;
   const [history, setHistory] = useState(() => (Array.isArray(cachedInitHistory) ? cachedInitHistory : []));
@@ -1958,6 +1992,7 @@ export default function Picks({ onAddBet }) {
       {/* Bottom Pick History & Grading Explorer Table */}
       {activeSubView === 'ledger' && (
       <article className="ui-card p-5 sm:p-6 space-y-4" aria-labelledby="pick-history-heading">
+        {selectedSport === 'NCAAM' && activeSection === 'core' && <PriorReleaseHistory />}
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div>
             <h3 id="pick-history-heading" className="text-lg font-bold text-slate-100">

@@ -19,6 +19,7 @@ import {
   lookupTopPickForGame,
   makeMatchupKey,
   mapTopPicksPayload,
+  officialSlatePlays,
   normalizeBoardTeamKey,
   normalizeMovementTag,
   resolveMatchupRecords,
@@ -782,4 +783,16 @@ describe('Today recommendations', () => {
     );
     expect(fromCtx).toEqual({ awayRecord: '3-3', homeRecord: '5-1' });
   });
+});
+
+
+it('uses the published ticket when a forecast for the same game has changed', () => {
+  const ticket = { event_id: 'game', prediction_id: 'new', rank: 3, selection: 'Under 140',
+    market_type: 'TOTAL', bet_line: 140, bet_price: -105, book: 'DraftKings' };
+  const forecasts = { game: { rec: { prediction_id: 'old', selection: 'Over 141', ev: 0.2 } } };
+  const plays = officialSlatePlays([ticket], [], forecasts);
+  expect(plays[0].lockedRank).toBe(3);
+  expect(plays[0].rec).toMatchObject({ selection: 'Under 140', price: -105 });
+  expect(plays[0].rec.ev).toBeUndefined();
+  expect(officialSlatePlays([], [], forecasts)).toEqual([]);
 });

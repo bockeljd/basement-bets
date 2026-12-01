@@ -4024,8 +4024,8 @@ def _get_ncaam_top_picks_data(
 
                     locked_mkt = snap.get('bet_type') or snap.get('market_type') or ld.get('market_type') or existing_rec.get('bet_type')
                     locked_side = snap.get('side') or existing_rec.get('side')
-                    locked_line = snap.get('market_line') if snap.get('market_line') is not None else ld.get('bet_line')
-                    locked_price = snap.get('price') if snap.get('price') is not None else ld.get('bet_price')
+                    locked_line = ld['bet_line'] if ld.get('bet_line') is not None else snap.get('market_line')
+                    locked_price = ld['bet_price'] if ld.get('bet_price') is not None else snap.get('price')
                     locked_book = snap.get('book') or existing_rec.get('book') or ''
                     locked_at_val = snap.get('locked_at') or existing.get('analyzed_at')
                     locked_rank = ld.get('rank')
@@ -5163,11 +5163,13 @@ def _build_ncaam_publication_status_payload(day) -> dict:
         if slate:
             picks = _exec(conn, """
                 SELECT i.rank,i.event_id,i.prediction_id,i.selection,i.bet_line,i.bet_price,
-                       e.home_team,e.away_team,to_jsonb(i)->'snapshot'->>'locked_at' AS locked_at,
+                       e.home_team,e.away_team,e.start_time,i.snapshot->>'locked_at' AS locked_at,
+                       i.snapshot - ARRAY['lock_quotes','first_qualifying_quote','close_quotes','referees'] AS recommendation,
                        to_jsonb(i)->'snapshot'->>'locks_at' AS locks_at,to_jsonb(i)->'snapshot'->'referees' AS referees,
                        to_jsonb(i)->'snapshot'->>'computed_at' AS computed_at,
                        to_jsonb(i)->'snapshot'->>'quote_captured_at' AS quote_captured_at,
-                       i.market_type,i.snapshot->>'book' AS book,i.snapshot->'first_qualifying_quote' AS first_qualifying_quote,
+                       i.market_type,i.snapshot->>'model_version' AS model_version,
+                       i.snapshot->>'book' AS book,i.snapshot->'first_qualifying_quote' AS first_qualifying_quote,
                        i.snapshot->'lock_quotes' AS lock_quotes,
                        i.snapshot->'close_quotes' AS close_quotes
                 FROM recommended_slate_items i LEFT JOIN events e ON e.id=i.event_id
@@ -5196,6 +5198,26 @@ def _build_ncaam_publication_status_payload(day) -> dict:
         else:
             state = "unconfirmed"
     return {"day": day, "evaluation": evaluation, "status": state, "locked_at": None, "picks": []}
+
+
+@app.get("/api/ncaam/release-history")
+def ncaam_release_history():
+    """Original tickets retired by newer releases, graded by their original prediction ID."""
+    from src.database import get_db_connection, _exec
+
+    with get_db_connection() as conn:
+        rows = _exec(conn, """
+            SELECT s.date_et,i.rank,i.prediction_id,i.event_id,i.market_type,i.selection,
+                   i.bet_line,i.bet_price,i.snapshot->>'book' AS book,
+                   i.snapshot->>'model_version' AS model_version,i.snapshot->>'locked_at' AS locked_at,
+                   e.home_team,e.away_team,p.outcome
+            FROM recommended_slates s JOIN recommended_slate_items i ON i.slate_id=s.id
+            LEFT JOIN events e ON e.id=i.event_id
+            LEFT JOIN model_predictions p ON p.id=i.prediction_id
+            WHERE s.league='NCAAM' AND s.source='superseded'
+            ORDER BY s.date_et DESC,s.created_at DESC,i.rank
+        """).fetchall()
+    return [dict(row) for row in rows]
 
 
 @app.get("/api/ncaam/publication-status")

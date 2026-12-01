@@ -1,62 +1,53 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import api from '../../api/axios';
 import { loadCache } from '../../utils/httpCache';
 import { fmtOdds, fmtTimeEt, formatTeamWithRecord, getTodayEtStr } from './todayHelpers';
 
-export default function SlatePublication({ day, initialData = null, matchupProfiles = null }) {
-  const [result, setResult] = useState(
-    () => (initialData?.day === day ? initialData : null) || loadCache('/api/ncaam/publication-status', { date: day })?.payload || null
-  );
+export default function SlatePublication({ day, initialData, onUpdate, matchupProfiles = null }) {
   useEffect(() => {
-    if (initialData?.day === day) {
-      setResult(initialData);
-    }
-  }, [initialData, day]);
-
-  useEffect(() => {
-    const cached = (initialData?.day === day ? initialData : null) || loadCache('/api/ncaam/publication-status', { date: day })?.payload;
-    if (cached) setResult(cached);
+    const initial = initialData?.day === day ? initialData : null;
+    const cached = initial || loadCache('/api/ncaam/publication-status', { date: day })?.payload;
+    if (!initial && cached) onUpdate(cached);
     let active = true;
+    let fetching = false;
     let timer;
-    const isFinishedStatus = (d) => ['locked', 'no_eligible_picks'].includes(d?.status);
+    const today = day === getTodayEtStr();
 
+    function schedule(data) {
+      clearTimeout(timer);
+      if (today && !['locked', 'no_eligible_picks'].includes(data?.status)) {
+        timer = setTimeout(onVisible, 60000);
+      }
+    }
+    function onVisible() {
+      if (document.visibilityState !== 'hidden') refresh();
+    }
     async function refresh() {
-      let finished = false;
+      if (fetching) return;
+      fetching = true;
       try {
         const { data } = await api.get('/api/ncaam/publication-status', { params: { date: day } });
-        if (active) setResult(data);
-        finished = isFinishedStatus(data);
+        if (active) { onUpdate(data); schedule(data); }
       } catch {
-        if (active && !cached) setResult({ day, status: 'unavailable' });
-      }
-      if (active && !finished && day === getTodayEtStr()) {
-        timer = setTimeout(() => {
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-            timer = setTimeout(refresh, 60000);
-          } else {
-            refresh();
-          }
-        }, 60000);
+        if (active) {
+          if (!cached) onUpdate(prev => prev?.day === day ? prev : { day, status: 'unavailable' });
+          schedule(null);
+        }
+      } finally {
+        fetching = false;
       }
     }
+    if (initial) schedule(initial);
+    else refresh();
+    if (today) document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [day, initialData, onUpdate]);
 
-    if (initialData?.day === day) {
-      if (!isFinishedStatus(initialData) && day === getTodayEtStr()) {
-        timer = setTimeout(() => {
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-            timer = setTimeout(refresh, 60000);
-          } else {
-            refresh();
-          }
-        }, 60000);
-      }
-    } else {
-      refresh();
-    }
-    return () => { active = false; clearTimeout(timer); };
-  }, [day, initialData]);
-
-  const slate = result?.day === day ? result : null;
+  const slate = initialData?.day === day ? initialData : null;
   const time = slate?.locked_at ? fmtTimeEt(slate.locked_at) + ' ET' : '';
   const hasProvisional = (slate?.provisional?.length || 0) > 0;
   const hasLockedPicks = (slate?.picks?.length || 0) > 0;
@@ -88,7 +79,7 @@ export default function SlatePublication({ day, initialData = null, matchupProfi
       }`}
       aria-live="polite"
     >
-      <strong>Today&apos;s Picks</strong> · {labels[slate?.status] || 'Checking today’s games'}
+      <strong>Today&apos;s Picks</strong>{slate?.model_version && ` · v${slate.model_version.split('-')[0]}`} · {labels[slate?.status] || 'Checking today’s games'}
       {slate?.evaluation && (
         <p className="mt-1 text-xs text-slate-400">
           {linedEvaluated > 0
@@ -121,6 +112,7 @@ export default function SlatePublication({ day, initialData = null, matchupProfi
               <li key={p.rank} value={p.rank}>{awayStr} @ {homeStr} · {p.selection}
                 {p.bet_line != null && !String(p.selection).includes(String(p.bet_line)) ? ` · Line ${p.bet_line}` : ''}
                 {p.bet_price != null ? ` (${fmtOdds(p.bet_price)})` : ''}
+                {p.model_version && p.model_version !== slate.model_version && ` · v${p.model_version.split('-')[0]}`}
                 {p.locked_at && ` · Locked ${fmtTimeEt(p.locked_at)} ET`}
                 {p.referees?.officials?.length > 0 && ` · Refs ${p.referees.officials.join(', ')}`}</li>
             );

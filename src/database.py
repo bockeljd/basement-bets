@@ -1911,7 +1911,7 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
     # We use date_et and league as the unique key.
     # rsi.rank is used for sorting.
     
-    conditions = []
+    conditions = ["rs.source <> 'superseded'"]
     if league:
         from src.utils.model_performance import sport_query_aliases
         aliases = sport_query_aliases(league)

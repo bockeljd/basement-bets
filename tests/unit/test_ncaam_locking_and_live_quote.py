@@ -85,7 +85,7 @@ def test_compute_live_quote_status_spread_total_and_moneyline():
 
 
 def test_publish_slate_locks_immediately_when_enabled(monkeypatch):
-    from src.services.ncaam_publisher import publish_slate
+    from src.services.ncaam_publisher import publish_slate, NCAAMMarketFirstModelV2
 
     now = datetime(2026, 11, 30, 14, 0, tzinfo=timezone.utc)
     tip = now + timedelta(hours=4)
@@ -109,7 +109,7 @@ def test_publish_slate_locks_immediately_when_enabled(monkeypatch):
                         "is_actionable": True,
                         "rec_json": {"prediction_id": "pred-9001", "side": "away", "ev": 0.04, "market_line": 5.5},
                         "computed_at": now - timedelta(minutes=5),
-                        "model_version": "2.5.0-topdown-spread-guard",
+                        "model_version": NCAAMMarketFirstModelV2.VERSION,
                         "start_time": tip,
                         "home_team": "Home Team",
                         "away_team": "Away Dog",
@@ -154,7 +154,7 @@ def test_publish_slate_locks_immediately_when_enabled(monkeypatch):
     assert len(inserts_deferred) == 0
 
 
-def test_upsert_pick_preserves_locked_recommended_slate_items():
+def test_upsert_pick_refreshes_forecast_until_deadline():
     from src.scripts.build_daily_top_picks import upsert_pick
 
     captured = {}
@@ -169,9 +169,10 @@ def test_upsert_pick_preserves_locked_recommended_slate_items():
          patch("src.scripts.build_daily_top_picks.archive_ev_observations"):
         upsert_pick("2026-11-30", "action:ncaam:9001", {"recommendations": []}, conn=mock_conn)
 
-    assert "FROM recommended_slate_items rsi" in captured["sql"]
-    assert "THEN TRUE ELSE EXCLUDED.is_actionable" in captured["sql"]
-    assert "THEN COALESCE(daily_top_picks.rec_json, EXCLUDED.rec_json)" in captured["sql"]
+    assert "is_actionable = EXCLUDED.is_actionable" in captured["sql"]
+    assert "model_version = EXCLUDED.model_version" in captured["sql"]
+    assert "rec_json = EXCLUDED.rec_json" in captured["sql"]
+    assert "e.start_time <= (clock_timestamp() + INTERVAL '30 minutes')" in captured["sql"]
 
 
 def test_250_blowout_spread_requires_full_one_point_cushion(monkeypatch):

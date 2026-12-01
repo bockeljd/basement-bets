@@ -35,10 +35,11 @@ def test_ncaam_top6_cutoffs_sql_uses_date_comparison_not_text(monkeypatch):
             "latest_odds_at": datetime.now(timezone.utc) - timedelta(hours=2),
         })
 
+    # Import the publisher before patching its database dependencies.
+    monkeypatch.setattr("src.services.ncaam_publisher.publish_slate", lambda: {"status": "rolling"})
     monkeypatch.setattr(db_mod, "get_db_connection", _dummy_conn)
     monkeypatch.setattr(db_mod, "_exec", _fake_exec)
     monkeypatch.setattr(settings, "CRON_SECRET", "test-secret")
-    monkeypatch.setattr("src.services.ncaam_publisher.publish_slate", lambda: {"status": "rolling"})
 
     client = TestClient(api_mod.app)
     resp = client.get("/api/jobs/ncaam_top6_cutoffs", headers={"Authorization": "Bearer test-secret"})

@@ -3,6 +3,7 @@ import os
 from datetime import datetime, timedelta
 
 from src.database import _exec, get_db_connection, ensure_recommended_slates_tables
+from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
 from src.utils.ncaam_quotes import is_retail_book
 from src.utils.model_performance import rank_top6_items
 from psycopg2.extras import Json
@@ -12,11 +13,35 @@ def _slate_items(conn, slate_id):
     rows = _exec(conn, """
         SELECT i.rank,i.event_id,i.selection,i.bet_price,i.bet_line,i.market_type,
                e.home_team,e.away_team,e.start_time,i.snapshot->>'book' AS book,
+               i.snapshot->>'model_version' AS model_version,
                i.snapshot->>'edge' AS edge,i.snapshot->>'confidence' AS confidence
         FROM recommended_slate_items i LEFT JOIN events e ON e.id=i.event_id
         WHERE i.slate_id=%s AND i.rank BETWEEN 1 AND 6 ORDER BY i.rank
     """, (slate_id,)).fetchall()
     return [dict(row) for row in rows]
+
+
+def _archive_replaced_tickets(conn, slate_id, day, event_ids):
+    """Move the original rows, with their prediction IDs, ranks, quotes and timestamps."""
+    _exec(conn, """
+        WITH outgoing AS MATERIALIZED (
+            SELECT i.prediction_id, %s || ':release:' || (i.snapshot->>'model_version') AS archive_id
+            FROM recommended_slate_items i JOIN events e ON e.id=i.event_id
+            WHERE i.slate_id=%s AND i.event_id=ANY(%s)
+              AND e.start_time > clock_timestamp()+interval '30 minutes'
+        ), archives AS (
+            INSERT INTO recommended_slates(id,league,date_et,source)
+            SELECT DISTINCT archive_id,'NCAAM',%s,'superseded' FROM outgoing
+            ON CONFLICT (id) DO NOTHING
+        )
+        UPDATE recommended_slate_items i SET slate_id=o.archive_id
+        FROM outgoing o WHERE i.slate_id=%s AND i.prediction_id=o.prediction_id
+    """, (slate_id,slate_id,event_ids,day,slate_id))
+
+
+def _release_number(version):
+    parts = (version or '').split('-', 1)[0].split('.')
+    return tuple(map(int, parts)) if all(p.isdigit() for p in parts) else ()
 
 
 def publish_slate(date_et=None):
@@ -39,7 +64,7 @@ def publish_slate(date_et=None):
             raise ValueError("Only today's pregame slate can be published")
         from src.utils.ncaam_slate import SLATE_CTE
         rows = _exec(conn, SLATE_CTE + """
-            SELECT d.event_id,d.is_actionable,d.rec_json,d.computed_at,d.model_version,
+            SELECT d.event_id,d.is_actionable,d.reason,d.rec_json,d.computed_at,d.model_version,
                    e.start_time,e.home_team,e.away_team,p.id,p.market_type,p.selection,p.bet_line,p.bet_price,p.book,
                    quote.captured_at,quote.price AS current_price,quote.line_value AS current_line,
                    opposite.price AS opposite_price,opposite.line_value AS opposite_line,
@@ -75,6 +100,33 @@ def publish_slate(date_et=None):
             _exec(conn, """INSERT INTO recommended_slates(id,league,date_et,source,rolling_board)
                 VALUES (%s,'NCAAM',%s,'cached','{}')""", (slate_id, day))
         locked = _slate_items(conn, slate_id)
+        version = NCAAMMarketFirstModelV2.VERSION
+        # A delayed worker from a previous deployment cannot roll the board back.
+        if _release_number(previous.get("model_version")) > _release_number(version):
+            conn.commit()
+            return {"status": "newer_release_active", "slate_id": slate_id, "items": locked}
+        cutoff_time = now + timedelta(minutes=30)
+        outgoing = [i["event_id"] for i in locked if i.get("model_version")
+                    and _release_number(i["model_version"]) < _release_number(version)
+                    and i["start_time"] and i["start_time"] > cutoff_time]
+        if outgoing:
+            # Rank the full pregame slate together even if a scoring batch is still in progress.
+            upcoming = _exec(conn, SLATE_CTE + """
+                SELECT id FROM dedup_events WHERE start_time > %s
+            """, (day, day, cutoff_time)).fetchall()
+            required = {r["id"] for r in upcoming}
+            evaluated = {r["event_id"] for r in rows if r["model_version"] == version
+                         and timedelta(0) <= now-r["computed_at"] <= timedelta(minutes=90)
+                         and not (r.get("reason") or "").lower().startswith("analysis unavailable")
+                         and (not r["is_actionable"] or r["id"])}
+            incomplete = {r["event_id"] for r in rows if r["event_id"] in outgoing and
+                          (r.get("reason") or "").lower().startswith(("market data waiting", "no line", "data unavailable", "odds stale", "stale odds"))}
+            if incomplete or not evaluated.issuperset(required.union(outgoing)):
+                conn.commit()
+                return {"status": "awaiting_release_scores", "slate_id": slate_id, "items": locked}
+            _archive_replaced_tickets(conn, slate_id, day, outgoing)
+            locked = _slate_items(conn, slate_id)
+        free_ranks = sorted(set(range(1, 7)) - {i["rank"] for i in locked})
         seen = {item["event_id"] for item in locked}
         passes = dict(previous.get("passes", {}))
         for item in previous.get("provisional", []):
@@ -86,7 +138,7 @@ def publish_slate(date_et=None):
         for row in rows:
             rec = row["rec_json"] or {}
             cutoff = row["start_time"] - timedelta(minutes=30)
-            if now >= cutoff or row["event_id"] in seen or not row["is_actionable"] or rec.get("top6_eligible") is False:
+            if row["model_version"] != version or now >= cutoff or row["event_id"] in seen or not row["is_actionable"] or rec.get("top6_eligible") is False:
                 continue
             matchup_label = f"{row['away_team']} @ {row['home_team']}"
             if not row["id"]:
@@ -95,7 +147,7 @@ def publish_slate(date_et=None):
             if not is_retail_book(row["book"]):
                 stale_holds[row["event_id"]] = f"{matchup_label} · Awaiting a retail sportsbook price"
                 continue
-            if now - row["computed_at"] > timedelta(minutes=90):
+            if not timedelta(0) <= now - row["computed_at"] <= timedelta(minutes=90):
                 stale_holds[row["event_id"]] = f"{matchup_label} · Model forecast stale (>90m old)"
                 continue
             if not row["captured_at"]:
@@ -112,17 +164,20 @@ def publish_slate(date_et=None):
             if row["opposite_price"] and row["opposite_line"] == opposite_line:
                 item.update(opposite_price=row["opposite_price"], opposite_captured_at=row["opposite_at"].isoformat())
             candidates.append(item)
-        provisional = rank_top6_items(candidates, limit=6-len(seen)) if len(seen)<6 else []
         lock_immediate = str(os.getenv("NCAAM_LOCK_IMMEDIATE", "1")).strip().lower() not in ("0", "false", "no")
         pending = []
-        for item in provisional:
+        candidates = rank_top6_items(candidates, limit=None if lock_immediate else len(free_ranks))
+        for item in candidates:
+            if not free_ranks:
+                break
             deadline = datetime.fromisoformat(item["locks_at"])
             if not lock_immediate and deadline - now > timedelta(minutes=10):
                 pending.append(item)
                 continue
             # The scheduled checker runs every five minutes. Never backdate a late run.
             opposite = {"HOME": "AWAY", "AWAY": "HOME", "OVER": "UNDER", "UNDER": "OVER"}[item["side"].upper()]
-            params = {**item, "slate": slate_id, "rank": len(seen)+1, "side": item["side"].upper(),
+            item["rank"] = free_ranks[0]
+            params = {**item, "slate": slate_id, "side": item["side"].upper(),
                       "opposite": opposite, "snapshot": Json(item), "deadline": deadline}
             saved = _exec(conn, """
                 WITH stamp AS MATERIALIZED (SELECT clock_timestamp() AS published),
@@ -158,15 +213,17 @@ def publish_slate(date_et=None):
                 RETURNING event_id
             """, params).fetchone()
             if saved:
+                free_ranks.pop(0)
                 seen.add(item["event_id"])
                 passes.pop(item["event_id"], None)
             else:
                 pending.append(item)
                 stale_holds[item["event_id"]] = "Waiting for a verified same-book pair before deadline"
-        for rank, item in enumerate(pending, start=len(seen)+1):
+        pending = pending[:len(free_ranks)]
+        for rank, item in zip(free_ranks, pending):
             item["rank"] = rank
         provisional = pending
-        board = {"provisional": provisional, "passes": passes, "stale_holds": stale_holds, "updated_at": now.isoformat(),
+        board = {"model_version": version, "provisional": provisional, "passes": passes, "stale_holds": stale_holds, "updated_at": now.isoformat(),
                  "open": len(seen)<6 and any(r["start_time"]-timedelta(minutes=30)>now for r in rows)}
         _exec(conn,"UPDATE recommended_slates SET rolling_board=%s WHERE id=%s",(Json(board),slate_id))
         items = _slate_items(conn, slate_id)

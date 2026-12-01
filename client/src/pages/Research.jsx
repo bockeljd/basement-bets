@@ -53,6 +53,7 @@ import {
   buildCachedAnalysisResult,
   fetchWithRetry,
   mapTopPicksPayload,
+  officialSlatePlays,
 } from '../components/today/todayHelpers';
 import '../styles/todayDashboard.css';
 
@@ -881,15 +882,17 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   }, [edges, leagueFilter, rowTopPicks, rowTopPicksByKey, selectedDate]);
 
   const top6SlatePlays = useMemo(
-    () => actionablePlays.filter(({ rec }) => !hasTop6RiskFlag(rec)).slice(0, 6),
-    [actionablePlays]
+    () => leagueFilter === 'NCAAM'
+      ? officialSlatePlays(publicationStatus?.day === selectedDate ? publicationStatus.picks : [], edges, rowTopPicks)
+      : actionablePlays.filter(({ rec }) => !hasTop6RiskFlag(rec)).slice(0, 6),
+    [leagueFilter, publicationStatus, selectedDate, edges, rowTopPicks, actionablePlays]
   );
 
   // Apply Pick Scope (Top 6 vs All Picks) BEFORE sub-filtering by Spread/Total/High Conf/Soon,
   // matching Model Performance so sub-filters inspect the Top 6 slate rather than promoting #7+.
   const scopedTopPlays = useMemo(() => {
     const base = pickViewMode === 'top6' ? top6SlatePlays : actionablePlays;
-    return base.map((item, idx) => ({ ...item, slateRank: idx + 1 }));
+    return base.map((item, idx) => ({ ...item, slateRank: item.lockedRank ?? idx + 1 }));
   }, [pickViewMode, top6SlatePlays, actionablePlays]);
 
   const filteredTopPlays = useMemo(() => {
@@ -1423,6 +1426,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
             <SlatePublication
               day={selectedDate}
               initialData={publicationStatus}
+              onUpdate={setPublicationStatus}
               matchupProfiles={matchupProfiles}
             />
           )}
@@ -1484,7 +1488,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           ) : filteredTopPlays.length === 0 ? (
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-3">
               <h3 className="text-base font-bold text-slate-200">
-                {actionablePlays.length ? 'No Bets Match This Filter' : 'No bets right now'}
+                {scopedTopPlays.length ? 'No Bets Match This Filter' : 'No published picks right now'}
               </h3>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
                 {actionablePlays.length ? 'Switch back to All bets or browse All Games.' :

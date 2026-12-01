@@ -2792,3 +2792,33 @@ export function mapTopPicksPayload(picksObj) {
   });
   return { mapped, mappedByKey };
 }
+
+export function officialSlatePlays(tickets, games, forecasts) {
+  return (tickets || []).map(ticket => {
+    const forecast = forecasts[ticket.event_id];
+    const sameTicket = forecast?.rec?.prediction_id === ticket.prediction_id && !!ticket.prediction_id;
+    const rec = {
+      ...(sameTicket ? forecast.rec : {}),
+      ...ticket.recommendation,
+      prediction_id: ticket.prediction_id,
+      selection: ticket.selection,
+      market_line: ticket.bet_line,
+      price: ticket.bet_price,
+      book: ticket.book,
+      bet_type: ticket.market_type,
+      locked: true,
+    };
+    return {
+      id: ticket.event_id,
+      game: games.find(game => game.id === ticket.event_id) || { ...ticket, id: ticket.event_id, sport: 'NCAAM' },
+      rec,
+      conf: getConfidenceMeta(rec),
+      locked: true,
+      lockedRank: ticket.rank,
+      lockedAt: ticket.locked_at,
+      analyzedAt: ticket.computed_at,
+      context: sameTicket ? forecast.context : null,
+      liveQuote: sameTicket ? forecast.liveQuote : null,
+    };
+  });
+}

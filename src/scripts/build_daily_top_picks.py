@@ -61,11 +61,6 @@ def ensure_table():
         with conn.cursor() as cur:
             cur.execute(sql)
         conn.commit()
-    try:
-        from src.database import ensure_recommended_slates_tables
-        ensure_recommended_slates_tables()
-    except Exception:
-        pass
 
 
 def fetch_event_ids_for_date(date_et: str, limit_games: int = 250, days: int = 3):
@@ -240,38 +235,10 @@ def upsert_pick(date_et: str, event_id: str, res: dict, conn=None):
     VALUES (%(d)s, %(eid)s, 'NCAAM', clock_timestamp(), %(mv)s, %(act)s, %(reason)s, %(rec)s::jsonb, %(ctx)s::jsonb)
     ON CONFLICT (date_et, event_id) DO UPDATE SET
       computed_at = EXCLUDED.computed_at,
-      model_version = CASE
-        WHEN EXISTS (
-          SELECT 1 FROM recommended_slate_items rsi
-          WHERE rsi.slate_id = ('NCAAM:' || daily_top_picks.date_et::text || ':cached')
-            AND rsi.event_id = daily_top_picks.event_id
-        ) THEN COALESCE(daily_top_picks.model_version, EXCLUDED.model_version)
-        ELSE EXCLUDED.model_version
-      END,
-      is_actionable = CASE
-        WHEN EXISTS (
-          SELECT 1 FROM recommended_slate_items rsi
-          WHERE rsi.slate_id = ('NCAAM:' || daily_top_picks.date_et::text || ':cached')
-            AND rsi.event_id = daily_top_picks.event_id
-        ) THEN TRUE
-        ELSE EXCLUDED.is_actionable
-      END,
-      reason = CASE
-        WHEN EXISTS (
-          SELECT 1 FROM recommended_slate_items rsi
-          WHERE rsi.slate_id = ('NCAAM:' || daily_top_picks.date_et::text || ':cached')
-            AND rsi.event_id = daily_top_picks.event_id
-        ) THEN NULL
-        ELSE EXCLUDED.reason
-      END,
-      rec_json = CASE
-        WHEN EXISTS (
-          SELECT 1 FROM recommended_slate_items rsi
-          WHERE rsi.slate_id = ('NCAAM:' || daily_top_picks.date_et::text || ':cached')
-            AND rsi.event_id = daily_top_picks.event_id
-        ) THEN COALESCE(daily_top_picks.rec_json, EXCLUDED.rec_json)
-        ELSE EXCLUDED.rec_json
-      END,
+      model_version = EXCLUDED.model_version,
+      is_actionable = EXCLUDED.is_actionable,
+      reason = EXCLUDED.reason,
+      rec_json = EXCLUDED.rec_json,
       context_json = EXCLUDED.context_json
     WHERE NOT EXISTS (
       SELECT 1 FROM events e
@@ -283,7 +250,7 @@ def upsert_pick(date_et: str, event_id: str, res: dict, conn=None):
     payload = {
         "d": date_et,
         "eid": event_id,
-        "mv": res.get('model_version') if isinstance(res, dict) else None,
+        "mv": res.get('model_version') or NCAAMMarketFirstModelV2.VERSION,
         "act": bool(is_actionable),
         "reason": reason,
         "rec": json.dumps(rec, default=str) if rec is not None else None,
