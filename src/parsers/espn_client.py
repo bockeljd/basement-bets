@@ -153,7 +153,7 @@ class EspnClient(IngestionEngine):
                     "away_team_id": away['team']['id'],
                     "away_team_uuid": away_id,
                     "status": status_raw,
-                    "neutral_site": bool(comp.get('neutralSite', False)),
+                    "neutral_site": comp.get('neutralSite'),
                     "venue": venue_obj.get('fullName'),
                     "venue_city": venue_addr.get('city'),
                     "venue_state": venue_addr.get('state'),

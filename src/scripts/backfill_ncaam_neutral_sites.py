@@ -16,7 +16,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")
 
 from src.database import get_db_connection, _exec, init_events_db
 from src.services.espn_ncaa_client import ESPNNCAAClient
-from src.services.injury_service import _team_names_match
+from src.utils.ncaam_venue import venue_matches
 from src.utils.team_matcher import TeamMatcher
 
 
@@ -35,7 +35,7 @@ def backfill_neutral_sites(days_back: int = 21, include_tomorrow: bool = True) -
         rows = _exec(
             conn,
             """
-            SELECT id, home_team, away_team,
+            SELECT id, home_team, away_team, start_time,
                    COALESCE(neutral_site, FALSE) AS neutral_site,
                    DATE(start_time AT TIME ZONE 'America/New_York')::text AS day_et
             FROM events
@@ -78,7 +78,7 @@ def backfill_neutral_sites(days_back: int = 21, include_tomorrow: bool = True) -
                 if not h_team or not a_team:
                     continue
 
-                ns_flag = bool(comp0.get("neutralSite", False))
+                ns_flag = comp0.get("neutralSite")
                 venue_obj = comp0.get("venue") or {}
                 venue_addr = venue_obj.get("address") or {}
                 venue_name = venue_obj.get("fullName")
@@ -88,21 +88,14 @@ def backfill_neutral_sites(days_back: int = 21, include_tomorrow: bool = True) -
                 matches = [
                     row
                     for row in day_candidates
-                    if (
-                        _team_names_match(matcher, row["home_team"], h_team)
-                        and _team_names_match(matcher, row["away_team"], a_team)
-                    )
-                    or (
-                        _team_names_match(matcher, row["home_team"], a_team)
-                        and _team_names_match(matcher, row["away_team"], h_team)
-                    )
+                    if venue_matches(row, ev.get("date"), h_team, a_team, comp0.get("neutralSite"), matcher)
                 ]
                 for row in matches:
                     _exec(
                         conn,
                         """
                         UPDATE events
-                        SET neutral_site = %s,
+                        SET neutral_site = COALESCE(%s, neutral_site),
                             venue = COALESCE(%s, venue),
                             venue_city = COALESCE(%s, venue_city),
                             venue_state = COALESCE(%s, venue_state),

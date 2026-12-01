@@ -140,7 +140,7 @@ class EventIngestionService:
             "home_uuid": data['home_team_uuid'],
             "away_uuid": data['away_team_uuid'],
             "status": data['status'],
-            "neutral_site": bool(data.get('neutral_site', False)),
+            "neutral_site": data.get('neutral_site'),
             "venue": data.get('venue'),
             "venue_city": data.get('venue_city'),
             "venue_state": data.get('venue_state'),

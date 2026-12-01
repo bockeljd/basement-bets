@@ -304,7 +304,7 @@ class ESPNNCAAClient:
                 (now_et + timedelta(days=1)).strftime("%Y%m%d"),
             ]
 
-        from src.services.injury_service import _team_names_match
+        from src.utils.ncaam_venue import venue_matches
         matcher = TeamMatcher()
         kp = KenPomClient()
         db_events = []
@@ -313,7 +313,7 @@ class ESPNNCAAClient:
             rows = _exec(
                 conn,
                 """
-                SELECT id, home_team, away_team, DATE(start_time AT TIME ZONE 'America/New_York')::text AS day_et
+                SELECT id, home_team, away_team, start_time, DATE(start_time AT TIME ZONE 'America/New_York')::text AS day_et
                 FROM events
                 WHERE league = 'NCAAM'
                   AND DATE(start_time AT TIME ZONE 'America/New_York')::text = ANY(%s)
@@ -345,14 +345,7 @@ class ESPNNCAAClient:
                 matching_db_ids = [
                     row["id"]
                     for row in db_events
-                    if (
-                        _team_names_match(matcher, row["home_team"], h_team)
-                        and _team_names_match(matcher, row["away_team"], a_team)
-                    )
-                    or (
-                        _team_names_match(matcher, row["home_team"], a_team)
-                        and _team_names_match(matcher, row["away_team"], h_team)
-                    )
+                    if venue_matches(row, ev.get("date"), h_team, a_team, comp0.get("neutralSite"), matcher)
                 ]
                 if not matching_db_ids:
                     continue
@@ -360,7 +353,7 @@ class ESPNNCAAClient:
                 matched_events += len(matching_db_ids)
 
                 # Persist ESPN neutralSite + venue metadata onto matching DB events (including action:ncaam:*)
-                ns_flag = bool(comp0.get("neutralSite", False))
+                ns_flag = comp0.get("neutralSite")
                 venue_obj = comp0.get("venue") or {}
                 venue_addr = venue_obj.get("address") or {}
                 venue_name = venue_obj.get("fullName")
@@ -373,7 +366,7 @@ class ESPNNCAAClient:
                                 conn,
                                 """
                                 UPDATE events
-                                SET neutral_site = %s,
+                                SET neutral_site = COALESCE(%s, neutral_site),
                                     venue = COALESCE(%s, venue),
                                     venue_city = COALESCE(%s, venue_city),
                                     venue_state = COALESCE(%s, venue_state),

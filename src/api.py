@@ -2976,7 +2976,7 @@ def _fetch_espn_live_scoreboard_date(yyyymmdd: str) -> list[dict]:
                 "period": status_obj.get("period"),
                 "clock": status_obj.get("displayClock"),
                 "status_detail": status_type.get("shortDetail") or status_type.get("detail") or "",
-                "neutral_site": bool(comp.get("neutralSite", False)),
+                "neutral_site": comp.get("neutralSite"),
                 "venue": venue_obj.get("fullName"),
                 "venue_city": venue_addr.get("city"),
                 "venue_state": venue_addr.get("state"),
