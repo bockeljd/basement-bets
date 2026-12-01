@@ -6,6 +6,7 @@ import {
   dedupeBoardGames,
   explainPickPlainly,
   fetchWithRetry,
+  formatTeamWithRecord,
   getBetTimingGuidance,
   getCloseCallTargetText,
   getConfidenceMeta,
@@ -20,6 +21,7 @@ import {
   mapTopPicksPayload,
   normalizeBoardTeamKey,
   normalizeMovementTag,
+  resolveMatchupRecords,
 } from './todayHelpers';
 
 describe('Today recommendations', () => {
@@ -41,9 +43,11 @@ describe('Today recommendations', () => {
   });
 
   it('labels Smart Risk picks and sharp-line tags in plain language', () => {
-    expect(getConfidenceMeta({ is_smart_risk: true, confidence_0_100: 46 }).tier).toBe('SMART_RISK');
-    expect(normalizeMovementTag('sharp_price_edge').label).toBe('Better Line Than Sharp Books');
-    expect(normalizeMovementTag('smart_risk_high_return').label).toBe('Smart Risk · 0.5u');
+    const conf = getConfidenceMeta({ is_smart_risk: true, confidence_0_100: 46 });
+    expect(conf.tier).toBe('SMART_RISK');
+    expect(conf.label).toBe('Higher risk');
+    expect(normalizeMovementTag('sharp_price_edge').label).toBe('Beats sharp books');
+    expect(normalizeMovementTag('smart_risk_high_return').label).toBe('Higher risk · 0.5u');
   });
 
   it('ranks competitive spreads and 3-of-3 consensus ahead of blowouts', () => {
@@ -755,5 +759,27 @@ describe('Today recommendations', () => {
     expect(isCacheFresh({ at: new Date().toISOString() }, 60000)).toBe(true);
     expect(isCacheFresh({ at: new Date(Date.now() - 120000).toISOString() }, 60000)).toBe(false);
     expect(isCacheFresh(null, 60000)).toBe(false);
+  });
+
+  it('formats team W-L records cleanly and resolves from matchupProfile with team_stats fallback', () => {
+    expect(formatTeamWithRecord('Duke Blue Devils', '7-1')).toBe('Duke Blue Devils (7-1)');
+    expect(formatTeamWithRecord('Champion Christian', null)).toBe('Champion Christian');
+    expect(formatTeamWithRecord('Champion Christian', '')).toBe('Champion Christian');
+    expect(formatTeamWithRecord('Champion Christian', 'N/A')).toBe('Champion Christian');
+    expect(formatTeamWithRecord('', '7-1')).toBe('');
+
+    const fromProf = resolveMatchupRecords(
+      { away_record: '1-5', home_record: '2-4' },
+      { away_kenpom: { record: '4-4' }, home_kenpom: { record: '6-2' } },
+      { team_stats: { away: { record: '3-3' }, home: { record: '5-1' } } }
+    );
+    expect(fromProf).toEqual({ awayRecord: '4-4', homeRecord: '6-2' });
+
+    const fromCtx = resolveMatchupRecords(
+      { away_record: '1-5', home_record: '2-4' },
+      null,
+      { team_stats: { away: { record: '3-3' }, home: { record: '5-1' } } }
+    );
+    expect(fromCtx).toEqual({ awayRecord: '3-3', homeRecord: '5-1' });
   });
 });

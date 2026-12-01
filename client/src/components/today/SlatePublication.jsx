@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import api from '../../api/axios';
 import { loadCache } from '../../utils/httpCache';
-import { fmtOdds, fmtTimeEt, getTodayEtStr } from './todayHelpers';
+import { fmtOdds, fmtTimeEt, formatTeamWithRecord, getTodayEtStr } from './todayHelpers';
 
-export default function SlatePublication({ day, initialData = null }) {
+export default function SlatePublication({ day, initialData = null, matchupProfiles = null }) {
   const [result, setResult] = useState(
     () => (initialData?.day === day ? initialData : null) || loadCache('/api/ncaam/publication-status', { date: day })?.payload || null
   );
@@ -62,13 +62,13 @@ export default function SlatePublication({ day, initialData = null }) {
   const hasLockedPicks = (slate?.picks?.length || 0) > 0;
   const labels = {
     rolling: hasLockedPicks
-      ? `${slate.picks.length} Official Pick${slate.picks.length === 1 ? '' : 's'} Locked · Watching remaining games`
+      ? `${slate.picks.length} pick${slate.picks.length === 1 ? '' : 's'} locked · Still checking later games`
       : hasProvisional
-        ? `${slate.provisional.length} qualifying pick${slate.provisional.length === 1 ? '' : 's'} · Verifying retail lock`
-        : "0 Recommended Bets Right Now · Checking live odds until 30 min before each tip",
+        ? `${slate.provisional.length} pick${slate.provisional.length === 1 ? '' : 's'} ready · Locking soon`
+        : "No picks yet · Checking live odds until 30 min before tip",
     locked: `Locked at ${time}`,
-    stale_odds: "Paused — odds are older than 90 min, refreshing before lock",
-    no_eligible_picks: `Done${time ? ` at ${time}` : ''} · No bets qualified today (all games checked)`,
+    stale_odds: "Refreshing odds before locking picks",
+    no_eligible_picks: `All games checked${time ? ` (${time})` : ''} · No bets today`,
     unpublished: day < getTodayEtStr() ? 'No picks recorded for this day' : 'Waiting for today’s first check',
     locking: 'Locking picks',
     unconfirmed: 'Status not confirmed yet',
@@ -88,20 +88,20 @@ export default function SlatePublication({ day, initialData = null }) {
       }`}
       aria-live="polite"
     >
-      <strong>NCAAM Top 6</strong> · {labels[slate?.status] || 'Checking today’s games'}
+      <strong>Today&apos;s Picks</strong> · {labels[slate?.status] || 'Checking today’s games'}
       {slate?.evaluation && (
         <p className="mt-1 text-xs text-slate-400">
           {linedEvaluated > 0
-            ? `${linedEvaluated} model records evaluated (${actionableCount} ${betWord} · ${slate.evaluation.true_no_bet_games} passed)`
-            : `${slate.evaluation.cached_games} cached model records · ${actionableCount} ${betWord}`}
-          {unlinedGames > 0 && ` · ${unlinedGames} without sportsbook odds`}
+            ? `${linedEvaluated} games checked (${actionableCount} ${betWord} · ${slate.evaluation.true_no_bet_games} passed)`
+            : `${slate.evaluation.cached_games} games checked · ${actionableCount} ${betWord}`}
+          {unlinedGames > 0 && ` · ${unlinedGames} no line yet`}
           {staleGames > 0 && (
             <span className="text-amber-300 font-semibold">
-              { ` · ${staleGames} stale at evaluation` }
+              { ` · ${staleGames} stale at check` }
             </span>
           )}
-          {isStale && <span> · No recent sportsbook prices for upcoming games</span>}
-          {slate.evaluation.latest_computed_at && ` · Model ${fmtTimeEt(slate.evaluation.latest_computed_at)} ET`}
+          {isStale && <span> · Waiting for fresh odds</span>}
+          {slate.evaluation.latest_computed_at && ` · Updated ${fmtTimeEt(slate.evaluation.latest_computed_at)} ET`}
           {slate.evaluation.latest_odds_at && ` · Odds ${fmtTimeEt(slate.evaluation.latest_odds_at)} ET`}
         </p>
       )}
@@ -113,13 +113,18 @@ export default function SlatePublication({ day, initialData = null }) {
       ))}
       {slate?.picks?.length > 0 && (
         <ol className="mt-2 list-decimal pl-5 space-y-0.5 text-xs text-slate-300">
-          {slate.picks.map(p => (
-            <li key={p.rank} value={p.rank}>{p.away_team} @ {p.home_team} · {p.selection}
-              {p.bet_line != null && !String(p.selection).includes(String(p.bet_line)) ? ` · Line ${p.bet_line}` : ''}
-              {p.bet_price != null ? ` (${fmtOdds(p.bet_price)})` : ''}
-              {p.locked_at && ` · Locked ${fmtTimeEt(p.locked_at)} ET`}
-              {p.referees?.officials?.length > 0 && ` · Refs ${p.referees.officials.join(', ')}`}</li>
-          ))}
+          {slate.picks.map((p) => {
+            const prof = matchupProfiles?.[p.event_id];
+            const awayStr = formatTeamWithRecord(p.away_team, prof?.away_kenpom?.record);
+            const homeStr = formatTeamWithRecord(p.home_team, prof?.home_kenpom?.record);
+            return (
+              <li key={p.rank} value={p.rank}>{awayStr} @ {homeStr} · {p.selection}
+                {p.bet_line != null && !String(p.selection).includes(String(p.bet_line)) ? ` · Line ${p.bet_line}` : ''}
+                {p.bet_price != null ? ` (${fmtOdds(p.bet_price)})` : ''}
+                {p.locked_at && ` · Locked ${fmtTimeEt(p.locked_at)} ET`}
+                {p.referees?.officials?.length > 0 && ` · Refs ${p.referees.officials.join(', ')}`}</li>
+            );
+          })}
         </ol>
       )}
     </div>

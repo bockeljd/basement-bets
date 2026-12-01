@@ -16,6 +16,8 @@ import {
   getRecEv,
   normalizeMovementTag,
   safeReasonText,
+  formatTeamWithRecord,
+  resolveMatchupRecords,
 } from './todayHelpers';
 
 const TONE_BADGES = {
@@ -32,6 +34,7 @@ const TodayCloseCallCard = ({
   lean,
   meta = null,
   ctx = null,
+  matchupProfile = null,
   onOpenDetails,
   onAddBet,
 }) => {
@@ -85,7 +88,10 @@ const TodayCloseCallCard = ({
   const convTotal = lean?.conviction_sources_total ?? ctx?.conviction_sources_total;
   const sourceCount = visualData?.sources?.length || 0;
   const bookName = lean?.book || 'Consensus';
-  const matchupLabel = `${game?.away_team || 'Away'} ${game?.neutral_site ? 'vs' : '@'} ${game?.home_team || 'Home'}`;
+  const { awayRecord, homeRecord } = resolveMatchupRecords(game, matchupProfile, ctx);
+  const awayLabel = formatTeamWithRecord(game?.away_team || 'Away', awayRecord);
+  const homeLabel = formatTeamWithRecord(game?.home_team || 'Home', homeRecord);
+  const matchupLabel = `${awayLabel} ${game?.neutral_site ? 'vs' : '@'} ${homeLabel}`;
 
   const summaryMetaParts = [
     sourceCount > 0 ? `${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : null,
@@ -144,7 +150,7 @@ const TodayCloseCallCard = ({
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${conf.dotCls}`} aria-hidden="true" />
               <span>
-                {conf.label} confidence
+                {conf.tier === 'SMART_RISK' ? conf.label : `${conf.label} confidence`}
               </span>
             </span>
           )}
@@ -219,7 +225,7 @@ const TodayCloseCallCard = ({
               {fairDisplay}
             </div>
             <div className="text-[11px] text-indigo-300 leading-snug">
-              {edgePts != null && Number.isFinite(edgePts) ? `${Math.abs(edgePts).toFixed(1)} pt gap` : 'Model fair'}
+              {edgePts != null && Number.isFinite(edgePts) ? `${Math.abs(edgePts).toFixed(1)} pt gap` : 'Fair line'}
             </div>
           </div>
 
@@ -231,7 +237,7 @@ const TodayCloseCallCard = ({
               {winProb != null ? fmtPct(winProb, 1) : '—'}
             </div>
             <div className="text-[11px] text-slate-400 leading-snug">
-              {evPct != null ? `${fmtSigned(evPct, 1)}% edge` : 'Near gate'}
+              {evPct != null ? `${fmtSigned(evPct, 1)}% edge` : 'Just shy'}
             </div>
           </div>
 
@@ -264,7 +270,7 @@ const TodayCloseCallCard = ({
         {hasBreakdown && (
           <details className="today-card-details text-xs text-slate-400">
             <summary className="text-[11px] font-semibold text-slate-300 hover:text-white transition-colors py-1">
-              <span>Why it missed &amp; model view</span>
+              <span>Why it missed</span>
               {summaryMetaParts.length > 0 && (
                 <span className="ml-auto font-normal text-slate-500">{summaryMetaParts.join(' · ')}</span>
               )}

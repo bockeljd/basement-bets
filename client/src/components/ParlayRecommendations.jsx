@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import api from '../api/axios';
 import { loadCache } from '../utils/httpCache';
 import { Zap, Target, Home, TrendingUp, Percent, RefreshCw, PlusCircle, Lock, Clock, Eye } from 'lucide-react';
-import { getRecommendedBetSize, getOutcomeOutlineClasses, getParlayTimingGuidance } from './today/todayHelpers';
+import { formatTeamWithRecord, getRecommendedBetSize, getOutcomeOutlineClasses, getParlayTimingGuidance } from './today/todayHelpers';
 
 const fmtPct = (x) => {
   const n = Number(x);
@@ -47,7 +47,7 @@ const PARLAY_TIMING_STYLE = {
   },
 };
 
-function ComboCard({ c, color = 'amber', bankroll = null, onAddBet = null }) {
+function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null, onAddBet = null }) {
   const legs = c?.legs || [];
   const ac = ACCENT[color] || ACCENT.amber;
   const sizeInfo = getRecommendedBetSize(
@@ -133,6 +133,12 @@ function ComboCard({ c, color = 'amber', bankroll = null, onAddBet = null }) {
           const legAct = !legSurface.outcome && leg?.bet_timing?.action ? String(leg.bet_timing.action).toUpperCase() : '';
           const legTimingUi = legAct ? PARLAY_TIMING_STYLE[legAct] : null;
 
+          const legProf = matchupProfiles?.[leg.event_id];
+          const legMatchupDisplay =
+            leg.away_team && leg.home_team
+              ? `${formatTeamWithRecord(leg.away_team, legProf?.away_kenpom?.record)} @ ${formatTeamWithRecord(leg.home_team, legProf?.home_kenpom?.record)}`
+              : leg.matchup;
+
           return (
             <div
               key={li}
@@ -141,7 +147,7 @@ function ComboCard({ c, color = 'amber', bankroll = null, onAddBet = null }) {
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[10px] text-slate-500 font-bold uppercase">{fmtTime(leg.start_time)}</span>
-                  <span className="text-xs text-slate-400 font-medium break-words">{leg.matchup}</span>
+                  <span className="text-xs text-slate-400 font-medium break-words">{legMatchupDisplay}</span>
                   {leg.home_spread != null && (
                     <span className="text-[9px] font-mono font-bold text-sky-300 bg-sky-500/10 border border-sky-400/25 px-1.5 py-0.5 rounded-full">
                       Home Spread {Number(leg.home_spread) > 0 ? `+${Number(leg.home_spread).toFixed(1)}` : Number(leg.home_spread).toFixed(1)}
@@ -149,17 +155,17 @@ function ComboCard({ c, color = 'amber', bankroll = null, onAddBet = null }) {
                   )}
                   {(leg.is_sweet_spot_7pt || (color === 'orange' && leg.is_home_pick)) && (
                     <span className="text-[9px] font-bold text-orange-300 bg-orange-400/10 border border-orange-400/25 px-1.5 py-0.5 rounded-full uppercase tracking-wider">
-                      {leg.is_sweet_spot_7pt ? 'Sweet-Spot ~7pt Home Fav' : 'Home Favorite'}
+                      {leg.is_sweet_spot_7pt ? 'Strong home favorite' : 'Home Favorite'}
                     </span>
                   )}
                   {(leg.is_smart_risk || String(leg.risk_tier || '').toUpperCase() === 'SMART_RISK') && (
                     <span className="text-[9px] font-bold text-indigo-200 bg-indigo-500/15 border border-indigo-400/35 px-1.5 py-0.5 rounded-full uppercase tracking-wider">
-                      Smart Risk
+                      Higher risk
                     </span>
                   )}
                   {leg.is_value_underdog && (
                     <span className="text-[9px] font-bold text-emerald-200 bg-emerald-500/15 border border-emerald-400/35 px-1.5 py-0.5 rounded-full uppercase tracking-wider">
-                      Value Dog
+                      Value underdog
                     </span>
                   )}
                 </div>
@@ -230,7 +236,7 @@ function ComboCard({ c, color = 'amber', bankroll = null, onAddBet = null }) {
   );
 }
 
-function ParlayColumn({ title, icon: Icon, color, combos, loading, bankroll = null, onAddBet = null }) {
+function ParlayColumn({ title, icon: Icon, color, combos, loading, bankroll = null, matchupProfiles = null, onAddBet = null }) {
   const ac = ACCENT[color] || ACCENT.amber;
   return (
     <div className="flex flex-col gap-3">
@@ -247,13 +253,13 @@ function ParlayColumn({ title, icon: Icon, color, combos, loading, bankroll = nu
           No matching parlays right now
         </div>
       ) : (
-        combos.map((c, i) => <ComboCard key={i} c={c} color={color} bankroll={bankroll} onAddBet={onAddBet} />)
+        combos.map((c, i) => <ComboCard key={i} c={c} color={color} bankroll={bankroll} matchupProfiles={matchupProfiles} onAddBet={onAddBet} />)
       )}
     </div>
   );
 }
 
-export default function ParlayRecommendations({ date, onSelectDate, bankroll = null, onAddBet = null }) {
+export default function ParlayRecommendations({ date, onSelectDate, bankroll = null, matchupProfiles = null, onAddBet = null }) {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(null);
   const [allData, setAllData] = useState(null);
@@ -469,7 +475,7 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
                     Pinned daily pick graded in Model Performance · Combined odds calculated from leg prices
                   </span>
                 </div>
-                <ComboCard c={officialParlay} color="amber" bankroll={bankroll} onAddBet={onAddBet} />
+                <ComboCard c={officialParlay} color="amber" bankroll={bankroll} matchupProfiles={matchupProfiles} onAddBet={onAddBet} />
               </section>
             );
           })()}
@@ -487,6 +493,7 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
               combos={highConf}
               loading={loading}
               bankroll={bankroll}
+              matchupProfiles={matchupProfiles}
               onAddBet={onAddBet}
             />
             <ParlayColumn
@@ -496,6 +503,7 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
               combos={valuePick}
               loading={loading}
               bankroll={bankroll}
+              matchupProfiles={matchupProfiles}
               onAddBet={onAddBet}
             />
             <ParlayColumn
@@ -505,6 +513,7 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
               combos={homeFav}
               loading={loading}
               bankroll={bankroll}
+              matchupProfiles={matchupProfiles}
               onAddBet={onAddBet}
             />
             </div>
@@ -525,7 +534,7 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
               </div>
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 {threeLeg.map((c, i) => (
-                  <ComboCard key={`3leg-${i}`} c={c} color="purple" bankroll={bankroll} onAddBet={onAddBet} />
+                  <ComboCard key={`3leg-${i}`} c={c} color="purple" bankroll={bankroll} matchupProfiles={matchupProfiles} onAddBet={onAddBet} />
                 ))}
               </div>
             </section>

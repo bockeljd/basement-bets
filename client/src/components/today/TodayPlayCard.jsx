@@ -29,6 +29,8 @@ import {
   getRecommendedBetSize,
   getBetTimingGuidance,
   getOutcomeOutlineClasses,
+  formatTeamWithRecord,
+  resolveMatchupRecords,
 } from './todayHelpers';
 
 const TONE_BADGES = {
@@ -63,6 +65,7 @@ const TodayPlayCard = ({
   lockedAt = null,
   liveQuote = null,
   context = null,
+  matchupProfile = null,
   analyzedAt = null,
   bankroll = null,
   onOpenDetails,
@@ -118,7 +121,10 @@ const TodayPlayCard = ({
       : liveInfo.gameTrendText;
 
   const pickLabel = rec?.selection || rec?.pick || game?.home_team || 'Pick';
-  const matchupLabel = `${game?.away_team || 'Away'} ${game?.neutral_site ? 'vs' : '@'} ${game?.home_team || 'Home'}`;
+  const { awayRecord, homeRecord } = resolveMatchupRecords(game, matchupProfile, context);
+  const awayLabel = formatTeamWithRecord(game?.away_team || 'Away', awayRecord);
+  const homeLabel = formatTeamWithRecord(game?.home_team || 'Home', homeRecord);
+  const matchupLabel = `${awayLabel} ${game?.neutral_site ? 'vs' : '@'} ${homeLabel}`;
 
   const isMoneyline = betType === 'ML' || betType === 'MONEYLINE' || betType === 'H2H';
   const isSpreadType = betType === 'SPREAD' || betType === 'SPREAD_1H';
@@ -216,7 +222,7 @@ const TodayPlayCard = ({
               className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 text-emerald-200 text-[11px] font-bold"
             >
               <Lock size={11} aria-hidden="true" />
-              <span>Official · Locked</span>
+              <span>Locked</span>
             </span>
           ) : timing && timingUi ? (
             <span
@@ -249,13 +255,13 @@ const TodayPlayCard = ({
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${conf.dotCls}`} aria-hidden="true" />
               <span>
-                {conf.label} confidence
+                {conf.tier === 'SMART_RISK' ? conf.label : `${conf.label} confidence`}
               </span>
             </span>
             {!isLocked && !liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-slate-400">Provisional</span>
+                <span className="text-slate-400">Not locked yet</span>
               </>
             )}
           </div>
@@ -292,12 +298,12 @@ const TodayPlayCard = ({
               )}
               <span>
                 {effLiveQuote.status === 'MOVED_PAST'
-                  ? `Line moved to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book} — official pick graded at ${lockedLineDisplay || fmtOdds(rec?.price)}; wait or pass if you missed it.`
+                  ? `Line moved to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book} — skip if you missed ${lockedLineDisplay || fmtOdds(rec?.price)}`
                   : effLiveQuote.status === 'MOVED_SLIGHT'
                     ? `Moved slightly to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book}`
                     : effLiveQuote.status === 'BETTER'
-                      ? `Better price now: ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book}`
-                      : `Still available at ${effLiveQuote.book} (${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)})`}
+                      ? `Better line now: ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book}`
+                      : `Still at ${effLiveQuote.book} (${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)})`}
               </span>
             </div>
           )}
@@ -396,7 +402,7 @@ const TodayPlayCard = ({
               {fairDisplay}
             </div>
             <div className="text-[11px] text-emerald-400/90 leading-snug">
-              {rec?.edge_points != null ? `+${Math.abs(Number(rec.edge_points)).toFixed(1)} pt edge` : 'Model fair'}
+              {rec?.edge_points != null ? `+${Math.abs(Number(rec.edge_points)).toFixed(1)} pt edge` : 'Fair line'}
             </div>
           </div>
 
@@ -463,7 +469,7 @@ const TodayPlayCard = ({
         {hasBreakdown && (
           <details className="today-card-details text-xs text-slate-400">
             <summary className="text-[11px] font-semibold text-slate-300 hover:text-white transition-colors py-1">
-              <span>Model breakdown &amp; timing</span>
+              <span>Why this pick</span>
               {summaryMetaParts.length > 0 && (
                 <span className="ml-auto font-normal text-slate-500">{summaryMetaParts.join(' · ')}</span>
               )}

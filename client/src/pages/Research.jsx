@@ -1419,7 +1419,13 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       {/* Active Tab Panel */}
       {activeSubTab === 'top_plays' && (
         <section role="tabpanel" aria-labelledby="today-tab-top_plays" className="space-y-5">
-          {leagueFilter === 'NCAAM' && <SlatePublication day={selectedDate} initialData={publicationStatus} />}
+          {leagueFilter === 'NCAAM' && (
+            <SlatePublication
+              day={selectedDate}
+              initialData={publicationStatus}
+              matchupProfiles={matchupProfiles}
+            />
+          )}
           {(scopedTopPlays.length > 1 || actionablePlays.length > top6SlatePlays.length) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               {scopedTopPlays.length > 1 ? (
@@ -1478,11 +1484,11 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           ) : filteredTopPlays.length === 0 ? (
             <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center space-y-3">
               <h3 className="text-base font-bold text-slate-200">
-                {actionablePlays.length ? 'No Bets Match This Filter' : 'No bets qualified in the latest evaluation'}
+                {actionablePlays.length ? 'No Bets Match This Filter' : 'No bets right now'}
               </h3>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
                 {actionablePlays.length ? 'Switch back to All bets or browse All Games.' :
-                  'Open All Games to see the recorded reason for each pass.'}
+                  'Check All Games to see why each game was passed.'}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 {pickTypeFilter !== 'all' && (
@@ -1537,6 +1543,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                   analyzedAt={leagueFilter === 'NCAAM' ? item.analyzedAt : null}
                   context={item.context}
                   bankroll={bankroll}
+                  matchupProfile={matchupProfiles[item.game?.id || item.id] || null}
                   onOpenDetails={handleOpenGameDetails}
                   onAddBet={onAddBet}
                 />
@@ -1551,14 +1558,14 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 id="close-calls-heading" className="text-sm font-bold text-indigo-200 tracking-tight">
-                      Close Calls (Almost Official Bets)
+                      Close Calls
                     </h3>
                     <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/30 text-[11px] font-mono font-bold text-indigo-200">
                       {closestLeans.length}
                     </span>
                   </div>
                   <p className="text-xs text-slate-400">
-                    Games where our line differs from the sportsbook, just shy of an official bet. Pass unless odds move to the target.
+                    Just missed the cut. Skip unless the line moves to the target below.
                   </p>
                 </div>
                 <button
@@ -1578,6 +1585,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                     lean={lean}
                     meta={meta}
                     ctx={ctx}
+                    matchupProfile={matchupProfiles[game?.id || id] || null}
                     onOpenDetails={handleOpenGameDetails}
                     onAddBet={onAddBet}
                   />
@@ -1613,6 +1621,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               date={selectedDate}
               onSelectDate={setSelectedDate}
               bankroll={bankroll}
+              matchupProfiles={matchupProfiles}
               onAddBet={onAddBet}
             />
           </Suspense>

@@ -194,19 +194,31 @@ export const dedupeBoardGames = (games) => {
   return order.map((k) => bestByKey.get(k));
 };
 
+export const formatTeamWithRecord = (teamName, record) => {
+  const name = String(teamName || '').trim();
+  if (!name) return '';
+  const rec = String(record || '').trim();
+  return /^\d+-\d+$/.test(rec) ? `${name} (${rec})` : name;
+};
+
+export const resolveMatchupRecords = (game, matchupProfile = null, context = null) => ({
+  awayRecord: matchupProfile?.away_kenpom?.record || context?.team_stats?.away?.record || game?.away_record || null,
+  homeRecord: matchupProfile?.home_kenpom?.record || context?.team_stats?.home?.record || game?.home_record || null,
+});
+
 export const normalizeMovementTag = (tag) => {
   const t = String(tag || '').toLowerCase();
-  if (t === 'top_down_spread_edge') return { label: 'Market Line Edge', tone: 'emerald' };
-  if (t === 'rlm_confirmed') return { label: 'Pro Money Line Move', tone: 'emerald' };
-  if (t === 'sharp_backing') return { label: 'Big Money Backing', tone: 'emerald' };
-  if (t === 'sharp_price_edge') return { label: 'Better Line Than Sharp Books', tone: 'emerald' };
-  if (t === 'lagging_book_edge') return { label: 'Better Line vs. Market', tone: 'emerald' };
-  if (t === 'smart_risk_high_return') return { label: 'Smart Risk · 0.5u', tone: 'indigo' };
+  if (t === 'top_down_spread_edge') return { label: 'Better line than market', tone: 'emerald' };
+  if (t === 'rlm_confirmed') return { label: 'Line moving our way', tone: 'emerald' };
+  if (t === 'sharp_backing') return { label: 'Pro money backing', tone: 'emerald' };
+  if (t === 'sharp_price_edge') return { label: 'Beats sharp books', tone: 'emerald' };
+  if (t === 'lagging_book_edge') return { label: 'Better line than market', tone: 'emerald' };
+  if (t === 'smart_risk_high_return') return { label: 'Higher risk · 0.5u', tone: 'indigo' };
   if (t === 'first_half_market') return { label: '1st Half Line', tone: 'blue' };
   if (t === 'injury_line_adjusted') return { label: 'Injury Priced In', tone: 'amber' };
-  if (t === 'contra_sharp_money') return { label: 'Against Big Money', tone: 'rose' };
-  if (t === 'contra_sharp_line') return { label: 'Behind Sharp Books', tone: 'rose' };
-  if (t.startsWith('reverse_steam=')) return { label: 'Market Steamed Opposite', tone: 'rose' };
+  if (t === 'contra_sharp_money') return { label: 'Against pro money', tone: 'rose' };
+  if (t === 'contra_sharp_line') return { label: 'Behind sharp books', tone: 'rose' };
+  if (t.startsWith('reverse_steam=')) return { label: 'Line moving against us', tone: 'rose' };
   if (t === 'steam_warning') return { label: 'Line Moving Fast', tone: 'amber' };
   return { label: String(tag || '').replace(/_/g, ' '), tone: 'slate' };
 };
@@ -418,7 +430,7 @@ export const getConfidenceMeta = (rec) => {
   if (isSmartRisk) {
     return {
       tier: 'SMART_RISK',
-      label: 'Smart Risk',
+      label: 'Higher risk',
       score,
       sortScore: Math.max(score ?? 52, 52),
       badgeCls: 'bg-indigo-500/15 text-indigo-200 border-indigo-400/40',
@@ -1981,9 +1993,9 @@ export const getModelSignalData = (rec, context, debugInfo, game) => {
         const totLine = Math.abs(spotLine);
         const isUnder = /\bUNDER\b/i.test(String(rec?.side || rec?.selection || rec?.pick || ''));
         if (totLine >= 140 && totLine < 152) {
-          pills.push({ id: 'spot-zone', tone: 'emerald', label: 'Mid-Total Sweet Spot' });
+          pills.push({ id: 'spot-zone', tone: 'emerald', label: 'Mid-range total' });
         } else if (totLine >= 152 && isUnder) {
-          pills.push({ id: 'spot-zone', tone: 'emerald', label: '152+ Under Value' });
+          pills.push({ id: 'spot-zone', tone: 'emerald', label: 'High-total under' });
         }
       } else if (betType === 'SPREAD') {
         const sideHint = String(rec?.side || '').trim().toLowerCase();
@@ -1998,11 +2010,11 @@ export const getModelSignalData = (rec, context, debugInfo, game) => {
           else if (hLow && selLow.startsWith(hLow)) isAway = false;
         }
         if (spotLine > 0 && isAway === true) {
-          pills.push({ id: 'spot-role', tone: 'emerald', label: 'Road Dog Sweet Spot' });
+          pills.push({ id: 'spot-role', tone: 'emerald', label: 'Road underdog' });
         } else if (spotLine > 0 && isAway === false) {
-          pills.push({ id: 'spot-role', tone: 'emerald', label: 'Home Dog Value' });
+          pills.push({ id: 'spot-role', tone: 'emerald', label: 'Home underdog' });
         } else if (spotLine < 0 && isAway === true) {
-          pills.push({ id: 'spot-role', tone: 'amber', label: 'Road Fav (High Bar)' });
+          pills.push({ id: 'spot-role', tone: 'amber', label: 'Road favorite' });
         }
       }
     }
@@ -2026,7 +2038,7 @@ export const getModelSignalData = (rec, context, debugInfo, game) => {
     pills.push({
       id: 'blowout',
       tone: 'amber',
-      label: 'High Blowout Risk',
+      label: 'Blowout risk',
     });
   }
   if (isTotalBet && totalMove) {
@@ -2137,13 +2149,13 @@ const TIMING_ACTION_META = {
     tone: 'emerald',
   },
   WAIT_LINEUPS: {
-    label: 'Wait · Check Lineups',
-    short_label: 'Wait Lineups',
+    label: 'Wait for lineups',
+    short_label: 'Wait',
     tone: 'amber',
   },
   MONITOR: {
-    label: 'Monitor · May Improve',
-    short_label: 'Monitor',
+    label: 'Watch line',
+    short_label: 'Watch',
     tone: 'blue',
   },
 };
