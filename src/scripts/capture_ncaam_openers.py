@@ -20,7 +20,7 @@ def capture():
         games = _exec(conn, SLATE_CTE + """SELECT id,home_team,away_team,start_time,neutral_site
             FROM dedup_events WHERE start_time>clock_timestamp()
             AND NOT EXISTS (SELECT 1 FROM ncaam_independent_openers o WHERE o.event_id=id)""",
-                      (today, today + timedelta(days=2))).fetchall()
+                      (today, today + timedelta(days=7))).fetchall()
         ratings = _exec(conn, """SELECT DISTINCT ON(team_text) team_text,date,adj_off,adj_def,adj_tempo
             FROM bt_team_metrics_daily WHERE date >= %s AND date < %s
             ORDER BY team_text,date DESC,id DESC""", (season_start_date_for_game(today.isoformat()), today.isoformat())).fetchall()

@@ -16,6 +16,8 @@ import {
   getOutcomeOutlineClasses,
 } from './todayHelpers';
 
+import { SpreadLean, useSpreadLeans } from './SpreadLean';
+
 const TABLE_TIMING_STYLES = {
   BET_NOW: {
     badgeCls: 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200',
@@ -49,6 +51,7 @@ const SortHeaderButton = ({ label, column, sortConfig, onSort, align = 'left' })
 };
 
 const TodayFullBoardTable = ({
+  day,
   edges = [],
   leagueFilter = 'NCAAM',
   rowTopPicks = {},
@@ -59,6 +62,7 @@ const TodayFullBoardTable = ({
   onOpenDetails,
   onAddBet,
 }) => {
+  const leans = useSpreadLeans(leagueFilter === 'NCAAM' ? day : null, filterSignal, edges);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'all'); // all | picks | live | nobet | final
   const [sortConfig, setSortConfig] = useState({ key: 'edge', direction: 'desc' });
@@ -407,6 +411,7 @@ const TodayFullBoardTable = ({
                           ) : null}
                         </div>
                       </button>
+                      {leagueFilter === 'NCAAM' && <SpreadLean game={game} rows={leans.byGame[game.id]} status={leans.status} />}
                     </th>
 
                     <td data-label="Lines" className="py-2.5 px-2 font-mono text-slate-300">

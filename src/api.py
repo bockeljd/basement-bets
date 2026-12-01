@@ -5104,7 +5104,21 @@ def ncaam_spread_disagreements(date: Optional[str] = None):
     with get_db_connection() as conn:
         result["official_agreement"] = agreement_report(conn, _NCAAM_SLATES, date)
         result["spread_study"] = study_report(conn, date)
+        from src.services.ncaam_spread_leans import report as lean_report
+        result["lean_performance"] = lean_report(conn)
     return result
+
+
+@app.get("/api/ncaam/spread-leans")
+def ncaam_spread_leans(date: str):
+    from src.services.ncaam_spread_leans import report
+    from src.database import get_db_connection
+    try:
+        day = datetime.strptime(date, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Expected YYYY-MM-DD")
+    with get_db_connection() as conn:
+        return report(conn, day)
 
 
 @app.get("/api/ncaam/independent-openers")

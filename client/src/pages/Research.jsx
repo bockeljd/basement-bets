@@ -1604,6 +1604,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         <section role="tabpanel" aria-labelledby="today-tab-board">
           <Suspense fallback={<div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">Loading all games...</div>}>
             <TodayFullBoardTable
+              day={selectedDate}
               edges={edges}
               leagueFilter={leagueFilter}
               rowTopPicks={rowTopPicks}

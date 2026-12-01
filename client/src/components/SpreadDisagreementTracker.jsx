@@ -93,6 +93,11 @@ export default function SpreadDisagreementTracker({ refreshedAt }) {
     {failed && <p role="alert">Couldn’t refresh the spread tracker. <button className="underline" onClick={() => setAttempt(n => n + 1)}>Retry</button></p>}
     {!failed && !data && <p role="status">Loading spread tickets…</p>}
     {data && <>
+      <h3 className="text-lg font-semibold">Full-board spread leans</h3>
+      <p className="text-sm text-slate-300">One paper unit per game, book, model and release at the first paired quote. A lean exceeds the book’s no-vig probability. Estimated value also clears break-even at the offered price.</p>
+      {data.lean_performance?.length ? <Table title="Full-board spread lean results" headings={['Release','Book','Model','Verdict','W–L–P','Pending','Units','ROI']}>
+        {data.lean_performance.map(s => <tr key={[s.version,s.book,s.model,s.category].join('|')}><td>{s.version}</td><td>{s.book}</td><td>{s.model === 'basement' ? 'Basement Line' : 'v3'}</td><td>{s.category}</td><td>{s.wins}–{s.losses}–{s.pushes}</td><td>{s.pending}</td><td>{signed(s.profit,2)}</td><td>{pct(s.roi)}</td></tr>)}
+      </Table> : <p className="text-sm text-slate-400">No paired lean observations recorded yet.</p>}
       {data.official_agreement && <OfficialAgreement report={data.official_agreement} />}
       {data.spread_study && <SpreadStudy study={data.spread_study} />}
       <h3 className="text-lg font-semibold">Paper spread disagreements</h3>
