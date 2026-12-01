@@ -920,7 +920,7 @@ def test_blowout_spread_sigma_scaling_projected_score_and_rec_normalization(monk
 def test_calibrated_version_line_sync_and_adjustments_context(monkeypatch):
     from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
 
-    assert NCAAMMarketFirstModelV2.VERSION == "3.0.3-dk-fd"
+    assert NCAAMMarketFirstModelV2.VERSION == "3.0.4-dk-fd"
     model = NCAAMMarketFirstModelV2()
     monkeypatch.setattr(model, "_get_council_verdict", lambda eid: None)
     ev_ctx = {
@@ -2662,3 +2662,18 @@ def test_calibrated_top6_quality_score_and_smart_risk_gate(monkeypatch):
 
 
 
+
+
+def test_latest_injury_report_counts_once_per_player_and_team():
+    svc = InjuryService()
+    rows = [
+        {'team': 'Miami (FL)', 'player': 'Caleb Gaskins', 'status': 'Out'},
+        {'team': 'Alabama', 'player': 'Caleb Gaskins', 'status': 'Available'},
+        {'team': 'Miami (FL)', 'player': 'Caleb Gaskins', 'status': 'Questionable'},
+        {'team': 'Miami (FL)', 'player': 'Caleb Gaskins', 'status': 'Out'},
+    ]
+    actual = svc.evaluate_injuries(rows, 'Miami (FL)', 'Alabama')
+    assert actual == svc.evaluate_injuries(rows[:2], 'Miami (FL)', 'Alabama')
+    assert actual['home_out_count'] == 1
+    assert actual['sigma_mult'] == 1.04
+    assert len(actual['injuries']) == 2

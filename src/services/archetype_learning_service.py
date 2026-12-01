@@ -589,6 +589,7 @@ def rebuild_adaptive_model_learning(
     JOIN events e ON m.event_id = e.id
     LEFT JOIN game_results gr ON gr.event_id = e.id AND COALESCE(gr.final, FALSE) = TRUE
     WHERE UPPER(COALESCE(e.league, 'NCAAM')) = :league
+      AND m.analyzed_at <= e.start_time - INTERVAL '30 minutes'
       AND m.analyzed_at >= NOW() - INTERVAL :days
       AND COALESCE(e.start_time, m.analyzed_at) >= :season_start
       AND UPPER(COALESCE(m.outcome, '')) IN ('WON', 'WIN', 'W', 'LOST', 'LOSS', 'L', 'PUSH', 'P')
@@ -605,6 +606,7 @@ def rebuild_adaptive_model_learning(
     JOIN game_results gr ON gr.event_id = e.id AND COALESCE(gr.final, FALSE) = TRUE
     WHERE UPPER(COALESCE(d.league, e.league, 'NCAAM')) = :league
       AND d.context_json IS NOT NULL
+      AND d.computed_at <= e.start_time - INTERVAL '30 minutes'
       AND d.computed_at >= NOW() - INTERVAL :days
       AND COALESCE(e.start_time, d.computed_at) >= :season_start
       AND gr.home_score IS NOT NULL

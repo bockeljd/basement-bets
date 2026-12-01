@@ -3794,8 +3794,7 @@ def get_latest_action_injuries(event_id: str) -> list:
                 SELECT player_name, team_id, status, description, reported_at, source_url
                 FROM action_injuries
                 WHERE event_id = %s
-                ORDER BY reported_at DESC NULLS LAST
-                LIMIT 25
+                ORDER BY reported_at DESC NULLS LAST, id DESC
                 """,
                 (event_id,),
             ).fetchall()

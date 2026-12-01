@@ -305,6 +305,9 @@ class InjuryService:
         impact_players: List[Dict[str, Any]] = []
         cleaned: List[Dict[str, Any]] = []
 
+        # Stored reports are newest first. A later status replaces the earlier
+        # report for that player before counts, uncertainty, or points are updated.
+        seen_players = set()
         for item in injuries or []:
             player = item.get("player_name") or item.get("player")
             status = item.get("status") or "Questionable"
@@ -317,6 +320,13 @@ class InjuryService:
                 side = "home"
             elif _team_names_match(self.matcher, team_ref, away_team):
                 side = "away"
+
+            player_key = self._norm_player(player)
+            identity = (side or team_ref, player_key)
+            if player_key:
+                if identity in seen_players:
+                    continue
+                seen_players.add(identity)
 
             sev_weight = 0.0
             if sev == "OUT":

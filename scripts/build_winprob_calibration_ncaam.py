@@ -218,6 +218,7 @@ def _fetch_obs_for_window(
         season_clause = "AND COALESCE(e.start_time, m.analyzed_at) >= :season_start"
         params["season_start"] = f"{str(season_start)[:10]}T00:00:00+00:00"
 
+    lock_clause = "AND m.analyzed_at <= e.start_time - INTERVAL '30 minutes'" if lg == "NCAAM" else ""
     q = f"""
     SELECT m.win_prob, m.outcome, COALESCE(m.bet_price, m.price) AS price
     FROM model_predictions m
@@ -226,6 +227,7 @@ def _fetch_obs_for_window(
       AND m.analyzed_at < e.start_time AND e.start_time < :cutoff
       AND UPPER(COALESCE(e.league, 'NCAAM')) = :league
       {season_clause}
+      {lock_clause}
       AND m.win_prob IS NOT NULL
       AND m.outcome IS NOT NULL
       AND UPPER(COALESCE(m.pick, '')) NOT IN ('', 'NONE', 'NO BET', 'PASS')
@@ -273,7 +275,7 @@ def evaluate_ncaam_candidates(days, cutoff, season_start, min_obs):
             JOIN events e ON e.id=i.event_id
             JOIN model_predictions m ON m.id=i.prediction_id
             WHERE s.id='NCAAM:'||s.date_et||':cached' AND s.league='NCAAM'
-              AND i.rank BETWEEN 1 AND 6 AND i.created_at < e.start_time AND (to_jsonb(i)->'snapshot'->>'locks_at')::timestamptz <= e.start_time - interval '30 minutes'
+              AND i.rank BETWEEN 1 AND 6 AND i.created_at <= e.start_time - interval '30 minutes' AND (to_jsonb(i)->'snapshot'->>'locks_at')::timestamptz <= e.start_time - interval '30 minutes'
               AND s.created_at >= %s AND s.date_et >= %s AND e.start_time < %s
               AND to_jsonb(i)->'snapshot'->>'model_version'=%s
             ORDER BY i.event_id,i.market_type,s.created_at,i.rank,i.prediction_id
