@@ -30,6 +30,7 @@ import {
   Cell,
 } from 'recharts';
 import ModelPerformanceAnalytics from '../components/ModelPerformanceAnalytics';
+import SpreadDisagreementTracker from '../components/SpreadDisagreementTracker';
 import ParlayPerformanceSection from '../components/ParlayPerformanceSection';
 import {
   normalizeOutcome,
@@ -173,7 +174,7 @@ export default function Picks({ onAddBet }) {
   const [activeSubView, setActiveSubView] = useState('overview'); // overview | diagnostics | ledger
   const selectSection = (section) => {
     setActiveSection(section);
-    if (section === 'parlays') setSelectedSport('NCAAM');
+    if (section === 'parlays' || section === 'disagreements') setSelectedSport('NCAAM');
     if (section === 'smart') setHistoryScope('all');
     if (section === 'core') setHistoryScope('top6');
     setActiveSubView('overview');
@@ -1165,6 +1166,7 @@ export default function Picks({ onAddBet }) {
             { id: 'core', label: 'Core Picks', stats: sectionSummaries.core },
             { id: 'smart', label: 'Smart Risk', stats: sectionSummaries.smart },
             { id: 'parlays', label: 'Official Parlays', stats: sectionSummaries.parlays, isParlay: true },
+            { id: 'disagreements', label: 'Basement Line vs v3' },
           ].map((tab, idx, arr) => {
             const active = activeSection === tab.id;
             const st = tab.stats;
@@ -1224,7 +1226,7 @@ export default function Picks({ onAddBet }) {
       </div>
 
       {/* Unified Visual Filter Toolbar (only 1 dropdown: Season) */}
-      <search aria-label="Filter model performance" className="ui-card p-4 sm:p-5 space-y-4">
+      {activeSection !== 'disagreements' && <search aria-label="Filter model performance" className="ui-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           {/* Sport Pills */}
           {activeSection !== 'parlays' && (<div className="space-y-1.5 min-w-0">
@@ -1463,7 +1465,7 @@ export default function Picks({ onAddBet }) {
             </button>
           )}
         </div>
-      </search>
+      </search>}
 
       <div
         id="perf-focus-panel"
@@ -1471,8 +1473,9 @@ export default function Picks({ onAddBet }) {
         aria-labelledby={`perf-focus-tab-${activeSection}`}
         className="space-y-10"
       >
+        {activeSection === 'disagreements' && <SpreadDisagreementTracker refreshedAt={lastRefreshedAt} />}
         {/* GROUP 1: CORE MODEL DATA & INSIGHTS */}
-        {activeSection !== 'parlays' && (
+        {['core','smart'].includes(activeSection) && (
           <section aria-labelledby="core-group-heading" className="space-y-6">
             <div
               className={`rounded-2xl border px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
