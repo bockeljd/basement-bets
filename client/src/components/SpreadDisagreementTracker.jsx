@@ -21,6 +21,28 @@ function Table({ title, headings, children }) {
   </div>;
 }
 
+function OfficialAgreement({ report }) {
+  const { groups, excluded, tickets } = report;
+  return <section className="space-y-3">
+    <h3 className="text-lg font-semibold">Official v3 spreads at lock</h3>
+    <p className="text-sm text-slate-300">Includes Top 6 tickets from each day’s official slate. Superseded tickets stay in release history. Agrees means Basement Line projected the official side to cover its locked DraftKings or FanDuel spread. ROI uses one unit per settled ticket at its locked price. CLV compares the locked spread with a fresh closing quote from the same book.</p>
+    <Table title="Official v3 spread agreement at lock" headings={['Basement Line','W–L–P','Pending','Void','Win rate','Avg. CLV (pts)','Closes','ROI']}>
+      {Object.entries(groups).map(([label, s]) => <tr key={label}>
+        <th scope="row">{label}</th><td>{s.wins}–{s.losses}–{s.pushes}</td><td>{s.pending}</td><td>{s.voids}</td>
+        <td>{pct(s.win_rate)}</td><td>{signed(s.mean_clv, 2)}</td><td>{s.closes}</td><td>{pct(s.roi)}</td>
+      </tr>)}
+    </Table>
+    <p className="text-xs text-slate-400">Outside both groups · {excluded.no_opener} without a forecast at lock · {excluded.even} projected exactly on the spread · {excluded.invalid_ticket} incomplete locks</p>
+    {tickets.length > 0 && <details><summary className="cursor-pointer">Official spread tickets ({tickets.length})</summary>
+      <Table title="Official v3 spread tickets" headings={['Locked (ET)','Official pick','Book','Spread','Price','Basement Line on pick','Group','Grade','CLV (pts)']}>
+        {tickets.map(t => <tr key={t.id}><td>{et.format(new Date(t.locked_at))}</td><td>{t.selection}</td><td>{t.book}</td>
+          <td>{signed(t.line, 2)}</td><td>{signed(t.price, 0)}</td><td>{signed(t.opener_line, 2)}</td>
+          <td>{t.group}</td><td>{t.outcome}</td><td>{signed(t.clv_points, 2)}</td></tr>)}
+      </Table>
+    </details>}
+  </section>;
+}
+
 export default function SpreadDisagreementTracker({ refreshedAt }) {
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -41,10 +63,13 @@ export default function SpreadDisagreementTracker({ refreshedAt }) {
   const summary = (data?.summary || []).filter(matches);
   return <section className="ui-card p-4 sm:p-6 space-y-4">
     <h2 className="text-xl font-bold">Basement Line vs v3 · Spread tracker</h2>
-    <p className="text-sm text-slate-300">NCAAM paper picks since tracking began. Each model risks one unit at the first recorded price where the two models took opposite sides at a sportsbook.</p>
+
     {failed && <p role="alert">Couldn’t refresh the spread tracker. <button className="underline" onClick={() => setAttempt(n => n + 1)}>Retry</button></p>}
     {!failed && !data && <p role="status">Loading spread tickets…</p>}
     {data && <>
+      {data.official_agreement && <OfficialAgreement report={data.official_agreement} />}
+      <h3 className="text-lg font-semibold">Paper spread disagreements</h3>
+    <p className="text-sm text-slate-300">NCAAM paper picks since tracking began. Each model risks one unit at the first recorded price where the two models took opposite sides at a sportsbook.</p>
       <div className="flex flex-wrap gap-4 text-sm">
         <label>Model <select className="rounded bg-slate-800 p-2" value={model} onChange={e => { setModel(e.target.value); setLimit(50); }}>
           <option value="">All models</option><option>Basement Line</option><option>v3</option>

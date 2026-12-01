@@ -5097,7 +5097,12 @@ def ncaam_spread_disagreements(date: Optional[str] = None):
             datetime.strptime(date, "%Y-%m-%d")
         except ValueError:
             raise HTTPException(status_code=400, detail="Expected YYYY-MM-DD")
-    return report(date)
+    from src.database import get_db_connection
+    from src.services.ncaam_official_agreement import agreement_report
+    result = report(date)
+    with get_db_connection() as conn:
+        result["official_agreement"] = agreement_report(conn, _NCAAM_SLATES, date)
+    return result
 
 
 @app.get("/api/ncaam/independent-openers")
