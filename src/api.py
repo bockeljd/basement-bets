@@ -5089,6 +5089,17 @@ async def get_ncaam_history(request: Request, limit: int = 100, user: dict = Dep
     # Short TTL: avoids re-downloading large payloads + reduces DB reads.
     return _cached_json(request, cache_key, ttl_s=int(os.getenv('NCAAM_HISTORY_TTL_SECONDS', '60')), build_fn=_build)
 
+@app.get("/api/ncaam/spread-disagreements")
+def ncaam_spread_disagreements(date: Optional[str] = None):
+    from src.services.ncaam_spread_disagreements import report
+    if date:
+        try:
+            datetime.strptime(date, "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Expected YYYY-MM-DD")
+    return report(date)
+
+
 @app.get("/api/ncaam/independent-openers")
 def ncaam_independent_openers(date: str):
     """First saved research forecasts for the requested ET slate."""

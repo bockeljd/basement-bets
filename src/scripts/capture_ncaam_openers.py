@@ -45,4 +45,6 @@ def capture():
 
 
 if __name__ == "__main__":
+    from src.services.ncaam_spread_disagreements import capture_disagreements
     print("New independent openers:", capture())
+    print("Current spread disagreements:", len(capture_disagreements()))
