@@ -1,0 +1,25 @@
+name: NCAAM Prospective Spread Study
+on:
+  workflow_run:
+    workflows: ["NCAAM Frequent Jobs"]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+concurrency:
+  group: ncaam-prospective-spread-study
+  cancel-in-progress: false
+jobs:
+  spread-study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-worker.txt
+      - name: Record prospective spread comparisons
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DB_REUSE_CONNECTION: "1"
+        run: python3 -m src.services.ncaam_spread_study

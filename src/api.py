@@ -5099,9 +5099,11 @@ def ncaam_spread_disagreements(date: Optional[str] = None):
             raise HTTPException(status_code=400, detail="Expected YYYY-MM-DD")
     from src.database import get_db_connection
     from src.services.ncaam_official_agreement import agreement_report
+    from src.services.ncaam_spread_study import report as study_report
     result = report(date)
     with get_db_connection() as conn:
         result["official_agreement"] = agreement_report(conn, _NCAAM_SLATES, date)
+        result["spread_study"] = study_report(conn, date)
     return result
 
 

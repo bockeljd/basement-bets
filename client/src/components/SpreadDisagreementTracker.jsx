@@ -43,6 +43,32 @@ function OfficialAgreement({ report }) {
   </section>;
 }
 
+function SpreadStudy({ study }) {
+  const [book, setBook] = useState('');
+  const summary = book ? study.by_book[book] : study.summary;
+  const tickets = study.tickets.filter(t => !book || t.book.toLowerCase() === book.toLowerCase());
+  return <section className="space-y-3">
+    <h3 className="text-lg font-semibold">Prospective spread test</h3>
+    <p className="text-sm text-slate-300">Basement Line freezes before the first recorded DraftKings or FanDuel spread. Each row compares the same side, spread and price. V3 paper results grade every candidate in the group. Basement Line takes it only when its estimated probability beats the price, using a fixed 12-point margin standard deviation.</p>
+    <label className="block text-sm">Study sportsbook <select value={book} onChange={e => setBook(e.target.value)} className="rounded bg-slate-800 p-2">
+      <option value="">Both books</option><option>DraftKings</option><option>FanDuel</option>
+    </select></label>
+    <Table title="Prospective spread cohorts" headings={['V3 decision','Paper strategy','Games in group','Bets','W–L–P','Pending','Win rate','CLV (pts)','Closes','ROI','Brier score']}>
+      {summary.map(s => <tr key={s.cohort+s.model}><td>{s.cohort}</td><td>{s.model}</td><td>{s.games}</td><td>{s.bets}</td>
+        <td>{s.wins}–{s.losses}–{s.pushes}</td><td>{s.pending}</td><td>{pct(s.win_rate)}</td><td>{signed(s.clv,2)}</td><td>{s.closes}</td><td>{pct(s.roi)}</td><td>{s.brier == null ? '—' : s.brier.toFixed(3)}</td></tr>)}
+    </Table>
+    <p className="text-xs text-slate-400">EV-only misses fall within one percentage point of their cutoff. Both blocked groups must clear the remaining spread checks. Each group records the first eligible quote per game, book, side and v3 release. Lower Brier scores mean more accurate probabilities across all decided quotes in the group. Games can appear in multiple groups. ROI uses one unit per settled ticket.</p>
+    {!!tickets.length && <details><summary>Matched quotes ({tickets.length})</summary>
+      <Table title="Prospective spread observations" headings={['Observed (ET)','Matchup / side','Book','Spread','Price','Group','V3 probability','Basement probability','V3 EV','Cutoff']}>
+        {tickets.map(t => <tr key={[t.event_id,t.book,t.side,t.cohort,t.v3_version].join('|')}>
+          <td>{et.format(new Date(t.observed_at))}</td><td>{t.away_team} at {t.home_team} · {t.side}</td><td>{t.book}</td>
+          <td>{signed(t.line,2)}</td><td>{signed(t.price,0)}</td><td>{t.cohort}</td><td>{pct(t.v3_prob)}</td>
+          <td>{pct(t.opener_prob)}</td><td>{pct(t.ev)}</td><td>{pct(t.cutoff)}</td></tr>)}
+      </Table>
+    </details>}
+  </section>;
+}
+
 export default function SpreadDisagreementTracker({ refreshedAt }) {
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -68,6 +94,7 @@ export default function SpreadDisagreementTracker({ refreshedAt }) {
     {!failed && !data && <p role="status">Loading spread tickets…</p>}
     {data && <>
       {data.official_agreement && <OfficialAgreement report={data.official_agreement} />}
+      {data.spread_study && <SpreadStudy study={data.spread_study} />}
       <h3 className="text-lg font-semibold">Paper spread disagreements</h3>
     <p className="text-sm text-slate-300">NCAAM paper picks since tracking began. Each model risks one unit at the first recorded price where the two models took opposite sides at a sportsbook.</p>
       <div className="flex flex-wrap gap-4 text-sm">

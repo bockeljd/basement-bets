@@ -39,6 +39,13 @@ jobs:
         run: |
           pip install -r requirements-worker.txt
 
+      - name: Freeze independent forecasts before fetching odds
+        if: ${{ !inputs.backfill_pending }}
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python3 -c "from src.scripts.capture_ncaam_openers import capture; print(capture())"
+
       - name: Ingest Odds
         if: ${{ !inputs.backfill_pending }}
         env:

@@ -3365,7 +3365,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
         return {"n": n, "mean": mean, "sd": sd}
 
-    def _passes_publish_gates(self, rec: Dict[str, Any], market_line_home: Optional[float], torvik_ok: bool) -> bool:
+    def _passes_publish_gates(self, rec: Dict[str, Any], market_line_home: Optional[float], torvik_ok: bool, *, study_skip=None) -> bool:
         """Research publish gates.
 
         Requirements:
@@ -3426,7 +3426,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             t in ("contra_sharp_money", "contra_sharp_line") or t.startswith("reverse_steam=")
             for t in tags
         )
-        if has_contra and market in ("SPREAD", "TOTAL"):
+        if has_contra and market in ("SPREAD", "TOTAL") and study_skip != "sharp":
             rec["_publish_pass_reason"] = "Line moves against sharp sportsbooks"
             return False
 
@@ -3554,7 +3554,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
         rec["ev_cutoff"] = min_ev
         rec["gate_ev"] = ev
-        if ev < min_ev:
+        if ev < min_ev and study_skip != "ev":
             rec["_publish_pass_reason"] = f"EV {ev:+.1%} below required {min_ev:.1%}"
             return False
 
@@ -4067,6 +4067,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
         action_splits: Optional[Dict] = None,
         injury_context: Optional[Dict] = None,
         model_ctx: Optional[Dict[str, Any]] = None,
+        study_quote=None,
     ) -> List[Dict]:
         recs: List[Dict[str, Any]] = []
         if not snap:
@@ -4399,6 +4400,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
                 slot_retail = list(((raw_bench_map.get(('SPREAD', side_low.upper())) or {}).get('retail')) or [])
                 pool = slot_retail + [q for q in fallback_quotes if isinstance(q, dict)]
+                if study_quote is not None:
+                    pool = [study_quote] if side_low.upper() == study_quote["side"] else []
                 seen_keys = set()
                 qualifying: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
                 for cand_q in pool:
@@ -4584,6 +4587,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             choices = [candidate for candidate, quote, target in (
                 (cand_home, best_home, market_line_s), (cand_away, best_away, -market_line_s)
             ) if executable(quote, target, max_diff=2.0)]
+            if study_quote is not None:
+                choices = [c for c in choices if c["side"].upper() == study_quote["side"]]
             sorted_choices = sorted(choices, key=lambda c: c["ev"], reverse=True)
             best = sorted_choices[0] if sorted_choices else None
             best_passed = False
@@ -4693,6 +4698,11 @@ class NCAAMMarketFirstModelV2(BaseModel):
                                 recs.append(out)
                     else:
                         recs.append({**best, 'steam_blocked': False})
+
+        if study_quote is not None:
+            return self._apply_split_and_injury_signals(
+                recs, action_splits, injury_context, snap.get('_market_consensus'), relax_gates
+            )
 
         # --- Total ---
         line_t = snap.get("total")
