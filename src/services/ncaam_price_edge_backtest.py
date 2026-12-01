@@ -117,6 +117,7 @@ def eval_price_discrepancy(
     *,
     sigma_spread: float = 11.2,
     sigma_total: float = 15.5,
+    full_precision: bool = False,
 ) -> Dict[str, Optional[float]]:
     """Compute line edge (pts), fair win prob, and EV vs a two-way benchmark."""
     mkt = str(market or "").upper().strip()
@@ -132,8 +133,8 @@ def eval_price_discrepancy(
         ev = ev_per_unit(base_p, retail_price)
         return {
             "line_edge_pts": 0.0,
-            "fair_win_prob": round(base_p, 4),
-            "ev_per_unit": round(ev, 4) if ev is not None else None,
+            "fair_win_prob": base_p if full_precision else round(base_p, 4),
+            "ev_per_unit": ev if full_precision or ev is None else round(ev, 4),
         }
 
     if retail_line is None or bench_line is None:
@@ -165,8 +166,8 @@ def eval_price_discrepancy(
     ev = ev_per_unit(fair_p, retail_price)
     return {
         "line_edge_pts": round(edge_pts, 3),
-        "fair_win_prob": round(fair_p, 4),
-        "ev_per_unit": round(ev, 4) if ev is not None else None,
+        "fair_win_prob": fair_p if full_precision else round(fair_p, 4),
+        "ev_per_unit": ev if full_precision or ev is None else round(ev, 4),
     }
 
 

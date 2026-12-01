@@ -941,3 +941,35 @@ def test_300_topdown_home_fav_and_total_unlock_and_contra_sharp_block(monkeypatc
         "_agree_count": 3,
     }
     assert model._passes_publish_gates(contra_rec, -4.5, True) is False
+
+
+def test_line_shopping_requires_earned_ev_and_does_not_invent_backtest_results(monkeypatch):
+    model = NCAAMMarketFirstModelV2()
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    monkeypatch.setattr(model, "_get_archetype_stats", lambda _: {"n": 0, "mean": 0, "sd": 0})
+    monkeypatch.setattr(model, "_calibrate_win_prob", lambda p, **kw: p)
+    now = datetime.now(timezone.utc)
+
+    def quote(market, book, side, line):
+        return dict(market_type=market, book=book, side=side, line_value=line, price=-110, captured_at=now)
+
+    for spread_sigma, total_sigma, eligible in [(14, 22, False), (10, 10, True)]:
+        raw = [quote("SPREAD", "Pinnacle", "AWAY", 8), quote("SPREAD", "Pinnacle", "HOME", -8),
+               quote("TOTAL", "Pinnacle", "OVER", 145), quote("TOTAL", "Pinnacle", "UNDER", 145)]
+        dog = quote("SPREAD", "DraftKings", "AWAY", 9)
+        under = quote("TOTAL", "DraftKings", "UNDER", 146.5)
+        snap = dict(spread_home=-8, total=145, _quote_as_of=now, _sharp_spread_home=-8,
+                    _sharp_total=145, _best_spread_away=dog, _best_total_under=under,
+                    _raw_snaps=[*raw, dog, under])
+        recs = model._generate_recommendations(
+            mu_s=-8, sig_s=spread_sigma, mu_t=145, sig_t=total_sigma, snap=snap,
+            event={"id":"regression","home_team":"Home","away_team":"Away"}, torvik_view={"lean":"Home"},
+            model_ctx={"game_month":12,"min_rec_games":10,"agree_count":2,"agree_count_total":2},
+        )
+        topdown = [r for r in recs if r.get("top_down_edge")]
+        assert {r["market"] for r in topdown} == ({"SPREAD", "TOTAL"} if eligible else set())
+        for rec in topdown:
+            assert rec["archetype"] == {"key": "top_down_" + rec["market"].lower()}
+            expected = model._calculate_ev(rec["win_prob"], rec["price"], model._push_probability(rec["line"]))
+            assert abs(rec["top_down_ev"] - expected) < 0.0011  # probability displayed to three decimals
+            assert rec["ev"] >= rec["ev_cutoff"] == 0.02

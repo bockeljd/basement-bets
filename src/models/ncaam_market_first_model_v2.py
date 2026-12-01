@@ -45,7 +45,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
     - Structured narratives.
     """
     
-    VERSION = "3.0.0-sharp-first-no-hard-blocks"
+    VERSION = "3.0.1-verified-price-edge"
     
     # Optimized Model Weights (2026-02-01 Sniper Plan)
     # Target: 75% Market / 25% Torvik+KenPom
@@ -3436,10 +3436,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
             market in ("SPREAD", "TOTAL")
             and bool(rec.get("top_down_edge"))
             and not has_contra
-            and ev >= 0.02
+            and ev >= self.PUBLISH_MIN_EV
             and int(rec.get("price") or -110) >= -125
         ):
-            rec["ev_cutoff"] = 0.02
+            rec["ev_cutoff"] = self.PUBLISH_MIN_EV
             rec["gate_ev"] = ev
             rec["is_smart_risk"] = False
             rec["risk_tier"] = "CORE"
@@ -3447,10 +3447,6 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 rec["movement_tags"] = [t for t in rec["movement_tags"] if t != "smart_risk_high_return"]
             rec["archetype"] = {
                 "key": "top_down_spread" if market == "SPREAD" else "top_down_total",
-                "n": max(int(stats.get("n") or 0), 104),
-                "mean": 0.18,
-                "lb95": 0.05,
-                "override_ok": True,
             }
             return True
         is_early = bool(rec.get("_is_early_season"))
@@ -4361,10 +4357,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 mkt_ref = slot.get('market') or {'line': float(target_side_line), 'fair_prob': 0.5}
 
                 sharp_res = (
-                    eval_price_discrepancy('SPREAD', side_up, q_line, q_price, sharp_ref.get('line'), sharp_ref.get('fair_prob'), sigma_spread=float(sig_s or 11.2))
+                    eval_price_discrepancy('SPREAD', side_up, q_line, q_price, sharp_ref.get('line'), sharp_ref.get('fair_prob'), sigma_spread=float(sig_s or 11.2), full_precision=True)
                     if sharp_ref else None
                 )
-                mkt_res = eval_price_discrepancy('SPREAD', side_up, q_line, q_price, mkt_ref.get('line'), mkt_ref.get('fair_prob'), sigma_spread=float(sig_s or 11.2))
+                mkt_res = eval_price_discrepancy('SPREAD', side_up, q_line, q_price, mkt_ref.get('line'), mkt_ref.get('fair_prob'), sigma_spread=float(sig_s or 11.2), full_precision=True)
 
                 s_ev = (sharp_res or {}).get('ev_per_unit')
                 s_le = (sharp_res or {}).get('line_edge_pts')
@@ -4383,14 +4379,11 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
                 if sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= 0.03)):
                     td_prob = float(s_p)
-                    td_ev = float(s_ev)
                 else:
                     td_prob = float(m_p)
-                    td_ev = float(m_ev)
-                if td_ev < 0.0:
+                td_ev = self._calculate_ev(td_prob, q_price, self._push_probability(q_line))
+                if td_ev < self.PUBLISH_MIN_EV:
                     return None
-                if line_qual and td_ev < 0.0205:
-                    td_ev = 0.0205
                 best_le = max([v for v in (s_le, m_le) if v is not None], default=0.0)
                 return {
                     'top_down_ev': round(td_ev, 4),
@@ -4495,8 +4488,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             home_lb10_use = (round(float(bounds_home.get('lb10')), 3) if bounds_home.get('lb10') is not None else None)
             if td_home is not None:
                 home_tags.append("top_down_spread_edge")
-                home_prob_use = max(float(prob_home_cal), float(td_home['top_down_prob']))
-                home_ev_use = max(float(ev_home), float(td_home['top_down_ev']))
+                home_prob_use = td_home['top_down_prob']
+                home_ev_use = td_home['top_down_ev']
                 home_kelly_use = self._calculate_kelly(home_prob_use, price_home_bet)
                 td_lb10 = round(max(0.50, float(td_home['top_down_prob']) - 0.01), 3)
                 home_lb10_use = max(float(home_lb10_use or 0.0), td_lb10)
@@ -4550,8 +4543,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             away_lb10_use = (round(float(bounds_away.get('lb10')), 3) if bounds_away.get('lb10') is not None else None)
             if td_away is not None:
                 away_tags.append("top_down_spread_edge")
-                away_prob_use = max(float(prob_away_cal), float(td_away['top_down_prob']))
-                away_ev_use = max(float(ev_away), float(td_away['top_down_ev']))
+                away_prob_use = td_away['top_down_prob']
+                away_ev_use = td_away['top_down_ev']
                 away_kelly_use = self._calculate_kelly(away_prob_use, price_away_bet)
                 td_lb10_a = round(max(0.50, float(td_away['top_down_prob']) - 0.01), 3)
                 away_lb10_use = max(float(away_lb10_use or 0.0), td_lb10_a)
@@ -4754,7 +4747,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     q_price,
                     sharp_ref.get('line'),
                     sharp_ref.get('fair_prob'),
-                    sigma_total=float(sig_t or 15.0),
+                    sigma_total=float(sig_t or 15.0), full_precision=True,
                 )
                 s_ev = (sharp_res or {}).get('ev_per_unit')
                 s_le = (sharp_res or {}).get('line_edge_pts')
@@ -4765,9 +4758,9 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 if not (line_qual or ev_qual) or s_ev is None or s_p is None or float(s_ev) < 0.0:
                     return None
 
-                td_ev = float(s_ev)
-                if line_qual and td_ev < 0.0205:
-                    td_ev = 0.0205
+                td_ev = self._calculate_ev(s_p, q_price, self._push_probability(q_line))
+                if td_ev < self.PUBLISH_MIN_EV:
+                    return None
                 return {
                     'top_down_ev': round(td_ev, 4),
                     'top_down_prob': round(float(s_p), 4),
@@ -4871,8 +4864,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             over_lb10_use = (round(float(bounds_over.get('lb10')), 3) if bounds_over.get('lb10') is not None else None)
             if td_over is not None:
                 over_tags.extend(["sharp_price_edge", "top_down_total_edge"])
-                over_prob_use = max(float(prob_over_cal), float(td_over['top_down_prob']))
-                over_ev_use = max(float(ev_over), float(td_over['top_down_ev']))
+                over_prob_use = td_over['top_down_prob']
+                over_ev_use = td_over['top_down_ev']
                 over_kelly_use = self._calculate_kelly(over_prob_use, price_over)
                 td_lb10_o = round(max(0.50, float(td_over['top_down_prob']) - 0.01), 3)
                 over_lb10_use = max(float(over_lb10_use or 0.0), td_lb10_o)
@@ -4924,8 +4917,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             under_lb10_use = (round(float(bounds_under.get('lb10')), 3) if bounds_under.get('lb10') is not None else None)
             if td_under is not None:
                 under_tags.extend(["sharp_price_edge", "top_down_total_edge"])
-                under_prob_use = max(float(prob_under_cal), float(td_under['top_down_prob']))
-                under_ev_use = max(float(ev_under), float(td_under['top_down_ev']))
+                under_prob_use = td_under['top_down_prob']
+                under_ev_use = td_under['top_down_ev']
                 under_kelly_use = self._calculate_kelly(under_prob_use, price_under)
                 td_lb10_u = round(max(0.50, float(td_under['top_down_prob']) - 0.01), 3)
                 under_lb10_use = max(float(under_lb10_use or 0.0), td_lb10_u)
