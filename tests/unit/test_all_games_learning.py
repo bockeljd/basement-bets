@@ -135,6 +135,7 @@ def test_model_sign_fix_et_date_and_calendar_rest(monkeypatch):
     monkeypatch.setattr(model, "_calculate_situational_spots", lambda t, ev: -0.8 if t == "Home" else 0.0)
     monkeypatch.setattr(model, "_calculate_fatigue_penalty", lambda t, eid, gd: -0.7 if t == "Home" else 0.0)
 
+    monkeypatch.setenv("NCAAM_ENABLE_HEURISTIC_SHIFTS", "1")
     ev = {"id": "evt_sign_fix", "home_team": "Home", "away_team": "Away", "start_time": datetime(2027, 1, 20, 20, 0, tzinfo=timezone.utc)}
     res = model.analyze("evt_sign_fix", event_context=ev, market_snapshot={"spread_home": -4.0, "total": 146.0}, relax_gates=True, persist=False)
     # Market is -4.0 and all feeds match -4.0, so home penalty pushes mu_spread_final > -4.0 (less favored)

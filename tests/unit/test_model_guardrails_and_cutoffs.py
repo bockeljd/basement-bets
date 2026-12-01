@@ -485,27 +485,29 @@ def test_250_default_gates_block_totals_and_home_fav(monkeypatch):
     monkeypatch.delenv("NCAAM_GATE_HOME_FAV", raising=False)
     model = NCAAMMarketFirstModelV2()
     monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
-    now_dt = datetime.now(timezone.utc)
+    monkeypatch.setattr(model, "_get_archetype_stats", lambda key: {"n": 80, "mean": 0.04, "sd": 0.10})
+    jan_dt = datetime(2027, 1, 15, 23, 0, tzinfo=timezone.utc)
     ev = {"id": "action:ncaam:990001", "home_team": "Home Favs", "away_team": "Away Dogs"}
     snap = {
         "spread_home": -6.5,
         "spread_price_home": -110,
         "spread_price_away": -110,
         "total": 145.5,
-        "_quote_as_of": now_dt,
-        "_best_spread_home": {"line_value": -5.0, "price": -110, "book": "DraftKings", "captured_at": now_dt},
-        "_best_spread_away": {"line_value": 6.5, "price": -110, "book": "Consensus", "captured_at": now_dt},
-        "_best_total_over": {"line_value": 141.5, "price": -110, "book": "DraftKings", "captured_at": now_dt},
-        "_best_total_under": {"line_value": 148.5, "price": -110, "book": "DraftKings", "captured_at": now_dt},
+        "_quote_as_of": jan_dt,
+        "_best_spread_home": {"line_value": -5.0, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_best_spread_away": {"line_value": 6.5, "price": -110, "book": "Consensus", "captured_at": jan_dt},
+        "_best_total_over": {"line_value": 141.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_best_total_under": {"line_value": 148.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
         "_raw_snaps": [
-            {"market_type": "SPREAD_1H", "side": "HOME", "line_value": -3.5, "price": -110, "book": "DraftKings", "captured_at": now_dt},
-            {"market_type": "TOTAL_1H", "side": "UNDER", "line_value": 68.5, "price": -110, "book": "DraftKings", "captured_at": now_dt},
+            {"market_type": "SPREAD_1H", "side": "HOME", "line_value": -3.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+            {"market_type": "TOTAL_1H", "side": "UNDER", "line_value": 68.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
         ],
     }
+    # v3.0.0: neither Totals nor Home Favorites are hard-blocked by default when genuine edge exists
     recs = model._generate_recommendations(
-        mu_s=-10.0,  # favors Home (-6.5 vs -10.0), so home_fav would otherwise qualify
+        mu_s=-10.0,
         sig_s=10.5,
-        mu_t=138.0,  # huge Under edge vs 145.5
+        mu_t=138.0,
         sig_t=13.5,
         snap=snap,
         event=ev,
@@ -513,8 +515,25 @@ def test_250_default_gates_block_totals_and_home_fav(monkeypatch):
         relax_gates=False,
         model_ctx={"game_month": 1, "min_rec_games": 15, "is_early_season": False, "agree_count": 3, "agree_count_total": 3},
     )
-    assert not any(r["market"] in ("TOTAL", "TOTAL_1H") for r in recs)
-    assert not any(r["market"] in ("SPREAD", "SPREAD_1H") and r["side"] == "home" for r in recs)
+    assert any(r["market"] == "SPREAD" and r["side"] == "home" for r in recs)
+    assert any(r["market"] in ("TOTAL", "TOTAL_1H") for r in recs)
+
+    # Opt-in env flags still enforce explicit gates if requested
+    monkeypatch.setenv("NCAAM_GATE_LIVE_TOTALS", "1")
+    monkeypatch.setenv("NCAAM_GATE_HOME_FAV", "1")
+    recs_gated = model._generate_recommendations(
+        mu_s=-10.0,
+        sig_s=10.5,
+        mu_t=138.0,
+        sig_t=13.5,
+        snap=snap,
+        event=ev,
+        torvik_view={"lean": "Home"},
+        relax_gates=False,
+        model_ctx={"game_month": 1, "min_rec_games": 15, "is_early_season": False, "agree_count": 3, "agree_count_total": 3},
+    )
+    assert not any(r["market"] in ("TOTAL", "TOTAL_1H") for r in recs_gated)
+    assert not any(r["market"] in ("SPREAD", "SPREAD_1H") and r["side"] == "home" for r in recs_gated)
 
 
 def test_250_topdown_spread_line_shopping_unlocks_core_half_unit_and_respects_veto(monkeypatch):
@@ -722,7 +741,7 @@ def test_251_topdown_scans_all_retail_books_and_rejects_market_price_only(monkey
 
 
 def test_251_gated_home_fav_does_not_shadow_qualifying_away_dog_and_role_hurdles(monkeypatch):
-    monkeypatch.delenv("NCAAM_GATE_HOME_FAV", raising=False)
+    monkeypatch.setenv("NCAAM_GATE_HOME_FAV", "1")
     monkeypatch.delenv("NCAAM_DISABLE_UNDER6_GATE", raising=False)
     model = NCAAMMarketFirstModelV2()
     monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
@@ -792,3 +811,133 @@ def test_251_gated_home_fav_does_not_shadow_qualifying_away_dog_and_role_hurdles
     }
     assert model._passes_publish_gates(under6_rec, -3.5, True) is False
     assert abs(under6_rec["ev_cutoff"] - 0.032) < 1e-6
+
+
+def test_300_sharp_first_anchor_and_no_heuristic_home_bias(monkeypatch):
+    monkeypatch.delenv("NCAAM_ENABLE_HEURISTIC_SHIFTS", raising=False)
+    m = NCAAMMarketFirstModelV2()
+
+    # 1. _anchor_with_sharp uses 75% sharp / 25% retail when within 3.0 pts
+    assert m._anchor_with_sharp(-4.5, -6.5) == -6.0
+    assert m._anchor_with_sharp(144.0, 142.0) == 142.5
+
+    # 2. Default analyze() does not fabricate home-court bias from altitude/KP HCA/travel/shooting heuristics
+    # when ratings agree with the market, while still applying verified player injuries.
+    def _make(inj_adj: float) -> NCAAMMarketFirstModelV2:
+        mod = NCAAMMarketFirstModelV2()
+        mod.torvik_service = MagicMock()
+        mod.torvik_service.get_projection.return_value = {"margin": 4.0, "official_margin": 4.0, "total": 146.0, "lean": "Home"}
+        mod.torvik_service.get_matchup_team_stats.return_value = {
+            "game_tempo": 68.0,
+            "home": {"luck": 0.0, "continuity": 0.75, "record": "12-4"},
+            "away": {"luck": 0.0, "continuity": 0.75, "record": "12-4"},
+        }
+        mod.kenpom_client = MagicMock()
+        mod.kenpom_client.calculate_kenpom_adjustment.return_value = {
+            "spread_adj": 4.0, "fair_margin": 4.0, "fair_total": 146.0, "total_adj": 0.0, "summary": "KP"
+        }
+        mod.kenpom_client.get_team_player_agg.return_value = None
+        mod.kenpom_client.get_team_rating.return_value = None
+        mod.kenpom_client.get_home_court.return_value = {"hca": 5.0}
+        mod.kenpom_client.get_player_stats_for_team.return_value = []
+        mod.haslametrics_client = MagicMock()
+        mod.haslametrics_client.calculate_projection.return_value = {"available": True, "margin": 4.0, "total": 146.0}
+        mod.geo_service = MagicMock()
+        mod.geo_service.get_altitude_adjustment.return_value = 0.7
+        mod.geo_service.calculate_distance.return_value = 1800.0
+        mod.injury_service = MagicMock()
+        mod.injury_service.get_matchup_injuries.return_value = {
+            "has_injuries": bool(inj_adj),
+            "injuries": [],
+            "spread_adj": inj_adj,
+            "total_adj": 0.0,
+        }
+        mod.news_service = MagicMock()
+        mod.news_service.fetch_game_context.return_value = {}
+        mod.news_service.summarize_impact.return_value = ""
+        monkeypatch.setattr(mod, "_get_council_verdict", lambda eid: None)
+        monkeypatch.setattr(mod, "_apply_referee_signal", lambda eid, tot, avg_ftr=None: tot)
+        monkeypatch.setattr(mod, "_load_winprob_calibration", lambda: {"points": []})
+        monkeypatch.setattr(mod, "_load_adaptive_learning", lambda: {})
+        monkeypatch.setattr(mod, "_calculate_shooting_regression", lambda t, as_of_date=None: 1.2 if t == "Home" else 0.0)
+        monkeypatch.setattr(mod, "_calculate_situational_spots", lambda t, ev: 0.8 if t == "Home" else 0.0)
+        monkeypatch.setattr(mod, "_calculate_fatigue_penalty", lambda t, eid, gd: 0.9 if t == "Home" else 0.0)
+        return mod
+
+    ev = {"id": "evt_v3_no_bias", "home_team": "Home", "away_team": "Away", "start_time": datetime(2027, 1, 20, 20, 0, tzinfo=timezone.utc)}
+    snap = {"spread_home": -4.0, "spread_price_home": -110, "total": 146.0}
+
+    no_inj = _make(0.0).analyze("evt_v3_no_bias", event_context=ev, market_snapshot=snap, relax_gates=True, persist=False)
+    assert abs(no_inj["debug"]["mu_spread_final"] - (-4.0)) < 1e-6
+
+    with_inj = _make(1.5).analyze("evt_v3_no_bias", event_context=ev, market_snapshot=snap, relax_gates=True, persist=False)
+    assert abs((with_inj["debug"]["mu_spread_final"] - (-4.0)) - 1.5) < 0.05
+
+
+def test_300_topdown_home_fav_and_total_unlock_and_contra_sharp_block(monkeypatch):
+    monkeypatch.delenv("NCAAM_GATE_LIVE_TOTALS", raising=False)
+    monkeypatch.delenv("NCAAM_GATE_HOME_FAV", raising=False)
+    monkeypatch.delenv("NCAAM_TOPDOWN_SPREAD_ENABLE", raising=False)
+    model = NCAAMMarketFirstModelV2()
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    monkeypatch.setattr(model, "_get_archetype_stats", lambda key: {"n": 80, "mean": 0.04, "sd": 0.10})
+    jan_dt = datetime(2027, 1, 15, 23, 0, tzinfo=timezone.utc)
+    ev = {"id": "action:ncaam:990300", "home_team": "Home Fav", "away_team": "Away Dog"}
+
+    # DraftKings offers Home -6.5 (-110) vs Pinnacle -8.0 (-110) (+1.5 pt sharp edge)
+    # and DraftKings offers UNDER 146.5 (-108) vs Pinnacle 144.5 (-110) (+2.0 pt sharp edge)
+    snap = {
+        "spread_home": -8.0,
+        "spread_price_home": -110,
+        "spread_price_away": -110,
+        "total": 144.5,
+        "_quote_as_of": jan_dt,
+        "_sharp_spread_book": "Pinnacle",
+        "_sharp_spread_home": -8.0,
+        "_sharp_total_book": "Pinnacle",
+        "_sharp_total": 144.5,
+        "_best_spread_home": {"line_value": -8.0, "price": -110, "book": "Consensus", "captured_at": jan_dt},
+        "_best_spread_away": {"line_value": 8.0, "price": -110, "book": "Consensus", "captured_at": jan_dt},
+        "_best_total_over": {"line_value": 144.5, "price": -110, "book": "Consensus", "captured_at": jan_dt},
+        "_best_total_under": {"line_value": 144.5, "price": -110, "book": "Consensus", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "SPREAD", "side": "HOME", "book": "Pinnacle", "line_value": -8.0, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "Pinnacle", "line_value": 8.0, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "DraftKings", "line_value": -6.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "TOTAL", "side": "OVER", "book": "Pinnacle", "line_value": 144.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "TOTAL", "side": "UNDER", "book": "Pinnacle", "line_value": 144.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "TOTAL", "side": "UNDER", "book": "DraftKings", "line_value": 146.5, "price": -108, "captured_at": jan_dt},
+        ],
+    }
+    recs = model._generate_recommendations(
+        mu_s=-7.5,  # model within 1.5 pt non-veto of Home -6.5
+        sig_s=10.5,
+        mu_t=145.5,  # model within 2.5 pt non-veto of Under 146.5
+        sig_t=15.0,
+        snap=snap,
+        event=ev,
+        torvik_view={"lean": "Home"},
+        relax_gates=False,
+        model_ctx={"game_month": 1, "min_rec_games": 15, "is_early_season": False, "agree_count": 2, "agree_count_total": 2},
+    )
+    sp_home = [r for r in recs if r["market"] == "SPREAD" and r["side"] == "home"]
+    tot_under = [r for r in recs if r["market"] == "TOTAL" and r["side"] == "under"]
+    assert len(sp_home) == 1
+    assert sp_home[0].get("top_down_edge") is True
+    assert sp_home[0].get("risk_tier") == "CORE"
+    assert len(tot_under) == 1
+    assert tot_under[0].get("top_down_edge") is True
+    assert tot_under[0].get("risk_tier") == "CORE"
+
+    # Tightened contra-sharp block: sharp_edge_pts <= -0.5 must be rejected
+    contra_rec = {
+        "market": "SPREAD",
+        "side": "away",
+        "ev": 0.055,
+        "edge_points": 2.0,
+        "win_prob_lb10": 0.53,
+        "sharp_edge_pts": -0.5,
+        "movement_tags": [],
+        "_agree_count": 3,
+    }
+    assert model._passes_publish_gates(contra_rec, -4.5, True) is False

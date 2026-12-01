@@ -740,7 +740,7 @@ def test_model_conviction_boost_and_context_fair_lines_and_job_tuple_unpack(monk
     ctx = res["context"]
     assert ctx["conviction_sources"] == 3
     assert ctx["efficiency_weight"] == pytest.approx(0.354, abs=0.002)
-    assert ctx["fair_spread_home"] == pytest.approx(-5.6, abs=0.05)
+    assert ctx["fair_spread_home"] == pytest.approx(-5.5, abs=0.05)
     assert ctx["fair_total"] > 138.0
     assert ctx["closest_lean"] is not None
 
@@ -920,7 +920,7 @@ def test_blowout_spread_sigma_scaling_projected_score_and_rec_normalization(monk
 def test_calibrated_version_line_sync_and_adjustments_context(monkeypatch):
     from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
 
-    assert NCAAMMarketFirstModelV2.VERSION == "2.5.1-spread-edge-and-parlay-guard"
+    assert NCAAMMarketFirstModelV2.VERSION == "3.0.0-sharp-first-no-hard-blocks"
     model = NCAAMMarketFirstModelV2()
     monkeypatch.setattr(model, "_get_council_verdict", lambda eid: None)
     ev_ctx = {
@@ -1644,9 +1644,9 @@ def test_model_v2_six_edge_and_calibration_improvements(monkeypatch):
     assert model._passes_ml_persist_gates(win_prob=0.49, ev=0.09, price=125) is True
     assert model._passes_ml_persist_gates(win_prob=0.58, ev=0.06, price=-115) is True
 
-    # 4. TOTAL OVER (+3.8% EV) vs UNDER (+3.5% EV) and Haslametrics 106.5/68.0 defaults
-    assert model._passes_publish_gates({"market": "TOTAL", "side": "over", "ev": 0.036, "edge_points": 2.0}, None, True) is False
-    assert model._passes_publish_gates({"market": "TOTAL", "side": "under", "ev": 0.036, "edge_points": 2.0}, None, True) is True
+    # 4. TOTAL OVER (+4.2% EV) vs UNDER (+4.0% EV) and Haslametrics 106.5/68.0 defaults
+    assert model._passes_publish_gates({"market": "TOTAL", "side": "over", "ev": 0.040, "edge_points": 2.0}, None, True) is False
+    assert model._passes_publish_gates({"market": "TOTAL", "side": "under", "ev": 0.040, "edge_points": 2.0}, None, True) is True
     proj_default = compute_matchup_projection({"oe": 106.5, "de": 106.5}, {"oe": 106.5, "de": 106.5}, neutral_site=True)
     assert proj_default is not None
     # Two average D1 teams on neutral court -> 68.0 * 1.065 * 2 = 144.84 (not ~152.5 from inflated 109.7/69.5 defaults)

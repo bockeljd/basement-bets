@@ -1537,7 +1537,7 @@ def test_ncaam_model_sharp_benchmark_anchoring_edge_bonus_and_contra_penalty(mon
     res_a = model.analyze("sharp_ev1", event_context=ev_ctx, persist=False, relax_gates=True)
     assert res_a["context"]["sharp_book"] == "Pinnacle"
     assert res_a["context"]["sharp_spread_home"] == pytest.approx(-6.5)
-    assert res_a["context"]["anchored_market_spread_home"] == pytest.approx(-5.5)  # 50/50 blend (-4.5 and -6.5)
+    assert res_a["context"]["anchored_market_spread_home"] == pytest.approx(-6.0)  # 75/25 blend (-6.5 sharp, -4.5 retail)
     spread_recs_a = [r for r in res_a["recommendations"] if r["bet_type"] == "SPREAD"]
     assert spread_recs_a
     rec_a = spread_recs_a[0]
@@ -1545,10 +1545,11 @@ def test_ncaam_model_sharp_benchmark_anchoring_edge_bonus_and_contra_penalty(mon
     assert rec_a["sharp_book"] == "Pinnacle"
     assert rec_a["sharp_edge_pts"] == pytest.approx(2.0)
     assert "sharp_price_edge" in (rec_a.get("movement_tags") or [])
+    assert "top_down_spread_edge" in (rec_a.get("movement_tags") or [])
     assert rec_a["top6_eligible"] is True
     assert not has_top6_risk_flag(rec_a)
     base_q = compute_top6_quality_score({**rec_a, "movement_tags": []})
-    assert compute_top6_quality_score(rec_a) == pytest.approx(base_q + 0.008)
+    assert compute_top6_quality_score(rec_a) == pytest.approx(base_q + 0.028)
 
     # Case B: Retail DraftKings/FanDuel agree on -5.5 while sharp Pinnacle is -3.5 (-2.0 pt against Home)
     snaps_contra_sharp = [

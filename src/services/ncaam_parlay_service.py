@@ -921,8 +921,8 @@ def compute_ncaam_parlays_today(
 
     combos: List[dict] = []
     if _strategy != "home_fav":
-        gate_totals = str(os.getenv("NCAAM_GATE_LIVE_TOTALS", "1")).strip().lower() not in ("0", "false", "no")
-        gate_home_fav = str(os.getenv("NCAAM_GATE_HOME_FAV", "1")).strip().lower() not in ("0", "false", "no")
+        gate_totals = str(os.getenv("NCAAM_GATE_LIVE_TOTALS", "0")).strip().lower() not in ("0", "false", "no")
+        gate_home_fav = str(os.getenv("NCAAM_GATE_HOME_FAV", "0")).strip().lower() not in ("0", "false", "no")
         try:
             seen_sp_eids = {leg.get("event_id") for leg in norm_legs if leg.get("event_id")}
             for srd in dtp_rows:

@@ -800,11 +800,22 @@ def test_compute_ncaam_parlays_today_excludes_started_games_contra_sharp_and_lea
     }
     assert "evt_started" not in all_leg_eids
     assert "evt_contra" not in all_leg_eids
-    assert "evt_lean_total" not in all_leg_eids
-    assert "evt_lean_home_fav" not in all_leg_eids
+    assert "evt_lean_total" in all_leg_eids
+    assert "evt_lean_home_fav" in all_leg_eids
     assert "evt_lean_away1" in all_leg_eids and "evt_lean_away2" in all_leg_eids
     assert res["official_daily_parlay"] is None
     assert len(inserts) == 0
+
+    monkeypatch.setenv("NCAAM_GATE_LIVE_TOTALS", "1")
+    monkeypatch.setenv("NCAAM_GATE_HOME_FAV", "1")
+    res_gated = compute_ncaam_parlays_today(date=today_et, persist=False)
+    gated_leg_eids = {
+        lg["event_id"]
+        for c in (res_gated["high_confidence"] + res_gated["payout_band"])
+        for lg in c["legs"]
+    }
+    assert "evt_lean_total" not in gated_leg_eids
+    assert "evt_lean_home_fav" not in gated_leg_eids
 
 
 def test_parlay_floors_and_underdog_ml_cap(monkeypatch):
