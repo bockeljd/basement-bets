@@ -2801,6 +2801,7 @@ export function officialSlatePlays(tickets, games, forecasts) {
       ...(sameTicket ? forecast.rec : {}),
       ...ticket.recommendation,
       prediction_id: ticket.prediction_id,
+      model_version: ticket.model_version ?? ticket.recommendation?.model_version,
       selection: ticket.selection,
       market_line: ticket.bet_line,
       price: ticket.bet_price,

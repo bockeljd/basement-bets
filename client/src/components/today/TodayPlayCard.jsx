@@ -63,6 +63,7 @@ const TodayPlayCard = ({
   rec,
   locked = false,
   lockedAt = null,
+  currentModelVersion = null,
   liveQuote = null,
   context = null,
   matchupProfile = null,
@@ -177,6 +178,9 @@ const TodayPlayCard = ({
               </span>
             ) : (
               <time dateTime={game?.start_time || ''}>{fmtTimeEt(game?.start_time)} ET</time>
+            )}
+            {isLocked && currentModelVersion && rec?.model_version && rec.model_version !== currentModelVersion && (
+              <span>· Locked under v{rec.model_version.split('-')[0]}</span>
             )}
             {Boolean(game?.neutral_site) && (
               <>

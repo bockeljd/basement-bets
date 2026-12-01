@@ -1,9 +1,9 @@
 import React, { useEffect } from 'react';
 import api from '../../api/axios';
 import { loadCache } from '../../utils/httpCache';
-import { fmtOdds, fmtTimeEt, formatTeamWithRecord, getTodayEtStr } from './todayHelpers';
+import { fmtTimeEt, getTodayEtStr } from './todayHelpers';
 
-export default function SlatePublication({ day, initialData, onUpdate, matchupProfiles = null }) {
+export default function SlatePublication({ day, initialData, onUpdate }) {
   useEffect(() => {
     const initial = initialData?.day === day ? initialData : null;
     const cached = initial || loadCache('/api/ncaam/publication-status', { date: day })?.payload;
@@ -70,8 +70,6 @@ export default function SlatePublication({ day, initialData, onUpdate, matchupPr
     Number(slate?.evaluation?.actionable_games || 0) + Number(slate?.evaluation?.true_no_bet_games || 0);
   const unlinedGames = Number(slate?.evaluation?.unlined_games ?? slate?.evaluation?.stale_or_missing_odds_games ?? 0);
   const staleGames = Number(slate?.evaluation?.stale_odds_games || 0);
-  const actionableCount = Number(slate?.evaluation?.actionable_games || 0);
-  const betWord = actionableCount === 1 ? 'bet' : 'bets';
   return (
     <div
       className={`min-w-0 break-words rounded-xl border p-3 text-sm text-slate-200 ${
@@ -79,12 +77,11 @@ export default function SlatePublication({ day, initialData, onUpdate, matchupPr
       }`}
       aria-live="polite"
     >
-      <strong>Today&apos;s Picks</strong>{slate?.model_version && ` · v${slate.model_version.split('-')[0]}`} · {labels[slate?.status] || 'Checking today’s games'}
+      <strong>{labels[slate?.status] || 'Checking today’s games'}</strong>
+      {slate?.model_version && ` · Model v${slate.model_version.split('-')[0]}`}
       {slate?.evaluation && (
         <p className="mt-1 text-xs text-slate-400">
-          {linedEvaluated > 0
-            ? `${linedEvaluated} games checked (${actionableCount} ${betWord} · ${slate.evaluation.true_no_bet_games} passed)`
-            : `${slate.evaluation.cached_games} games checked · ${actionableCount} ${betWord}`}
+          {`${linedEvaluated} games evaluated`}
           {unlinedGames > 0 && ` · ${unlinedGames} no line yet`}
           {staleGames > 0 && (
             <span className="text-amber-300 font-semibold">
@@ -102,23 +99,6 @@ export default function SlatePublication({ day, initialData, onUpdate, matchupPr
       {Object.entries(slate?.passes || {}).map(([event, reason]) => (
         <p key={event} className="text-xs text-slate-400 mt-1">Skipped · {reason}</p>
       ))}
-      {slate?.picks?.length > 0 && (
-        <ol className="mt-2 list-decimal pl-5 space-y-0.5 text-xs text-slate-300">
-          {slate.picks.map((p) => {
-            const prof = matchupProfiles?.[p.event_id];
-            const awayStr = formatTeamWithRecord(p.away_team, prof?.away_kenpom?.record);
-            const homeStr = formatTeamWithRecord(p.home_team, prof?.home_kenpom?.record);
-            return (
-              <li key={p.rank} value={p.rank}>{awayStr} @ {homeStr} · {p.selection}
-                {p.bet_line != null && !String(p.selection).includes(String(p.bet_line)) ? ` · Line ${p.bet_line}` : ''}
-                {p.bet_price != null ? ` (${fmtOdds(p.bet_price)})` : ''}
-                {p.model_version && p.model_version !== slate.model_version && ` · v${p.model_version.split('-')[0]}`}
-                {p.locked_at && ` · Locked ${fmtTimeEt(p.locked_at)} ET`}
-                {p.referees?.officials?.length > 0 && ` · Refs ${p.referees.officials.join(', ')}`}</li>
-            );
-          })}
-        </ol>
-      )}
     </div>
   );
 }

@@ -892,7 +892,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   // matching Model Performance so sub-filters inspect the Top 6 slate rather than promoting #7+.
   const scopedTopPlays = useMemo(() => {
     const base = pickViewMode === 'top6' ? top6SlatePlays : actionablePlays;
-    return base.map((item, idx) => ({ ...item, slateRank: item.lockedRank ?? idx + 1 }));
+    return base.map((item, idx) => ({ ...item, slateRank: idx + 1 }));
   }, [pickViewMode, top6SlatePlays, actionablePlays]);
 
   const filteredTopPlays = useMemo(() => {
@@ -1427,7 +1427,6 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               day={selectedDate}
               initialData={publicationStatus}
               onUpdate={setPublicationStatus}
-              matchupProfiles={matchupProfiles}
             />
           )}
           {(scopedTopPlays.length > 1 || actionablePlays.length > top6SlatePlays.length) && (
@@ -1543,6 +1542,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                   rec={item.rec}
                   locked={Boolean(item.locked)}
                   lockedAt={item.lockedAt}
+                  currentModelVersion={leagueFilter === 'NCAAM' && publicationStatus?.day === selectedDate ? publicationStatus.model_version : null}
                   liveQuote={item.liveQuote}
                   analyzedAt={leagueFilter === 'NCAAM' ? item.analyzedAt : null}
                   context={item.context}
