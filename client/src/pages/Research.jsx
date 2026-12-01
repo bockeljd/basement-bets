@@ -980,13 +980,13 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   const tabs = useMemo(() => {
     const base = [
       { id: 'board', label: `All Games (${slateSummary.totalGames})` },
-      { id: 'top_plays', label: `Best Bets (${actionablePlays.length})` },
+      { id: 'top_plays', label: `Best Bets (${scopedTopPlays.length})` },
     ];
     if (leagueFilter === 'NCAAM') {
       base.push({ id: 'parlays', label: 'Parlays' });
     }
     return base;
-  }, [actionablePlays.length, slateSummary.totalGames, leagueFilter]);
+  }, [scopedTopPlays.length, slateSummary.totalGames, leagueFilter]);
 
   useEffect(() => {
     const activeBtn = tablistRef.current?.querySelector(`[data-tab-id="${activeSubTab}"]`);
@@ -1117,13 +1117,13 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               type="button"
               onClick={() => setActiveSubTab('top_plays')}
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-semibold cursor-pointer transition-colors ${
-                actionablePlays.length > 0
+                scopedTopPlays.length > 0
                   ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/30 text-emerald-300'
                   : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300'
               }`}
             >
-              <strong className="font-mono">{actionablePlays.length}</strong>
-              <span>best {actionablePlays.length === 1 ? 'bet' : 'bets'}</span>
+              <strong className="font-mono">{scopedTopPlays.length}</strong>
+              <span>best {scopedTopPlays.length === 1 ? 'bet' : 'bets'}</span>
             </button>
             {actionablePlays.length < 4 && closestLeans.length > 0 && (
               <button
