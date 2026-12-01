@@ -170,6 +170,9 @@ def test_postgres_publisher_freezes_first_six_and_retries(monkeypatch):
         assert [(i["rank"], i["event_id"], i["model_version"]) for i in replaced["items"]] == [
             (1, "event_3", "1.0.0-test"), (2, "event_4", new_version)]
         assert publish_slate()["items"] == replaced["items"]
+        # Both the started ticket and the replacement 35 minutes before tip belong in the ledger.
+        active_history = db.fetch_recommended_history_canonical(league="NCAAM")
+        assert {r["prediction_id"] for r in active_history} == {"prediction_3", "new_pick"}
         history = ncaam_release_history()
         assert {r["prediction_id"] for r in history} == set(original)
         assert next(r for r in history if r["event_id"] == "event_4")["outcome"] == "LOST"

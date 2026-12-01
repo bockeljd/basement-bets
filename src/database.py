@@ -1948,9 +1948,8 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
         e.home_team,
         e.away_team,
         e.start_time,
-        (CASE WHEN COALESCE(gr.away_score, e.away_score) IS NOT NULL AND COALESCE(gr.home_score, e.home_score) IS NOT NULL
-              THEN (COALESCE(gr.away_score, e.away_score) || '-' || COALESCE(gr.home_score, e.home_score))
-              ELSE NULL END) AS score,
+        COALESCE(gr.away_score::text, to_jsonb(e)->>'away_score') || '-' ||
+                COALESCE(gr.home_score::text, to_jsonb(e)->>'home_score') AS score,
         gr.home_score_1h,
         gr.away_score_1h,
         COALESCE(gr.final, FALSE) AS final,
@@ -1988,8 +1987,9 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
         ORDER BY m.analyzed_at DESC
         LIMIT 1
     ) m2 ON (m1.id IS NULL)
-    -- Filter out purely upcoming games if lookback is active (similar to Picks)
-    WHERE (e.start_time <= (NOW() + INTERVAL '10 minutes'))
+    -- Published NCAAM tickets enter the ledger at lock, including pregame pending bets.
+    WHERE (ws.league='NCAAM' AND ws.source='cached' AND rsi.snapshot->>'locked_at' IS NOT NULL)
+       OR e.start_time <= NOW() + INTERVAL '10 minutes'
     ORDER BY ws.date_et DESC, rsi.rank ASC, ws.created_at DESC
     LIMIT %s
     """
@@ -2026,9 +2026,8 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
                 e.home_team,
                 e.away_team,
                 e.start_time,
-                (CASE WHEN COALESCE(gr.away_score, e.away_score) IS NOT NULL AND COALESCE(gr.home_score, e.home_score) IS NOT NULL
-                      THEN (COALESCE(gr.away_score, e.away_score) || '-' || COALESCE(gr.home_score, e.home_score))
-                      ELSE NULL END) AS score,
+                COALESCE(gr.away_score::text, to_jsonb(e)->>'away_score') || '-' ||
+                COALESCE(gr.home_score::text, to_jsonb(e)->>'home_score') AS score,
                 gr.home_score_1h,
                 gr.away_score_1h,
                 COALESCE(gr.final, FALSE) AS final,

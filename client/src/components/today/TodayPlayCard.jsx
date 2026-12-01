@@ -13,6 +13,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import ModelVisualComparison from './ModelVisualComparison';
+import { impliedBreakEvenPctFromAmericanOdds } from '../../utils/odds';
 import {
   fmtTimeEt,
   fmtOdds,
@@ -91,7 +92,9 @@ const TodayPlayCard = ({
               ? 'Spread'
               : betType;
   const isSmartRisk = conf.tier === 'SMART_RISK';
-  const winProb = rec?.calibrated_win_prob ?? rec?.win_prob;
+  const fromBookPrices = ['top_down_spread_edge', 'top_down_total_edge'].some(tag => rec?.movement_tags?.includes(tag));
+  const winProb = fromBookPrices ? rec.win_prob : rec?.calibrated_win_prob ?? rec?.win_prob;
+  const breakEven = impliedBreakEvenPctFromAmericanOdds(rec?.price);
   const sizeInfo = getRecommendedBetSize(rec, bankroll);
   const sizeSummary = sizeInfo ? sizeInfo.summary : conf.tier === 'HIGH' ? '1.5u' : '1u';
   const movTags = dedupeMovementTags(rec?.movement_tags, { isSmartRisk, maxTags: 1 });
@@ -400,25 +403,26 @@ const TodayPlayCard = ({
         <div className="today-play-metrics border-y border-slate-800/80 py-2.5">
           <div className="today-play-metric min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              {isMoneyline ? 'Fair Prob' : 'Our Line'}
+              {isMoneyline ? 'Fair Prob' : 'Projected line'}
             </div>
             <div className="mt-0.5 text-sm font-mono font-bold text-sky-300 leading-snug">
               {fairDisplay}
             </div>
             <div className="text-[11px] text-emerald-400/90 leading-snug">
-              {rec?.edge_points != null ? `+${Math.abs(Number(rec.edge_points)).toFixed(1)} pt edge` : 'Fair line'}
+              {!isMoneyline && rec?.edge_points != null && `${fmtSigned(rec.edge_points, 1)} pts vs book`}
             </div>
           </div>
 
           <div className="today-play-metric min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Win Chance
+              {fromBookPrices ? 'Market-implied chance' : isSpreadType ? 'Cover chance' : 'Win chance'}
             </div>
             <div className="mt-0.5 text-sm font-mono font-bold text-emerald-300 leading-snug">
               {winProb != null ? fmtPct(winProb, 1) : '—'}
             </div>
             <div className="text-[11px] text-slate-400 leading-snug">
-              {evDecimal !== null ? `+${(evDecimal * 100).toFixed(1)}% edge` : 'Model edge'}
+              {evDecimal !== null && `${fmtSigned(evDecimal * 100, 1)}% EV`}
+              {breakEven != null && ` · Break-even ${breakEven.toFixed(1)}%`}
             </div>
           </div>
 
