@@ -268,9 +268,9 @@ def upsert_pick(date_et: str, event_id: str, res: dict, conn=None):
 
 
 def archive_ev_observations(conn, event_id, result):
-    from src.utils.ncaam_quotes import is_retail_book
+    from src.utils.ncaam_quotes import is_playable_retail_book
     for observation in result.get("ev_observations", []):
-        if not is_retail_book(observation.get("book")):
+        if not is_playable_retail_book(observation.get("book")):
             continue
         params = {**observation, "event_id": event_id, "version": result["model_version"]}
         _exec(conn, """WITH verified AS MATERIALIZED (SELECT e.id AS event_id,e.start_time AS tip_at,q.captured_at AS quote_at,

@@ -8,6 +8,9 @@ def test_recent_retail_quote_requires_a_named_book_and_past_capture():
     now = datetime.now(timezone.utc)
     quote = {"book": "FanDuel", "captured_at": now.isoformat()}
     assert recent_retail_quote(quote, now)
+    assert recent_retail_quote({**quote, "book": "draftkings"}, now)
+    for other_book in ("BetRivers", "Caesars", "Pinnacle", "unverified_fanduel"):
+        assert not recent_retail_quote({**quote, "book": other_book}, now)
     for stamp in (None, now + timedelta(seconds=1), now - timedelta(minutes=91)):
         assert not recent_retail_quote({**quote, "captured_at": stamp}, now)
     assert not recent_retail_quote({**quote, "book": "Consensus"}, now)

@@ -2612,8 +2612,7 @@ def ncaam_top6_cutoffs(authorized: bool = Depends(verify_cron_secret)):
                    MAX(d.computed_at) AS latest_computed_at,
                    (SELECT MAX(o.captured_at) FROM odds_snapshots o JOIN events eo ON eo.id = o.event_id
                     WHERE eo.league = 'NCAAM' AND eo.start_time > NOW() + interval '30 minutes'
-                      AND o.price IS NOT NULL AND lower(o.book) NOT IN ('','consensus','unknown','action_open','open')
-                      AND lower(o.book) NOT LIKE 'action\\_book\\_%%'
+                      AND o.price IS NOT NULL AND lower(o.book) IN ('draftkings','fanduel')
                       AND (eo.start_time AT TIME ZONE 'America/New_York')::date = (NOW() AT TIME ZONE 'America/New_York')::date) AS latest_odds_at
             FROM events e
             LEFT JOIN daily_top_picks d ON d.event_id = e.id AND d.league = 'NCAAM'
@@ -3915,7 +3914,7 @@ def _get_ncaam_top_picks_data(
                           AND o.price IS NOT NULL
                           AND o.captured_at <= NOW()
                           AND o.captured_at >= NOW() - interval '90 minutes'
-                          AND lower(COALESCE(o.book, '')) IN ('draftkings', 'fanduel', 'betmgm', 'caesars', 'betrivers', 'bet365', 'espnbet', 'fanatics')
+                          AND lower(COALESCE(o.book, '')) IN ('draftkings', 'fanduel')
                         ORDER BY (lower(COALESCE(o.book, '')) = lower(COALESCE(i.snapshot->>'book', ''))) DESC,
                                  o.captured_at DESC,
                                  o.id DESC
@@ -5140,8 +5139,7 @@ def _build_ncaam_publication_status_payload(day) -> dict:
                       AND o.side = m.sd
                       AND o.price IS NOT NULL
                       AND o.captured_at <= now()
-                      AND lower(o.book) NOT IN ('','consensus','open','action_open','unknown')
-                      AND lower(o.book) NOT LIKE 'action\\_book\\_%%'
+                      AND lower(o.book) IN ('draftkings','fanduel')
                     ORDER BY o.captured_at DESC
                     LIMIT 1
                 ) q1

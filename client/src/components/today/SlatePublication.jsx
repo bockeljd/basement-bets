@@ -79,6 +79,7 @@ export default function SlatePublication({ day, initialData, onUpdate }) {
     >
       <strong>{labels[slate?.status] || 'Checking today’s games'}</strong>
       {slate?.model_version && ` · Model v${slate.model_version.split('-')[0]}`}
+      {slate?.day === getTodayEtStr() && ' · DraftKings & FanDuel'}
       {slate?.evaluation && (
         <p className="mt-1 text-xs text-slate-400">
           {`${linedEvaluated} games evaluated`}

@@ -17,6 +17,7 @@ import statistics
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.utils.ncaam_quotes import is_playable_retail_book
 from src.utils.ev import ev_per_unit, implied_prob_american
 
 
@@ -28,15 +29,6 @@ SHARP_BOOKS = {
     "bookmaker",
     "betonline",
     "betonlineag",
-}
-
-PLAYABLE_RETAIL_BOOKS = {
-    "draftkings",
-    "fanduel",
-    "betmgm",
-    "caesars",
-    "bet365",
-    "betrivers",
 }
 
 EXCLUDED_BOOKS = {"", "open", "action_open", "consensus", "unknown"}
@@ -54,13 +46,6 @@ def _norm_book(book: Any) -> str:
 def is_sharp_book(book: Any) -> bool:
     b = _norm_book(book)
     return b in SHARP_BOOKS or any(k in b for k in SHARP_BOOKS)
-
-
-def is_playable_retail_book(book: Any) -> bool:
-    b = _norm_book(book)
-    if b in EXCLUDED_BOOKS or b.startswith("action_book_") or is_sharp_book(b):
-        return False
-    return b in PLAYABLE_RETAIL_BOOKS or any(k in b for k in PLAYABLE_RETAIL_BOOKS)
 
 
 def is_named_live_book(book: Any) -> bool:

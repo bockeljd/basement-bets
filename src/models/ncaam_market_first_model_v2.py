@@ -45,7 +45,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
     - Structured narratives.
     """
     
-    VERSION = "3.0.1-verified-price-edge"
+    VERSION = "3.0.2-dk-fd"
     
     # Optimized Model Weights (2026-02-01 Sniper Plan)
     # Target: 75% Market / 25% Torvik+KenPom
@@ -2226,17 +2226,17 @@ class NCAAMMarketFirstModelV2(BaseModel):
         # If we produced no actionable recommendations, capture why (for UI).
         block_reason = None
         if not recs and isinstance(market_snapshot, dict):
-            from src.utils.ncaam_quotes import is_retail_book, recent_retail_quote
+            from src.utils.ncaam_quotes import is_playable_retail_book, recent_retail_quote
             as_of = market_snapshot.get('_quote_as_of') or datetime.now(timezone.utc)
             offered = [q for q in raw_snaps if q.get('price') is not None
-                       and is_retail_book(q.get('book'))]
+                       and is_playable_retail_book(q.get('book'))]
             if closest_lean:
                 block_reason = f"{closest_lean['selection']} · {closest_lean['reason']}"
             elif offered and not any(recent_retail_quote(q, as_of) for q in offered):
                 block_reason = "Stale sportsbook odds · no quote inside the 90-minute window"
             else:
                 block_reason = (market_snapshot.get('_no_bet_reason_spread') or market_snapshot.get('_no_bet_reason_total')
-                                or ("No eligible spread, total or first-half offer" if offered else "No named sportsbook price available"))
+                                or ("No eligible spread, total or first-half offer" if offered else "No DraftKings or FanDuel price available"))
 
         # Basic game script (team-efficiency driven; Torvik)
         game_script = []

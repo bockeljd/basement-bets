@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from src.database import _exec, get_db_connection, ensure_recommended_slates_tables
 from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
-from src.utils.ncaam_quotes import is_retail_book
+from src.utils.ncaam_quotes import is_playable_retail_book
 from src.utils.model_performance import rank_top6_items
 from psycopg2.extras import Json
 
@@ -144,8 +144,8 @@ def publish_slate(date_et=None):
             if not row["id"]:
                 stale_holds[row["event_id"]] = f"{matchup_label} · Model prediction awaiting persistence"
                 continue
-            if not is_retail_book(row["book"]):
-                stale_holds[row["event_id"]] = f"{matchup_label} · Awaiting a retail sportsbook price"
+            if not is_playable_retail_book(row["book"]):
+                stale_holds[row["event_id"]] = f"{matchup_label} · Awaiting a DraftKings or FanDuel price"
                 continue
             if not timedelta(0) <= now - row["computed_at"] <= timedelta(minutes=90):
                 stale_holds[row["event_id"]] = f"{matchup_label} · Model forecast stale (>90m old)"

@@ -791,6 +791,10 @@ def test_parlays_today_accepts_date_filter_and_validates_format(monkeypatch):
                     "day_et": "2026-11-15",
                 },
             ])
+        if "canon_book" in s:
+            return _FakeCursor([dict(event_id=eid, market_type="MONEYLINE", side="HOME",
+                                     canon_book="DraftKings", price=price, line_value=None)
+                                for eid, price in [("evt_1",-180), ("evt_2",-150)]])
         return _FakeCursor([("2026-11-15",)])
 
     monkeypatch.setattr(db, "get_db_connection", lambda: _FakeConn())
@@ -1150,8 +1154,8 @@ def test_ncaam_model_hardening_and_sync(monkeypatch):
         "spread_home": -7.0,
         "spread_price_home": 0,
         "total": None,
-        "_best_spread_home": {"line_value": -7.0, "price": 5000, "captured_at": datetime.now(timezone.utc), "book": "DK"},
-        "_best_spread_away": {"line_value": 7.0, "price": 0, "captured_at": datetime.now(timezone.utc), "book": "FD"},
+        "_best_spread_home": {"line_value": -7.0, "price": 5000, "captured_at": datetime.now(timezone.utc), "book": "DraftKings"},
+        "_best_spread_away": {"line_value": 7.0, "price": 0, "captured_at": datetime.now(timezone.utc), "book": "FanDuel"},
     }
     res_whole = model.analyze("hard1", market_snapshot=snap_whole, event_context=ev_ctx, persist=True, relax_gates=True)
     assert not res_whole["recommendations"]
@@ -1251,7 +1255,7 @@ def test_ncaam_model_leak_fixes_and_clv_capture(monkeypatch):
         "spread_home": -3.5,
         "spread_price_home": -110,
         "total": 146.0,
-        "_best_spread_away": {"line_value": 3.5, "price": -108, "captured_at": datetime.now(timezone.utc), "book": "DK"},
+        "_best_spread_away": {"line_value": 3.5, "price": -108, "captured_at": datetime.now(timezone.utc), "book": "DraftKings"},
         "_market_consensus": {
             "open_spread_home": -2.5,
             "current_spread_home": -3.5,
@@ -1646,6 +1650,10 @@ def test_parlays_today_uses_context_json_totals_closest_lean_and_dk_line_match(m
         if "from odds_snapshots" in s and "canon_book" in s:
             # DraftKings has a DIFFERENT line (-150.5) on evt_tot; must NOT overwrite -108 at 148.5!
             return _FakeCursor([
+                dict(event_id="evt_tot", market_type="TOTAL", side="OVER",
+                     canon_book="FanDuel", line_value=148.5, price=-108),
+                dict(event_id="evt_hf", market_type="MONEYLINE", side="HOME",
+                     canon_book="FanDuel", line_value=None, price=-240),
                 {
                     "event_id": "evt_tot",
                     "market_type": "TOTAL",

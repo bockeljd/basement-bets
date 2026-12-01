@@ -425,15 +425,16 @@ def _price_multi_leg_combo(
     now_utc: Optional[datetime] = None,
 ):
     """Select the highest payout whose individual legs qualify at the quoted prices."""
-    shared = [book for book in ("DraftKings", "FanDuel")
+    from src.utils.ncaam_quotes import PLAYABLE_BOOKS
+    shared = [book for book in PLAYABLE_BOOKS
               if all(book in leg.get("_dk_fd_prices", {}) for leg in legs)]
     best = None
     ref_now = now_utc or datetime.now(timezone.utc)
-    for book in shared or [None]:
+    for book in shared:
         priced = []
         decimal = 1.0
         for leg in legs:
-            price = int(leg["_dk_fd_prices"][book] if book else leg["price"])
+            price = int(leg["_dk_fd_prices"][book])
             odds = dec_from_american(price)
             probability = float(leg["win_prob"])
             ev = probability * odds - 1
@@ -446,8 +447,7 @@ def _price_multi_leg_combo(
                 break
             orig_book = str(leg.get("book") or "").strip().lower()
             orig_price = leg.get("price")
-            new_book = str(book or leg.get("book") or "").strip().lower()
-            book_changed = bool(book and orig_book and new_book != orig_book)
+            book_changed = bool(orig_book and book.lower() != orig_book)
             try:
                 price_worsened = bool(
                     orig_price is not None and odds < dec_from_american(int(orig_price))
@@ -456,8 +456,7 @@ def _price_multi_leg_combo(
                 price_worsened = False
             work_leg = dict(leg)
             work_leg.update(price=price, ev=ev, ev_per_unit=ev)
-            if book:
-                work_leg.update(book=book, quote_at=leg.get("_book_times", {}).get(book))
+            work_leg.update(book=book, quote_at=leg.get("_book_times", {}).get(book))
             if str(work_leg.get("outcome") or "PENDING").upper() in ("PENDING", "") and (
                 book_changed or price != orig_price or not work_leg.get("bet_timing")
             ):
@@ -473,9 +472,7 @@ def _price_multi_leg_combo(
             decimal *= odds
         if len(priced) != len(legs) or (best and decimal <= best[1]):
             continue
-        names = {str(item.get("book") or "").strip().lower() for item in priced}
-        same_book = len(names) == 1 and not names.intersection({"", "consensus"})
-        best = priced, decimal, priced[0].get("book") if same_book else None, same_book
+        best = priced, decimal, book, True
     return best
 
 
@@ -779,12 +776,13 @@ def compute_ncaam_parlays_today(
             LIMIT 1
           ) s_home ON TRUE
           JOIN LATERAL (
-            SELECT price, book
-            FROM odds_snapshots
-            WHERE event_id = e.id AND market_type = 'MONEYLINE' AND side = 'HOME'
-              AND COALESCE(book, '') NOT IN ('action_open', 'open')
-              AND price IS NOT NULL
-            ORDER BY (CASE WHEN LOWER(COALESCE(book,'')) LIKE '%%draftkings%%' OR LOWER(COALESCE(book,'')) LIKE '%%fanduel%%' THEN 0 ELSE 1 END), price DESC, captured_at DESC
+            SELECT price, book FROM (
+              SELECT DISTINCT ON (lower(book)) book, price, captured_at FROM odds_snapshots
+              WHERE event_id=e.id AND market_type='MONEYLINE' AND side='HOME'
+                AND lower(book) IN ('draftkings','fanduel')
+                AND captured_at BETWEEN LEAST(now(),e.start_time)-interval '90 minutes' AND LEAST(now(),e.start_time)
+              ORDER BY lower(book),captured_at DESC,id DESC
+            ) latest WHERE abs(price)>=100 ORDER BY price DESC,captured_at DESC
             LIMIT 1
           ) ml_home ON TRUE
           LEFT JOIN LATERAL (

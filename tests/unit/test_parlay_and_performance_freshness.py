@@ -505,10 +505,11 @@ def _mock_parlay_db(monkeypatch, *, today_et, ml_rows, dtp_rows, inserts_out):
         if "canon_book" in s:
             quotes = [dict(event_id=r["event_id"], market_type="MONEYLINE", side="HOME",
                            canon_book="DraftKings", line_value=None, price=r["price"]) for r in ml_rows]
-            quotes += [dict(event_id=r["event_id"], market_type=r["rec_json"]["bet_type"],
-                            side=r["rec_json"]["side"], canon_book="DraftKings",
-                            line_value=r["rec_json"]["market_line"], price=r["rec_json"]["price"])
-                       for r in dtp_rows if isinstance(r.get("rec_json"), dict) and r["rec_json"].get("market_line") is not None]
+            for row in dtp_rows:
+                rec = row.get("rec_json") or (row.get("context_json") or {}).get("closest_lean") or {}
+                if rec.get("market_line") is not None:
+                    quotes.append(dict(event_id=row["event_id"], market_type=rec["bet_type"], side=rec["side"],
+                                       canon_book="DraftKings", line_value=rec["market_line"], price=rec["price"]))
             return _FakeCursor([{**r, "captured_at": datetime.now(timezone.utc)} for r in quotes])
         if "insert into recommended_parlays" in s:
             inserts_out.append((sql, params))
@@ -953,7 +954,7 @@ def test_ml_win_prob_from_spread_heavy_tail_and_early_season():
     assert abs((p_home_cal + p_away_cal) - 1.0) < 1e-9
 
 
-def test_secondary_parlay_ranking_relaxes_same_book_thrashing(monkeypatch):
+def test_secondary_and_official_parlays_require_a_shared_playable_book(monkeypatch):
     from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
 
     now = datetime.now(timezone.utc)
@@ -1051,6 +1052,8 @@ def test_secondary_parlay_ranking_relaxes_same_book_thrashing(monkeypatch):
                 {"event_id": "evt_s1", "market_type": "MONEYLINE", "side": "HOME", "captured_at": datetime.now(timezone.utc), "canon_book": "DraftKings", "line_value": None, "price": -110},
                 {"event_id": "evt_s2", "market_type": "MONEYLINE", "side": "HOME", "captured_at": datetime.now(timezone.utc), "canon_book": "DraftKings", "line_value": None, "price": -110},
             ])
+        if "insert into recommended_parlays" in s:
+            return _FakeCursor([{"locked_at": datetime.now(timezone.utc)}])
         return _FakeCursor([])
 
     monkeypatch.setattr(db, "get_db_connection", lambda: _CommitFakeConn())
@@ -1059,15 +1062,13 @@ def test_secondary_parlay_ranking_relaxes_same_book_thrashing(monkeypatch):
 
     res = compute_ncaam_parlays_today(date=today_et, persist=False)
     hc = res["high_confidence"]
-    assert len(hc) >= 2
-    # Secondary high_confidence no longer puts weak same_book ahead of strong mixed-book pair
-    assert {lg["event_id"] for lg in hc[0]["legs"]} == {"evt_m1", "evt_m2"}
-    assert hc[0]["same_book"] is False
-    # Official daily parlay still prefers single-book executable combo when available
+    assert hc
+    assert all(combo["same_book"] for combo in hc)
+    assert all({leg["event_id"] for leg in combo["legs"]} != {"evt_m1", "evt_m2"} for combo in hc)
     odp = res["official_daily_parlay"]
     assert odp is not None
     assert odp["same_book"] is True
-    assert {lg["event_id"] for lg in odp["legs"]} == {"evt_s1", "evt_s2"}
+    assert all(lg["book"] == odp["parlay_book"] == "DraftKings" for lg in odp["legs"])
 
 
 def test_publication_timing_uses_earliest_tip_and_requires_a_verified_lock():

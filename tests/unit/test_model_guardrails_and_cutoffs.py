@@ -961,7 +961,8 @@ def test_line_shopping_requires_earned_ev_and_does_not_invent_backtest_results(m
         under = quote("TOTAL", "DraftKings", "UNDER", 146.5)
         snap = dict(spread_home=-8, total=145, _quote_as_of=now, _sharp_spread_home=-8,
                     _sharp_total=145, _best_spread_away=dog, _best_total_under=under,
-                    _raw_snaps=[*raw, dog, under])
+                    _raw_snaps=[*raw, dog, under, {**dog, "book":"BetRivers", "price":110},
+                                {**under, "book":"Caesars", "price":110}])
         recs = model._generate_recommendations(
             mu_s=-8, sig_s=spread_sigma, mu_t=145, sig_t=total_sigma, snap=snap,
             event={"id":"regression","home_team":"Home","away_team":"Away"}, torvik_view={"lean":"Home"},
@@ -970,6 +971,7 @@ def test_line_shopping_requires_earned_ev_and_does_not_invent_backtest_results(m
         topdown = [r for r in recs if r.get("top_down_edge")]
         assert {r["market"] for r in topdown} == ({"SPREAD", "TOTAL"} if eligible else set())
         for rec in topdown:
+            assert rec["book"] == "DraftKings"
             assert rec["archetype"] == {"key": "top_down_" + rec["market"].lower()}
             expected = model._calculate_ev(rec["win_prob"], rec["price"], model._push_probability(rec["line"]))
             assert abs(rec["top_down_ev"] - expected) < 0.0011  # probability displayed to three decimals

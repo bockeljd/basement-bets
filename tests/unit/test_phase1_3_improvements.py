@@ -101,6 +101,8 @@ def test_build_three_leg_high_payout_parlays_builds_valid_combo_and_enforces_cap
         },
     ]
 
+    for leg in legs:
+        leg["_dk_fd_prices"] = {"FanDuel": leg["price"]}
     combos = build_three_leg_high_payout_parlays(
         legs,
         odds_lo=300,
