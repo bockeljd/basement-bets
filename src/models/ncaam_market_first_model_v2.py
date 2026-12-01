@@ -45,7 +45,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
     - Structured narratives.
     """
     
-    VERSION = "3.0.2-dk-fd"
+    VERSION = "3.0.3-dk-fd"
     
     # Optimized Model Weights (2026-02-01 Sniper Plan)
     # Target: 75% Market / 25% Torvik+KenPom
@@ -5783,27 +5783,21 @@ class NCAAMMarketFirstModelV2(BaseModel):
     def _get_all_recent_odds(self, event_id: str) -> List[Dict]:
 
         query = """
-        SELECT market_type, side, line_value, price, book, captured_at
-        FROM odds_snapshots 
-        WHERE event_id = :eid 
-        ORDER BY captured_at DESC
-        LIMIT 200
+            SELECT market_type, side, line_value, price, book, captured_at
+            FROM odds_snapshots
+            WHERE event_id = %s
+              AND captured_at <= statement_timestamp()
+              AND (captured_at >= statement_timestamp() - interval '90 minutes' OR lower(book) IN ('open','action_open'))
+            ORDER BY captured_at DESC, id DESC
         """
         with get_db_connection() as conn:
-            rows = _exec(conn, query, {"eid": event_id}).fetchall()
-            raw_rows = [dict(r) for r in rows] if rows else []
-
-        # Deduplicate to latest snapshot per (book, market_type, side) so stale history
-        # cannot outrank current lines during consensus/best-price selection.
-        seen_keys = set()
-        deduped: List[Dict] = []
-        for row in raw_rows:
-            key = (row.get("book"), row.get("market_type"), row.get("side"))
-            if key in seen_keys:
-                continue
-            seen_keys.add(key)
-            deduped.append(row)
-        return deduped
+            rows = _exec(conn, query, (event_id,)).fetchall()
+        latest = {}
+        for row in rows:
+            key = (str(row["book"]).lower(), row["market_type"], row["side"])
+            if key not in latest:
+                latest[key] = dict(row)
+        return list(latest.values())
 
     def _get_council_verdict(self, event_id: str) -> Optional[Dict]:
         """

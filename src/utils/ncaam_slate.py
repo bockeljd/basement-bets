@@ -3,6 +3,12 @@
 import re
 
 _TEAM_KEY_REPLACEMENTS = (
+    ("texas-arlington mavericks", "ut arlington mavericks"),
+    ("ualbany great danes", "albany great danes"),
+    ("southern methodist mustangs", "smu mustangs"),
+    ("seattle u redhawks", "seattle redhawks"),
+    ("southern university jaguars", "southern jaguars"),
+    ("champion christian college", "champion christian tigers"),
     ("north carolina state", "nc state"),
     ("n.c. state", "nc state"),
     ("n.c. st.", "nc state"),

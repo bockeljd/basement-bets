@@ -100,6 +100,19 @@ class TeamMatcher:
 
         best_match = None
 
+        # A shorter school prefix (Texas, LSU or Southern) identifies a different team.
+        school_aliases = {
+            "texas arlington mavericks": ("UT Arlington",),
+            "ut arlington mavericks": ("UT Arlington",),
+            "lsu new orleans privateers": ("LSU New Orleans", "New Orleans"),
+            "southern indiana screaming eagles": ("Southern Indiana", "S. Indiana"),
+        }
+        if norm_event in school_aliases:
+            match = next((norm_source_map[self.normalize(name)] for name in school_aliases[norm_event]
+                          if self.normalize(name) in norm_source_map), None)
+            self._cache[cache_key] = match
+            return match
+
         # 1. Exact Match Check
         if norm_event in norm_source_map:
             best_match = norm_source_map[norm_event]
