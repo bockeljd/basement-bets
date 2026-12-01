@@ -10,6 +10,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../../'
 
 from src.database import get_db_connection, _exec
 from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+from src.utils.ncaam_quotes import PLAYABLE_BOOKS, is_playable_retail_book
 from src.utils.model_performance import compute_top6_quality_score, rank_top6_items
 
 
@@ -39,20 +40,21 @@ def _odds_has_created_at(conn) -> bool:
 
 
 def _best_book_line_before(conn, event_id: str, market_type: str, side: str, cutoff: datetime):
-    """Fetch the best bettable retail line & price across all live books before tipoff."""
+    """Return the best of the latest eligible DraftKings and FanDuel quotes."""
     created_filter = "AND created_at <= %s" if _odds_has_created_at(conn) else ""
     line_filter = "" if market_type == "MONEYLINE" else "AND line_value IS NOT NULL"
-    params = (event_id, market_type, side, cutoff, cutoff, cutoff) if created_filter else (event_id, market_type, side, cutoff, cutoff)
+    params = (event_id, market_type, side, [book.lower() for book in PLAYABLE_BOOKS], cutoff, cutoff)
+    if created_filter:
+        params += (cutoff,)
     rows = _exec(conn, f"""
-        SELECT DISTINCT ON (book) book, line_value, price, captured_at
+        SELECT DISTINCT ON (lower(trim(book))) book, line_value, price, captured_at
         FROM odds_snapshots
         WHERE event_id=%s AND market_type=%s AND side=%s
-          AND lower(COALESCE(book, '')) NOT IN ('action_open', 'open', '', 'consensus')
-          AND lower(book) !~ '^action_book_' AND price IS NOT NULL
+          AND lower(trim(book)) = ANY(%s) AND price IS NOT NULL
           {line_filter}
           AND captured_at BETWEEN %s - interval '90 minutes' AND %s
           {created_filter}
-        ORDER BY book, captured_at DESC
+        ORDER BY lower(trim(book)), captured_at DESC, id DESC
     """, params).fetchall()
     if not rows:
         return None
@@ -171,7 +173,7 @@ def _simulate_parlays(parlay_legs: list[dict]) -> dict:
     by_day: dict[str, list[dict]] = {}
     for leg in parlay_legs or []:
         day_k = str(leg.get("day_et") or "")
-        if day_k:
+        if day_k and is_playable_retail_book(leg.get("book")):
             by_day.setdefault(day_k, []).append(leg)
 
     high_conf_all: list[dict] = []
@@ -188,6 +190,8 @@ def _simulate_parlays(parlay_legs: list[dict]) -> dict:
                 a = legs[i]
                 b = legs[j]
                 if not a.get("event_id") or a.get("event_id") == b.get("event_id"):
+                    continue
+                if a["book"].strip().lower() != b["book"].strip().lower():
                     continue
                 oa = str(a.get("outcome") or "").upper()
                 ob = str(b.get("outcome") or "").upper()
@@ -739,8 +743,8 @@ def main():
                 '_raw_snaps': []
             }
             if mode == 'simulate':
-                best_ml_h = _best_book_line_before(conn, event_id, 'MONEYLINE', 'HOME', cutoff) or _latest_line_before(conn, event_id, 'MONEYLINE', 'HOME', cutoff)
-                best_ml_a = _best_book_line_before(conn, event_id, 'MONEYLINE', 'AWAY', cutoff) or _latest_line_before(conn, event_id, 'MONEYLINE', 'AWAY', cutoff)
+                best_ml_h = _best_book_line_before(conn, event_id, 'MONEYLINE', 'HOME', cutoff)
+                best_ml_a = _best_book_line_before(conn, event_id, 'MONEYLINE', 'AWAY', cutoff)
                 if best_ml_h:
                     market_snapshot['_best_moneyline_home'] = best_ml_h
                 if best_ml_a:
@@ -852,6 +856,7 @@ def main():
                                     'market_type': 'MONEYLINE',
                                     'pick': g['home_team'],
                                     'price': ml_pr,
+                                    'book': ml_h_quote['book'],
                                     'win_prob': round(wp_cal_ml, 4),
                                     'ev': round(ev_ml, 4),
                                     'risk_tier': 'CORE',
@@ -908,6 +913,7 @@ def main():
                                 'market_type': bt_l,
                                 'pick': cand_leg.get('selection'),
                                 'price': price_l,
+                                'book': cand_leg.get('book'),
                                 'win_prob': float(cand_leg.get('win_prob') or 0.53),
                                 'ev': float(cand_leg.get('ev') or 0.0),
                                 'risk_tier': cand_tier,

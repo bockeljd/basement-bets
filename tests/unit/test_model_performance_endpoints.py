@@ -1748,12 +1748,12 @@ def test_backtest_simulate_summarizes_risk_tier_top6_and_parlays():
         {"event_id": "e7", "day_et": "2026-11-20", "market_type": "SPREAD", "bet_line": -23.5, "ev_per_unit": 0.032, "win_prob_lb10": 0.521, "is_smart_risk": False, "risk_tier": "CORE", "outcome": "LOSS", "pnl_units": -1.0},
     ]
     parlay_legs = [
-        {"event_id": "p1", "day_et": "2026-11-20", "market_type": "MONEYLINE", "pick": "Duke", "price": -220, "win_prob": 0.74, "ev": 0.075, "risk_tier": "CORE", "outcome": "WIN"},
-        {"event_id": "p2", "day_et": "2026-11-20", "market_type": "MONEYLINE", "pick": "Kansas", "price": -200, "win_prob": 0.72, "ev": 0.080, "risk_tier": "CORE", "outcome": "WIN"},
-        {"event_id": "p3", "day_et": "2026-11-20", "market_type": "SPREAD", "pick": "Iona -4.5", "price": -110, "win_prob": 0.57, "ev": 0.088, "risk_tier": "CORE", "outcome": "WIN"},
-        {"event_id": "p4", "day_et": "2026-11-20", "market_type": "TOTAL", "pick": "OVER 148.5", "price": -105, "win_prob": 0.56, "ev": 0.093, "risk_tier": "SMART_RISK", "outcome": "PUSH"},
-        {"event_id": "p5", "day_et": "2026-11-20", "market_type": "SPREAD", "pick": "Rider +3.5", "price": 100, "win_prob": 0.535, "ev": 0.070, "risk_tier": "SMART_RISK", "outcome": "WIN"},
-        {"event_id": "p6", "day_et": "2026-11-20", "market_type": "SPREAD", "pick": "Siena +5.5", "price": -108, "win_prob": 0.55, "ev": 0.059, "risk_tier": "CORE", "outcome": "WIN"},
+        {"event_id": "p1", "book": "FanDuel", "day_et": "2026-11-20", "market_type": "MONEYLINE", "pick": "Duke", "price": -220, "win_prob": 0.74, "ev": 0.075, "risk_tier": "CORE", "outcome": "WIN"},
+        {"event_id": "p2", "book": "FanDuel", "day_et": "2026-11-20", "market_type": "MONEYLINE", "pick": "Kansas", "price": -200, "win_prob": 0.72, "ev": 0.080, "risk_tier": "CORE", "outcome": "WIN"},
+        {"event_id": "p3", "book": "FanDuel", "day_et": "2026-11-20", "market_type": "SPREAD", "pick": "Iona -4.5", "price": -110, "win_prob": 0.57, "ev": 0.088, "risk_tier": "CORE", "outcome": "WIN"},
+        {"event_id": "p4", "book": "FanDuel", "day_et": "2026-11-20", "market_type": "TOTAL", "pick": "OVER 148.5", "price": -105, "win_prob": 0.56, "ev": 0.093, "risk_tier": "SMART_RISK", "outcome": "PUSH"},
+        {"event_id": "p5", "book": "FanDuel", "day_et": "2026-11-20", "market_type": "SPREAD", "pick": "Rider +3.5", "price": 100, "win_prob": 0.535, "ev": 0.070, "risk_tier": "SMART_RISK", "outcome": "WIN"},
+        {"event_id": "p6", "book": "FanDuel", "day_et": "2026-11-20", "market_type": "SPREAD", "pick": "Siena +5.5", "price": -108, "win_prob": 0.55, "ev": 0.059, "risk_tier": "CORE", "outcome": "WIN"},
     ]
     sim = summarize_simulate_backtest(bets, parlay_legs)
     assert sim["n_bets"] == 7
@@ -1766,6 +1766,10 @@ def test_backtest_simulate_summarizes_risk_tier_top6_and_parlays():
     assert sim["parlays"]["plus_money_parlays"]["n_parlays"] >= 1
     assert sim["parlays"]["total_pnl_units"] > 0.0
     assert sim["sized_pnl_units"] == pytest.approx(2.591, abs=0.01)
+
+    for other_book in ("DraftKings", "BetRivers", None):
+        mixed = [parlay_legs[0], {**parlay_legs[1], "book": other_book}]
+        assert summarize_simulate_backtest([], mixed)["parlays"]["n_parlays"] == 0
 
     # Hardening: missing day_et/start_time and invalid parlay odds (price=0) do not crash
     bad_sim = summarize_simulate_backtest(
