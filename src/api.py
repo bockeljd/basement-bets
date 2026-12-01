@@ -5089,6 +5089,22 @@ async def get_ncaam_history(request: Request, limit: int = 100, user: dict = Dep
     # Short TTL: avoids re-downloading large payloads + reduces DB reads.
     return _cached_json(request, cache_key, ttl_s=int(os.getenv('NCAAM_HISTORY_TTL_SECONDS', '60')), build_fn=_build)
 
+@app.get("/api/ncaam/independent-openers")
+def ncaam_independent_openers(date: str):
+    """First saved research forecasts for the requested ET slate."""
+    from src.database import _exec, get_db_connection
+    try:
+        day = datetime.strptime(date, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Expected YYYY-MM-DD")
+    with get_db_connection() as conn:
+        rows = _exec(conn, """SELECT event_id,home_team,away_team,start_time,captured_at,version,forecast
+            FROM ncaam_independent_openers
+            WHERE (start_time AT TIME ZONE 'America/New_York')::date=%s
+            ORDER BY start_time,event_id""", (day,)).fetchall()
+    return [dict(row) for row in rows]
+
+
 # One official slate per ET day, including historical days with both full and cached runs.
 _NCAAM_SLATES = """(SELECT DISTINCT ON (date_et) * FROM recommended_slates
     WHERE league='NCAAM' AND source IN ('cached','full')

@@ -83,6 +83,13 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 -c "import json; from src.services.ncaam_publisher import publish_slate; res = publish_slate(); print('[TOP6_PUBLISH]', json.dumps(res, default=str))"
 
+      - name: Capture independent NCAAM openers
+        if: ${{ !inputs.backfill_pending }}
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python3 -m src.scripts.capture_ncaam_openers
+
       - name: Sync Official Daily Parlay
         if: ${{ !inputs.backfill_pending }}
         env:
