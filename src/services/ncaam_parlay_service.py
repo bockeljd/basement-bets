@@ -611,7 +611,7 @@ def compute_ncaam_parlays_today(
         if parlay_odds_hi in (800, 120):
             parlay_odds_hi = 140
 
-    from src.database import _exec, get_admin_db_connection, get_db_connection
+    from src.database import _exec, get_db_connection
 
     date_predicate = (
         "(e.start_time AT TIME ZONE 'America/New_York')::date = %(target_date)s::date"
@@ -1527,34 +1527,6 @@ def compute_ncaam_parlays_today(
                         ukey = hashlib.sha256(("NCAAM|ML2|" + pair_key).encode()).hexdigest()
                         bucket = "high_confidence" if chosen in high_conf else "payout_band"
                         pid = hashlib.sha256((str(date_et_val) + "|" + ukey).encode()).hexdigest()
-
-                        ddl = """
-                          CREATE TABLE IF NOT EXISTS recommended_parlays (
-                            id TEXT PRIMARY KEY,
-                            league TEXT NOT NULL,
-                            date_et TEXT NOT NULL,
-                            kind TEXT NOT NULL,
-                            bucket TEXT,
-                            american_odds INTEGER,
-                            p_win REAL,
-                            ev REAL,
-                            event_id_1 TEXT,
-                            event_id_2 TEXT,
-                            parlay_json TEXT,
-                            locked_at TIMESTAMPTZ,
-                            created_at TIMESTAMPTZ DEFAULT NOW(),
-                            UNIQUE(league, date_et, kind, event_id_1, event_id_2)
-                          );
-                        """
-                        try:
-                            with get_admin_db_connection() as conn:
-                                with conn.cursor() as cur:
-                                    cur.execute(ddl)
-                                    cur.execute("ALTER TABLE recommended_parlays ADD COLUMN IF NOT EXISTS parlay_json TEXT;")
-                                    cur.execute("ALTER TABLE recommended_parlays ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ;")
-                                conn.commit()
-                        except Exception:
-                            pass
 
                         with get_db_connection() as conn:
                             _exec(conn, "SELECT pg_advisory_xact_lock(hashtext(%s))", ("NCAAM:ML2:" + date_et_val,))

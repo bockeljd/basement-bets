@@ -308,12 +308,40 @@ def init_agent_traces_db():
         conn.commit()
     print("Agent Traces table initialized.")
 
+def init_recommended_parlays_db():
+    schema = """
+    CREATE TABLE IF NOT EXISTS recommended_parlays (
+      id TEXT PRIMARY KEY,
+      league TEXT NOT NULL,
+      date_et TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      bucket TEXT,
+      american_odds INTEGER,
+      p_win REAL,
+      ev REAL,
+      event_id_1 TEXT,
+      event_id_2 TEXT,
+      parlay_json TEXT,
+      locked_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      UNIQUE(league, date_et, kind, event_id_1, event_id_2)
+    );
+    ALTER TABLE recommended_parlays ADD COLUMN IF NOT EXISTS parlay_json TEXT;
+    ALTER TABLE recommended_parlays ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ;
+    """
+    with get_admin_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(schema)
+        conn.commit()
+
+
 def init_db():
     print("[DB] Initializing Database (Postgres Only)...")
     init_events_db()
     init_snapshots_db()
     init_daily_top_picks_db()
     init_model_history_db()
+    init_recommended_parlays_db()
     init_settlement_db()
     init_users_db()
     init_game_results_db()
