@@ -3,7 +3,7 @@ import math
 import json
 import os
 from datetime import datetime, timezone
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from src.services.torvik_projection import TorvikProjectionService
