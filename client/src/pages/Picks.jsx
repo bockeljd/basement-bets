@@ -42,7 +42,7 @@ export default function Picks({ onAddBet }) {
   const [extrasError,setExtrasError] = useState(false);
   const [limit,setLimit] = useState(30);
   const historyRequest = useRef(0);
-  const load = async () => {
+  const load = async ({ checkPending = true } = {}) => {
     const request = ++historyRequest.current;
     setLoading(true);
     setErr(null);
@@ -81,7 +81,7 @@ export default function Picks({ onAddBet }) {
 
         const cooldownKey = 'grade_auto_attempt_ts';
         const lastAttemptMs = Number(sessionStorage.getItem(cooldownKey) || 0);
-        if (needsGrade && (!lastAttemptMs || nowMs - lastAttemptMs > 15 * 60 * 1000)) {
+        if (checkPending && needsGrade && (!lastAttemptMs || nowMs - lastAttemptMs > 15 * 60 * 1000)) {
           sessionStorage.setItem(cooldownKey, String(nowMs));
           await api.post('/api/research/grade', null, {
             params: { backfill_pending: true, backfill_days: 7, max_grade_rows: 1000 },
@@ -160,7 +160,31 @@ export default function Picks({ onAddBet }) {
   const picks = useMemo(() => history.filter(r => version && r.model_version === version &&
     r.source_type === 'canonical_slate' && ['cached','full'].includes(r.source)), [history,version]);
   const core = picks.filter(r => performanceGroup(r) === 'core');
+  useEffect(() => {
+    if (loading || isGrading || !updated) return;
+    const refresh = () => {
+      if (document.hidden || Date.now() - updated.getTime() < 60_000) return;
+      void load({ checkPending: false });
+    };
+    const checkForFinals = () => {
+      if (picks.some(r => !normalizeOutcome(getRawOutcome(r)) && Date.parse(r.start_time) <= Date.now())) refresh();
+    };
+    const timer = window.setInterval(checkForFinals, 5 * 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [updated, loading, isGrading, picks]);
+
+  const seasonGraded = history.filter(r => performanceGroup(r) === 'core' &&
+    ['WON','LOST','PUSH'].includes(normalizeOutcome(getRawOutcome(r))));
+  const seasonStats = computeRecordStats(seasonGraded);
   const risk = picks.filter(r => performanceGroup(r) === 'smart');
+  const resultsFirst = [...core].sort((a,b) =>
+    Number(!!normalizeOutcome(getRawOutcome(b))) - Number(!!normalizeOutcome(getRawOutcome(a))));
   const stats = computeRecordStats(core);
   const markets = new Map();
   const daily = new Map();
@@ -205,6 +229,7 @@ export default function Picks({ onAddBet }) {
             <div className="text-xs text-slate-400">{getPerformanceDay(r)} {tipLabel(r)} · {r.book} · {formatLineAndOdds(r)}</div>
           </div>
           <div className="text-right"><strong className={gradeColor[outcome] || 'text-sky-300'}>{gradeLabel[outcome] || 'Waiting'}</strong>
+            {r.final && r.score && <div className="text-xs text-slate-300">Final: {r.score} (away–home)</div>}
             {outcome && outcome !== 'VOID' && <div className="text-xs">{dollars(computeRowProfitUnits(r))} at $10</div>}
             {onAddBet && outcome !== 'VOID' && <button className="block ml-auto text-xs text-indigo-300 underline" onClick={() => onAddBet({sport:'NCAAM',market:formatMarketLabel(r),game:formatMatchup(r),pick:formatPickLabel(r),odds:getEffectivePrice(r),book:r.book,status:outcome || 'PENDING',placed_at:getPerformanceDay(r)})}>Log bet</button>}
           </div></li>;
@@ -223,11 +248,12 @@ export default function Picks({ onAddBet }) {
     {gradeMessage && <p role="status">{gradeMessage}</p>}
     {!updated ? !err && <p role="status">Loading current picks…</p> : <>
       <section className="ui-card p-5 space-y-4" aria-labelledby="results-title">
-        <h2 id="results-title" className="text-xl font-semibold">Main picks</h2>
+        <h2 id="results-title" className="text-xl font-semibold">Current model · main picks</h2>
+        <p className="text-xs text-slate-400">Results checked {tipTime.format(updated)} ET</p>
         <div className="grid gap-5 grid-cols-2 sm:grid-cols-3">
-          <div><p className="text-sm text-slate-400">Profit at $10 per pick</p><p className={'text-3xl font-bold '+moneyColor(stats.profitUnits)}>{stats.settled ? dollars(stats.profitUnits) : '—'}</p></div>
-          <div><p className="text-sm text-slate-400">Win rate</p><p className="text-3xl font-bold">{stats.decided ? stats.winRate.toFixed(1)+'%' : '—'}</p></div>
-          <div><p className="text-sm text-slate-400">Return on bets</p><p className={'text-3xl font-bold '+moneyColor(stats.profitUnits)}>{stats.settled ? stats.roiPct.toFixed(1)+'%' : '—'}</p></div>
+          <div><p className="text-sm text-slate-400">Profit at $10 per pick</p><p className={'text-3xl font-bold '+moneyColor(stats.profitUnits)}>{dollars(stats.profitUnits)}</p></div>
+          <div><p className="text-sm text-slate-400">Win rate</p><p className="text-3xl font-bold">{stats.decided ? stats.winRate.toFixed(1)+'%' : <span className="text-base">Awaiting a decision</span>}</p></div>
+          <div><p className="text-sm text-slate-400">Return on bets</p><p className={'text-3xl font-bold '+moneyColor(stats.profitUnits)}>{stats.settled ? stats.roiPct.toFixed(1)+'%' : <span className="text-base">Awaiting a result</span>}</p></div>
         </div>
         <ResultsBar stats={stats}/>
         <div className="flex flex-wrap gap-4 text-sm">{outcomes.filter(([k])=>stats[k] || k==='wins' || k==='losses').map(([k,label,color])=><span key={k}><i className={'inline-block h-2 w-2 mr-1 rounded-full '+color}/>{stats[k]} {label.toLowerCase()}</span>)}</div>
@@ -248,7 +274,13 @@ export default function Picks({ onAddBet }) {
           {strongest && <p className="text-sm text-slate-300">Among the open picks, the model gave {formatPickLabel(strongest)} in {formatMatchup(strongest)} its highest chance to win: {(100 * strongest.win_prob).toFixed(1)}% when picked.</p>}
         </section>
       </div>
-      <section className="ui-card p-5" aria-labelledby="pick-history-heading"><h2 id="pick-history-heading" className="text-lg font-semibold">Pick history</h2>{ledger(core)}</section>
+      <section className="ui-card p-5" aria-labelledby="pick-history-heading"><h2 id="pick-history-heading" className="text-lg font-semibold">Pick history</h2>{ledger(resultsFirst)}</section>
+      {seasonStats.settled > 0 && <section className="ui-card p-5 space-y-2" aria-labelledby="season-record">
+        <h2 id="season-record" className="text-lg font-semibold">This season’s graded main picks</h2>
+        <p className="text-sm text-slate-400">Includes picks tracked before the current model started.</p>
+        <p>{seasonStats.wins} won · {seasonStats.losses} lost · {seasonStats.pushes} tied · <span className={moneyColor(seasonStats.profitUnits)}>{dollars(seasonStats.profitUnits)} at $10 per pick</span></p>
+        <details><summary className="cursor-pointer text-sm text-indigo-300">See {seasonStats.settled} graded picks</summary>{ledger(seasonGraded)}</details>
+      </section>}
       {!!risk.length && <section className="ui-card p-5"><h2 className="text-lg font-semibold">Higher-risk picks</h2>{ledger(risk)}</section>}
       <details className="ui-card p-5" onToggle={e=>setExtrasOpen(e.currentTarget.open)}>
         <summary className="cursor-pointer font-semibold">Parlays and practice picks</summary>
