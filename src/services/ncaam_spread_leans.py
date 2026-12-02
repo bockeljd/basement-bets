@@ -7,6 +7,7 @@ from psycopg2.extras import Json
 from src.database import _exec, get_db_connection
 from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
 from src.services.ncaam_spread_study import OPENER_SD
+from src.services.ncaam_independent_opener import season_spread_forecast
 from src.utils.model_performance import payout_per_unit
 
 TABLE = """CREATE TABLE IF NOT EXISTS ncaam_spread_leans (
@@ -52,6 +53,7 @@ def sides_for(r, model):
     prices = (r['home_price'], r['away_price'])
     breaks = [1 / (1 + payout_per_unit(price)) for price in prices]
     result = []
+    blend = season_spread_forecast(r['fair'], r['opener']) if r['opener'] is not None else None
     for i, side in enumerate(('HOME', 'AWAY')):
         handicap = line if i == 0 else -line
         prob = model._calibrate_win_prob(raw if i == 0 else 1-raw, is_early_season=early)
@@ -59,6 +61,7 @@ def sides_for(r, model):
         basement = None if opener is None else NormalDist(opener if i == 0 else -opener, OPENER_SD).cdf(handicap)
         result.append(dict(side=side, line=handicap, price=prices[i], break_even=breaks[i],
                            market=breaks[i]/sum(breaks), v3=prob, basement=basement,
+                           season_blend_home=blend,
                            opener_at=r['opener_at'].isoformat() if basement is not None else None))
     return result
 
@@ -107,6 +110,7 @@ def report(conn, day=None):
 def summarize(rows):
     groups = defaultdict(lambda: dict(wins=0, losses=0, pushes=0, pending=0, profit=0.0))
     for r in rows:
+        selections = []
         for model in ('v3','basement'):
             # One preferred side at the posted prices, ranked by expected return.
             # v3 independently calibrates each side. Normalize only to identify
@@ -119,6 +123,15 @@ def summarize(rows):
                 continue
             s = max(candidates, key=lambda s:s[model]/s['break_even'])
             category = 'Estimated value' if s[model]>s['break_even'] else 'Lean only'
+            selections.append((model, category, s))
+        for side in r['sides']:
+            fair = side.get('season_blend_home')
+            if fair is None:
+                continue
+            side_fair = fair if side['side'] == 'HOME' else -fair
+            if side['line'] > side_fair:
+                selections.append(('season_blend', 'Directional lean', side))
+        for model, category, s in selections:
             stats = groups[(r['version'],r['book'],model,category)]
             if not r['final'] or r['home_score'] is None or r['away_score'] is None:
                 stats['pending'] += 1

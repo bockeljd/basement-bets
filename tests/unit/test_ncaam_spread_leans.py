@@ -26,3 +26,21 @@ def test_unequal_prices_and_opposite_sides():
     assert all(s['pending'] == 1 and s['roi'] is None for s in summarize([{**test_game,'final':False}]))
     row.update(opener=None, opener_at=None)
     assert all(s['basement'] is None for s in sides_for(row, Identity()))
+
+
+def test_season_blend_freeze_and_tracker():
+    from scripts.backtest_ncaam_spread_blend import replay
+    from src.services.ncaam_independent_opener import SEASON_SPREAD_OPENER_WEIGHT
+
+    assert replay()['opener_weight'] == pytest.approx(SEASON_SPREAD_OPENER_WEIGHT)
+    now = datetime.now(timezone.utc)
+    row = dict(home_line=-3, fair=-5, sigma=10, start_time=now,
+               home_price=-112, away_price=-108, opener=-2, opener_at=now)
+    sides = sides_for(row, Identity())
+    game = dict(sides=sides, version='v3', book='DraftKings', final=True,
+                home_score=80, away_score=76)
+    blended = [r for r in summarize([game]) if r['model'] == 'season_blend']
+    assert len(blended) == 1 and blended[0]['roi'] == pytest.approx(100/112)
+    for side in sides:
+        side.pop('season_blend_home')  # Legacy snapshots have no blend.
+    assert all(r['model'] != 'season_blend' for r in summarize([game]))

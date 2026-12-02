@@ -2,6 +2,14 @@
 from math import isfinite
 from statistics import mean
 
+# Frozen November training split, reproduced by backtest_ncaam_spread_blend.
+SEASON_SPREAD_OPENER_WEIGHT = 0.3587567522883192
+
+
+def season_spread_forecast(v3, opener, weight=SEASON_SPREAD_OPENER_WEIGHT):
+    """Directional paper forecast in home-handicap points."""
+    return v3 + weight * (opener - v3)
+
 
 def project(home, away, league_efficiency, league_pace, neutral_site):
     if not home or not away:
