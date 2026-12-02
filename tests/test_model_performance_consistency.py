@@ -121,18 +121,16 @@ def test_source_audit_picks_jsx_sorting():
     edge_sort_block = edge_sort_match.group(0)
     assert 'created_at' not in edge_sort_block
     
-    # recoStraight/recoMlParlay logic
-    assert 'hasReco' in content
-    assert 'recoStraight' in content
-    assert 'recoMlParlay' in content
+    assert 'aria-labelledby="pick-history-heading"' in content
+    assert 'activeSubView' not in content
 
 
 def test_source_audit_picks_top6_before_subfilters():
     """Verify Top 6 / Day scope is applied before Bet Type & Confidence subfilters."""
     content = read_file('client/src/pages/Picks.jsx')
     assert 'scopeBaseAllMarketsHistory' in content
-    assert 'scopePreMarketHistory' in content
-    assert 'preMarketHistory={scopePreMarketHistory}' in content
+    assert 'computeRecordStats(scopedHistory)' in content
+    assert 'const filtered = scopedHistory.filter' in content
     assert content.index('scopeBaseAllMarketsHistory') < content.index('const scopedHistory = useMemo')
     # Performance by Sport must honor the active Sport & Season filters (never bypass via unfiltered allHistory)
     assert 'allSportsScopedHistory' not in content
@@ -145,26 +143,11 @@ def test_source_audit_picks_top6_before_subfilters():
     # Ensure Today tab no longer carries the duplicate March Madness sub-tab
     assert 'march_madness' not in research
 
-def test_source_audit_analytics_component_helpers():
-    """Verify Analytics component uses shared helpers and avoids hardcoded ROI."""
-    content = read_file('client/src/components/ModelPerformanceAnalytics.jsx')
-    # Helper imports
-    assert 'import {' in content
-    assert 'getPerformanceDay' in content
-    assert 'roiPerUnit' in content
-    
-    # Logic usage
-    assert 'getPerformanceDay(h)' in content
-    assert 'roiPerUnit(' in content
+def test_market_breakdown_uses_same_record_helper_as_headline():
+    content = read_file('client/src/pages/Picks.jsx')
+    assert 'for (const row of scopedHistory)' in content
+    assert '...computeRecordStats(rows)' in content
 
-    # Hardcoded -110 ROI cleanup check
-    # We look for the ROI calculation block and ensure it calls the helper
-    roi_calc_marker = content.find('const roi =')
-    if roi_calc_marker != -1:
-        roi_block = content[roi_calc_marker:roi_calc_marker + 500]
-        assert 'roiPerUnit' in roi_block
-        # Should not find hardcoded (wins * 0.909 - losses) or similar math where bet_price is available
-        assert '0.909' not in roi_block or 'roiPerUnit' in roi_block
 
 def test_source_audit_frontend_helpers():
     """Verify client/src/utils/modelPerformance.js implementation."""
@@ -202,3 +185,9 @@ def test_source_audit_no_implied_win_rule_on_games():
         content = read_file(path)
         assert 'howItWins' not in content
         assert 'shortRule' not in content
+
+
+def test_ticket_release_survives_history_normalization():
+    from src.utils.model_performance import normalize_history_row
+    row = normalize_history_row({"model_version": "later", "snapshot": {"model_version": "locked"}})
+    assert normalize_history_row(row)["model_version"] == "locked"

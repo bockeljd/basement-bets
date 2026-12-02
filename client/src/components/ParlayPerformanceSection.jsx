@@ -364,6 +364,174 @@ export default function ParlayPerformanceSection({
         </article>
       </div>
 
+      {/* Row 3: Official Daily Parlay History & Leg Results Table */}
+      <article className="perf-chart-card p-5 sm:p-6 space-y-4" aria-labelledby="parlay-history-heading">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 id="parlay-history-heading" className="text-base font-bold text-slate-100">
+              Official Daily Parlay History &amp; Leg Results
+            </h3>
+            <p className="text-xs text-slate-400">
+              Showing {filteredItems.length} of {(stats.items || []).length} tracked official parlays ({filterSummary}).
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter parlays by outcome">
+            {[
+              { key: 'ALL', label: 'All' },
+              { key: 'SETTLED', label: 'Finished' },
+              { key: 'WON', label: 'Won' },
+              { key: 'LOST', label: 'Lost' },
+              { key: 'PENDING', label: 'Open' },
+            ].map((pill) => {
+              const active = outcomeFilter === pill.key;
+              return (
+                <button
+                  key={pill.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setOutcomeFilter(pill.key)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 transition-colors cursor-pointer ${
+                    active
+                      ? 'border-indigo-400 bg-indigo-500/20 text-indigo-200'
+                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {filteredItems.length === 0 ? (
+          <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 px-4 py-5 text-xs text-slate-400">
+            No Official Daily Parlays match the active filters. Tickets must lock at least 30 minutes before the first tip to count.
+          </div>
+        ) : (
+          <div
+            role="region"
+            aria-labelledby="parlay-history-heading"
+            tabIndex={0}
+            className="perf-table-wrapper max-h-[420px] rounded-xl border border-slate-800/80"
+          >
+            <table className="perf-sticky-table w-full text-left border-collapse text-xs">
+              <caption className="sr-only">Official Daily Parlay results and leg breakdown</caption>
+              <thead>
+                <tr className="border-b border-slate-800 text-slate-400">
+                  <th scope="col" className="py-2 px-3 font-medium">Date</th>
+                  <th scope="col" className="py-2 px-3 font-medium">Legs &amp; Scores</th>
+                  <th scope="col" className="py-2 px-3 font-medium text-right">Odds</th>
+                  <th scope="col" className="py-2 px-3 font-medium">Result</th>
+                  <th scope="col" className="py-2 px-3 font-medium text-right">Profit</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {filteredItems.slice(0, 50).map((item, idx) => {
+                  const outKey = String(item.outcome || 'PENDING').toUpperCase();
+                  const normKey = outKey === 'WON (PARTIAL)' ? 'WON' : (normalizeOutcome(outKey) || 'PENDING');
+                  const rowSurface = getOutcomeOutlineClasses(normKey, 'bet');
+                  const badgeCls =
+                    normKey === 'WON'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                      : normKey === 'LOST'
+                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                        : normKey === 'PUSH'
+                          ? 'bg-slate-600/25 text-slate-300 border-slate-500/40'
+                          : normKey === 'VOID'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+                  const outLabel =
+                    outKey === 'WON (PARTIAL)'
+                      ? 'Won (Partial)'
+                      : normKey === 'WON'
+                        ? 'Won'
+                        : normKey === 'LOST'
+                          ? 'Lost'
+                          : normKey === 'PUSH'
+                            ? 'Push'
+                            : normKey === 'VOID'
+                              ? 'Void'
+                              : 'Pending';
+                  const oddsStr = formatAmericanOdds(item.american_odds) || '—';
+                  const legs = Array.isArray(item.legs) ? item.legs : [];
+
+                  return (
+                    <tr
+                      key={item.id || `${item.date_et}-${idx}`}
+                      className={`${rowSurface.outcome ? rowSurface.rowCls : 'hover:bg-slate-900/50'} transition-colors`}
+                    >
+                      <th
+                        scope="row"
+                        className={`py-2.5 px-3 font-mono text-slate-300 whitespace-nowrap font-normal ${rowSurface.stripeCls}`}
+                      >
+                        {item.date_et || '—'}
+                      </th>
+                      <td className="py-2.5 px-3 min-w-[260px]">
+                        <div className="space-y-1">
+                          {legs.map((lg, lIdx) => {
+                            const lgOut = String(lg?.outcome || 'PENDING').toUpperCase();
+                            const lgCls =
+                              lgOut === 'WON'
+                                ? 'text-emerald-300'
+                                : lgOut === 'LOST'
+                                  ? 'text-rose-300'
+                                  : lgOut === 'PUSH'
+                                    ? 'text-slate-400'
+                                    : 'text-sky-300';
+                            const lgOdds = formatAmericanOdds(lg?.price);
+                            const mktLabel = lg?.market_type ? formatMarketLabel(lg.market_type) : null;
+                            return (
+                              <div key={lg?.event_id || lIdx} className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                {mktLabel && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-semibold text-slate-300">
+                                    {mktLabel}
+                                  </span>
+                                )}
+                                <span className="font-semibold text-slate-100">
+                                  {lg?.team_pick || lg?.matchup || `Leg ${lIdx + 1}`}
+                                </span>
+                                {lgOdds && <span className="font-mono text-slate-400">({lgOdds})</span>}
+                                <span className={`font-mono font-bold ${lgCls}`}>{lgOut}</span>
+                                {lg?.score && <span className="font-mono text-slate-500">{lg.score}</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-indigo-200 whitespace-nowrap">
+                        {oddsStr}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className={`inline-block px-2 py-0.5 rounded-full border text-[11px] font-semibold ${badgeCls}`}>
+                          {outLabel}
+                        </span>
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-mono font-bold whitespace-nowrap ${
+                          normKey === 'WON'
+                            ? 'text-emerald-400'
+                            : normKey === 'LOST'
+                              ? 'text-rose-400'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {normKey === 'PENDING' || item.roi_per_unit == null ? '—' : formatUnits(item.roi_per_unit)}
+                        {onAddBet && normKey !== 'VOID' && outKey !== 'WON (PARTIAL)' && <button type="button" className="block ml-auto text-xs text-indigo-300 underline" onClick={() => onAddBet({
+                          sport: 'NCAAM', market: 'Parlay', odds: item.american_odds, placed_at: item.date_et,
+                          game: legs.map(leg => leg.matchup).join(' + '), pick: legs.map(leg => leg.team_pick).join(' + '),
+                          status: normKey, book: legs[0]?.book,
+                        })}>Log bet</button>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </article>
+      <details className="ui-card p-4"><summary className="cursor-pointer font-semibold">Parlay trends and leg analysis</summary>
       {/* Row 2: Parlay Equity Curve + Parlay Strategy & Leg Insights */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left: Parlay Cumulative Profit Curve */}
@@ -594,173 +762,7 @@ export default function ParlayPerformanceSection({
         </article>
       </div>
 
-      {/* Row 3: Official Daily Parlay History & Leg Results Table */}
-      <article className="perf-chart-card p-5 sm:p-6 space-y-4" aria-labelledby="parlay-history-heading">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 id="parlay-history-heading" className="text-base font-bold text-slate-100">
-              Official Daily Parlay History &amp; Leg Results
-            </h3>
-            <p className="text-xs text-slate-400">
-              Showing {filteredItems.length} of {(stats.items || []).length} tracked official parlays ({filterSummary}).
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter parlays by outcome">
-            {[
-              { key: 'ALL', label: 'All' },
-              { key: 'SETTLED', label: 'Finished' },
-              { key: 'WON', label: 'Won' },
-              { key: 'LOST', label: 'Lost' },
-              { key: 'PENDING', label: 'Open' },
-            ].map((pill) => {
-              const active = outcomeFilter === pill.key;
-              return (
-                <button
-                  key={pill.key}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setOutcomeFilter(pill.key)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400 transition-colors cursor-pointer ${
-                    active
-                      ? 'border-indigo-400 bg-indigo-500/20 text-indigo-200'
-                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-                  }`}
-                >
-                  {pill.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {filteredItems.length === 0 ? (
-          <div className="rounded-xl border border-slate-800/80 bg-slate-950/50 px-4 py-5 text-xs text-slate-400">
-            No Official Daily Parlays match the active filters. Tickets must lock at least 30 minutes before the first tip to count.
-          </div>
-        ) : (
-          <div
-            role="region"
-            aria-labelledby="parlay-history-heading"
-            tabIndex={0}
-            className="perf-table-wrapper max-h-[420px] rounded-xl border border-slate-800/80"
-          >
-            <table className="perf-sticky-table w-full text-left border-collapse text-xs">
-              <caption className="sr-only">Official Daily Parlay results and leg breakdown</caption>
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400">
-                  <th scope="col" className="py-2 px-3 font-medium">Date</th>
-                  <th scope="col" className="py-2 px-3 font-medium">Legs &amp; Scores</th>
-                  <th scope="col" className="py-2 px-3 font-medium text-right">Odds</th>
-                  <th scope="col" className="py-2 px-3 font-medium">Result</th>
-                  <th scope="col" className="py-2 px-3 font-medium text-right">Profit</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {filteredItems.slice(0, 50).map((item, idx) => {
-                  const outKey = String(item.outcome || 'PENDING').toUpperCase();
-                  const normKey = outKey === 'WON (PARTIAL)' ? 'WON' : (normalizeOutcome(outKey) || 'PENDING');
-                  const rowSurface = getOutcomeOutlineClasses(normKey, 'bet');
-                  const badgeCls =
-                    normKey === 'WON'
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                      : normKey === 'LOST'
-                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
-                        : normKey === 'PUSH'
-                          ? 'bg-slate-600/25 text-slate-300 border-slate-500/40'
-                          : normKey === 'VOID'
-                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                            : 'bg-sky-500/15 text-sky-300 border-sky-500/30';
-                  const outLabel =
-                    outKey === 'WON (PARTIAL)'
-                      ? 'Won (Partial)'
-                      : normKey === 'WON'
-                        ? 'Won'
-                        : normKey === 'LOST'
-                          ? 'Lost'
-                          : normKey === 'PUSH'
-                            ? 'Push'
-                            : normKey === 'VOID'
-                              ? 'Void'
-                              : 'Pending';
-                  const oddsStr = formatAmericanOdds(item.american_odds) || '—';
-                  const legs = Array.isArray(item.legs) ? item.legs : [];
-
-                  return (
-                    <tr
-                      key={item.id || `${item.date_et}-${idx}`}
-                      className={`${rowSurface.outcome ? rowSurface.rowCls : 'hover:bg-slate-900/50'} transition-colors`}
-                    >
-                      <th
-                        scope="row"
-                        className={`py-2.5 px-3 font-mono text-slate-300 whitespace-nowrap font-normal ${rowSurface.stripeCls}`}
-                      >
-                        {item.date_et || '—'}
-                      </th>
-                      <td className="py-2.5 px-3 min-w-[260px]">
-                        <div className="space-y-1">
-                          {legs.map((lg, lIdx) => {
-                            const lgOut = String(lg?.outcome || 'PENDING').toUpperCase();
-                            const lgCls =
-                              lgOut === 'WON'
-                                ? 'text-emerald-300'
-                                : lgOut === 'LOST'
-                                  ? 'text-rose-300'
-                                  : lgOut === 'PUSH'
-                                    ? 'text-slate-400'
-                                    : 'text-sky-300';
-                            const lgOdds = formatAmericanOdds(lg?.price);
-                            const mktLabel = lg?.market_type ? formatMarketLabel(lg.market_type) : null;
-                            return (
-                              <div key={lg?.event_id || lIdx} className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                {mktLabel && (
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-semibold text-slate-300">
-                                    {mktLabel}
-                                  </span>
-                                )}
-                                <span className="font-semibold text-slate-100">
-                                  {lg?.team_pick || lg?.matchup || `Leg ${lIdx + 1}`}
-                                </span>
-                                {lgOdds && <span className="font-mono text-slate-400">({lgOdds})</span>}
-                                <span className={`font-mono font-bold ${lgCls}`}>{lgOut}</span>
-                                {lg?.score && <span className="font-mono text-slate-500">{lg.score}</span>}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-indigo-200 whitespace-nowrap">
-                        {oddsStr}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className={`inline-block px-2 py-0.5 rounded-full border text-[11px] font-semibold ${badgeCls}`}>
-                          {outLabel}
-                        </span>
-                      </td>
-                      <td
-                        className={`py-2.5 px-3 text-right font-mono font-bold whitespace-nowrap ${
-                          normKey === 'WON'
-                            ? 'text-emerald-400'
-                            : normKey === 'LOST'
-                              ? 'text-rose-400'
-                              : 'text-slate-400'
-                        }`}
-                      >
-                        {normKey === 'PENDING' || item.roi_per_unit == null ? '—' : formatUnits(item.roi_per_unit)}
-                        {onAddBet && normKey !== 'VOID' && outKey !== 'WON (PARTIAL)' && <button type="button" className="block ml-auto text-xs text-indigo-300 underline" onClick={() => onAddBet({
-                          sport: 'NCAAM', market: 'Parlay', odds: item.american_odds, placed_at: item.date_et,
-                          game: legs.map(leg => leg.matchup).join(' + '), pick: legs.map(leg => leg.team_pick).join(' + '),
-                          status: normKey, book: legs[0]?.book,
-                        })}>Log bet</button>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </article>
+      </details>
     </div>
   );
 }
