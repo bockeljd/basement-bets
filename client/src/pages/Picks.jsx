@@ -206,6 +206,7 @@ export default function Picks({ onAddBet }) {
   const seasonStats = computeRecordStats(seasonGraded);
   const risk = history.filter(r => performanceGroup(r) === 'smart');
   const riskStats = computeRecordStats(risk);
+  const currentRiskStats = computeRecordStats(risk.filter(r => version && r.locked_model_version === version));
   const resultsFirst = [...core].sort((a,b) =>
     Number(!!normalizeOutcome(getRawOutcome(b))) - Number(!!normalizeOutcome(getRawOutcome(a))));
   const stats = computeRecordStats(core);
@@ -242,7 +243,7 @@ export default function Picks({ onAddBet }) {
      worst?.profitUnits < 0 && worst.name+' picks have lost '+dollars(Math.abs(worst.profitUnits))+'.']
       .filter(Boolean).join(' ') || 'The finished picks have broken even.';
 
-  function ledger(rows) {
+  function ledger(rows, showLockVersion = false) {
     return <ul className="divide-y divide-slate-800">
       {rows.slice(0,limit).map(r => {
         const outcome = normalizeOutcome(getRawOutcome(r));
@@ -250,6 +251,9 @@ export default function Picks({ onAddBet }) {
           <div className="min-w-0"><div className="font-semibold">{formatPickLabel(r)}</div>
             <div className="text-sm text-slate-300">{formatMatchup(r)}</div>
             <div className="text-xs text-slate-400">{getPerformanceDay(r)} {tipLabel(r)} · {r.book} · {formatLineAndOdds(r)}</div>
+            {showLockVersion && <div className="text-xs text-slate-400">{r.locked_model_version
+              ? 'Locked with model '+r.locked_model_version
+              : 'Lock unverified'+(r.model_version ? ' · Recorded model '+r.model_version : '')}</div>}
           </div>
           <div className="text-right"><strong className={gradeColor[outcome] || 'text-sky-300'}>{gradeLabel[outcome] || 'Waiting'}</strong>
             {r.final && r.score && <div className="text-xs text-slate-300">Final: {r.score} (away–home)</div>}
@@ -306,8 +310,11 @@ export default function Picks({ onAddBet }) {
       </section>}
       <section className="ui-card p-5 space-y-3" aria-labelledby="risk-title">
         <h2 id="risk-title" className="text-lg font-semibold">This season’s higher-risk picks</h2>
+        <h3 className="font-semibold">Current model {version?.split('-')[0]}</h3>
+        <SeasonRecord stats={currentRiskStats} stake="pick"/>
+        <h3 className="font-semibold">Full season · all versions</h3>
         <SeasonRecord stats={riskStats} stake="pick"/>
-        {risk.length ? <details><summary className="cursor-pointer text-sm text-indigo-300">See {risk.length} higher-risk picks</summary>{ledger(risk)}</details>
+        {risk.length ? <details><summary className="cursor-pointer text-sm text-indigo-300">See {risk.length} higher-risk picks</summary>{ledger(risk, true)}</details>
           : <p>No higher-risk picks this season yet.</p>}
       </section>
       <section className="ui-card p-5 space-y-3" aria-labelledby="parlay-title">

@@ -205,6 +205,9 @@ def publish_slate(date_et=None):
                          'lock_quotes',jsonb_build_object(q.side,to_jsonb(q),opp.side,to_jsonb(opp)))
                 FROM stamp JOIN latest q ON q.side=%(side)s JOIN latest opp ON opp.side=%(opposite)s
                 JOIN events e ON e.id=%(event_id)s
+                JOIN model_predictions prediction ON prediction.id=%(id)s
+                  AND prediction.event_id=e.id AND prediction.model_version=%(model_version)s
+                  AND prediction.analyzed_at AT TIME ZONE 'UTC' <= published
                 WHERE published <= %(deadline)s AND e.start_time-interval '30 minutes'=%(deadline)s
                   AND q.price=%(bet_price)s AND abs(opp.price)>=100
                   AND q.line_value IS NOT DISTINCT FROM %(bet_line)s

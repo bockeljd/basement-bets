@@ -1967,6 +1967,9 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
         rsi.prediction_id,
         rsi.event_id,
         rsi.snapshot AS snapshot,
+        CASE WHEN ws.league='NCAAM' AND ws.source='cached'
+                  AND (rsi.snapshot->>'locked_at')::timestamptz < e.start_time
+             THEN NULLIF(trim(rsi.snapshot->>'model_version'),'') END AS locked_model_version,
         m1.book AS book, m1.model_version AS model_version,
         COALESCE(NULLIF(TRIM(rsi.market_type), ''), m1.market_type, m2.market_type) AS market_type,
         COALESCE(NULLIF(TRIM(rsi.selection), ''), m1.selection, m2.selection) AS selection,
