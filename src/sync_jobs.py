@@ -62,6 +62,25 @@ Serverless-safe: called on-demand from API/worker.
         conn.commit()
 
 
+def queue_draftkings_job(conn, user_id, account_id):
+    """Reuse outstanding requests for the same sportsbook account."""
+    _exec(conn, "SELECT pg_advisory_xact_lock(hashtext(%s))", (f"DK_INGEST:{user_id}:{account_id}",))
+    row = _exec(conn, """
+        SELECT id,user_id,provider,status,requested_at,job_type,payload_json FROM sync_jobs
+        WHERE user_id=%s AND provider='draftkings' AND job_type='DK_INGEST' AND status='QUEUED'
+          AND COALESCE(payload_json->>'account_id','Main')=%s
+        ORDER BY requested_at,id LIMIT 1
+    """, (str(user_id), account_id)).fetchone()
+    if not row:
+        row = _exec(conn, """
+            INSERT INTO sync_jobs(user_id,provider,status,requested_at,job_type,payload_json)
+            VALUES (%s,'draftkings','QUEUED',now(),'DK_INGEST',%s::jsonb)
+            RETURNING id,user_id,provider,status,requested_at,job_type,payload_json
+        """, (str(user_id), json.dumps(dict(book="DraftKings", user_id=str(user_id), account_id=account_id)))).fetchone()
+    conn.commit()
+    return dict(row)
+
+
 def create_sync_job(provider: str, user_id: str = DEFAULT_USER_ID, meta: Optional[dict[str, Any]] = None) -> dict:
     ensure_sync_jobs_table()
     provider = (provider or "").strip()

@@ -147,7 +147,6 @@ class DraftKingsIngestService:
             dict with keys: status, count_parsed, inserted, updated, message
         """
         newer_than_days = int(os.environ.get("NEWER_THAN_DAYS", "7"))
-        max_bets = int(os.environ.get("MAX_BETS_PER_RUN", "50"))
 
         # Incremental mode (preferred): only ingest bets placed AFTER the latest DK bet
         # already present in the DB for this user+account.
@@ -218,8 +217,7 @@ class DraftKingsIngestService:
                 if str(bet.get("status") or "").upper() in ("PENDING", "OPEN") or dt >= cutoff:
                     filtered.append(bet)
 
-            # 4. Cap
-            filtered = filtered[:max_bets]
+            # Keep all captured receipts. Truncating newest-first can strand older bets behind the cutoff.
 
             # 5. Enrich
             import hashlib

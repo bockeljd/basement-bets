@@ -118,7 +118,7 @@ export const buildFanDuelBookmarklet = (appOrigin, accountId = 'Main') => {
           if(p.selectionName){desc.push(p.selectionName+(p.eventMarketDescription?' ('+p.eventMarketDescription+')':''));}
           if(p.eventDescription&&evs.indexOf(p.eventDescription)===-1){evs.push(p.eventDescription);}
           if(p.competitionName){sport=p.competitionName;}
-          if(odds===null&&p.americanPrice!==undefined){odds=p.americanPrice;}
+          if(legs.length===1&&(l.parts||[]).length===1&&/^(SGL|SINGLE|STRAIGHT)$/i.test(b.betType||'Straight')&&p.americanPrice!==undefined){odds=p.americanPrice;}
         });});
         var stake=parseFloat(b.currentSize||b.betPrice||b.stake||0)||0;
         var payout=parseFloat(b.payout||b.settledPayout||b.paid||0)||0;
@@ -136,7 +136,7 @@ export const buildFanDuelBookmarklet = (appOrigin, accountId = 'Main') => {
       if(pill.parentNode){pill.parentNode.removeChild(pill);}
       ${extractTxnsJs}
       var txns=extractPageTransactions('FanDuel');
-      var isTxnPage=/transaction|financial|statement|history|wallet|cashier/i.test(location.href);
+      var isTxnPage=/transaction|financial|statement|wallet|cashier/i.test(location.href);
       if(!apiBets.length&&!txns.length&&!isTxnPage&&rawText.indexOf('BET ID:')===-1){
         alert('No FanDuel bets or transactions detected on this page yet. Open My Bets or Transaction History, scroll down slightly, and click this bookmark again.');
         return;
@@ -200,7 +200,7 @@ export const buildDraftKingsBookmarklet = (appOrigin, accountId = 'Main') => {
       }catch(e){}
       return null;
     }
-    var isTxnPage=/transaction|financial|statement|history|wallet|cashier/i.test(location.href)||/transaction history/i.test((document.body&&document.body.innerText||'').slice(0,1200));
+    var isTxnPage=/transaction|financial|statement|wallet|cashier/i.test(location.href)||/transaction history/i.test((document.body&&document.body.innerText||'').slice(0,1200));
     var root=document.querySelector('main')||document.body;
     var cards=[];
     if(!isTxnPage){

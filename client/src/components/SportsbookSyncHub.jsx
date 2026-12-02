@@ -481,7 +481,7 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
               className="w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs text-white font-mono focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"
             />
             <span className="text-[11px] text-slate-400">
-              Pulls your last 50 open + 100 settled FanDuel bets and saves the token for Mac auto-sync.
+              Imports open and settled FanDuel tickets in pages and saves the verified session for this account.
             </span>
           </div>
 

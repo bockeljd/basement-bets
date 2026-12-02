@@ -8,6 +8,7 @@ from fastapi.security.api_key import APIKeyHeader
 import os
 
 from src.models.odds_client import OddsAPIClient
+from src.sync_jobs import queue_draftkings_job
 from src.services.actual_bet_prices import with_locked_prices
 from src.database import fetch_all_bets, insert_model_prediction, fetch_model_history, init_db, reuse_db_connection
 from src.utils.model_performance import norm_outcome, is_decided, payout_per_unit, roi_per_unit, conf_bucket
@@ -833,12 +834,15 @@ async def sync_fanduel_token(request: Request):
         from src.sync_jobs import DEFAULT_USER_ID
         user_id = DEFAULT_USER_ID
         data = await request.json()
+        from src.services.bet_sync_service import normalize_account_id
+        account_id = normalize_account_id(data.get("account_id"), default="Main")
+        token_key = "fanduel_token" if account_id == "Main" else f"fanduel_token:{account_id}"
         raw_input = data.get("curl_or_token", "")
         
         if not raw_input:
             # TRY STORED TOKEN
             from src.database import get_user_preference
-            token = get_user_preference(str(user_id), "fanduel_token")
+            token = get_user_preference(str(user_id), token_key)
             if not token:
                 raise HTTPException(status_code=400, detail="No stored token found. Please provide cURL.")
         else:
@@ -859,7 +863,7 @@ async def sync_fanduel_token(request: Request):
                 
             # Save for future use
             from src.database import update_user_preference
-            update_user_preference(str(user_id), "fanduel_token", token)
+
             
         from src.api_clients.fanduel_client import FanDuelAPIClient
         from src.services.bet_sync_service import (
@@ -878,6 +882,8 @@ async def sync_fanduel_token(request: Request):
             else client.fetch_bets(to_record=100, is_settled=True)
         )
 
+        if raw_input:
+            update_user_preference(str(user_id), token_key, token)
         result = ingest_normalized_bets(
             bets,
             user_id=str(user_id),
@@ -885,6 +891,8 @@ async def sync_fanduel_token(request: Request):
             default_account_id=account_id,
             source="fanduel_api",
         )
+        if result.get("errors") or result.get("skipped"):
+            raise HTTPException(status_code=502, detail="Some FanDuel bets could not be saved. Retry the import.")
         balance_saved = False
         if data.get("balance") is not None:
             balance_saved = record_balance_snapshot(
@@ -1115,21 +1123,8 @@ async def sync_draftkings(request: Request, user: dict = Depends(get_current_use
         body = {}
 
     account_id = str(body.get('account_id') or 'Main')
-    payload = _json.dumps({"book": "DraftKings", "user_id": str(user_id), "account_id": account_id})
-
     with get_db_connection() as conn:
-        cur = _exec(
-            conn,
-            """
-            INSERT INTO sync_jobs (user_id, provider, status, requested_at, job_type, payload_json)
-            VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-            RETURNING id
-            """,
-            (str(user_id), 'draftkings', 'QUEUED', datetime.now(timezone.utc), 'DK_INGEST', payload),
-        )
-        row = cur.fetchone()
-        conn.commit()
-        job_id = int(row['id'])
+        job_id = queue_draftkings_job(conn, user_id, account_id)["id"]
 
     return {
         'status': 'queued',
@@ -7552,24 +7547,11 @@ async def sync_request(payload: dict):
             print(f"[sync/request] init_dk_ingest_db warn: {e}")
 
         user_id = DEFAULT_USER_ID
-        payload_json = _json.dumps({"book": "DraftKings", "user_id": str(user_id), "account_id": account_id})
-
         with get_db_connection() as conn:
-            cur = _exec(
-                conn,
-                """
-                INSERT INTO sync_jobs (user_id, provider, status, requested_at, job_type, payload_json)
-                VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-                RETURNING id, user_id, provider, status, requested_at, job_type, payload_json;
-                """,
-                (str(user_id), 'draftkings', 'QUEUED', datetime.now(timezone.utc), 'DK_INGEST', payload_json),
-            )
-            row = cur.fetchone()
-            conn.commit()
-            return {"status": "queued", "job": dict(row)}
+            return {"status": "queued", "job": queue_draftkings_job(conn, user_id, account_id)}
 
     # Default: legacy queue job (FanDuel)
-    job = create_sync_job(provider=provider, user_id=DEFAULT_USER_ID)
+    job = create_sync_job(provider=provider, user_id=DEFAULT_USER_ID, meta={"account_id": payload.get("account_id") or "Main"})
     return {"status": "queued", "job": job}
 
 
@@ -7989,22 +7971,8 @@ async def queue_dk_sync_job(request: Request, authorized: bool = Depends(verify_
 
     user_id = str(body.get("user_id") or DEFAULT_USER_ID)
     account_id = str(body.get("account_id") or "Main")
-    payload = _json.dumps({"book": "DraftKings", "user_id": user_id, "account_id": account_id})
-
     with get_db_connection() as conn:
-        cur = _exec(
-            conn,
-            """
-            INSERT INTO sync_jobs (user_id, provider, status, requested_at, job_type, payload_json)
-            VALUES (%s, %s, %s, %s, %s, %s::jsonb)
-            RETURNING id
-            """,
-            (user_id, "draftkings", "QUEUED", datetime.now(timezone.utc),
-             "DK_INGEST", payload),
-        )
-        row = cur.fetchone()
-        conn.commit()
-        job_id = int(row["id"])
+        job_id = queue_draftkings_job(conn, user_id, account_id)["id"]
 
     print(f"[DK-Queue] Queued DK_INGEST job_id={job_id} user={user_id} method={request.method}")
     return {"status": "queued", "job_id": job_id}

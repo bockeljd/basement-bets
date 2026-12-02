@@ -48,31 +48,36 @@ class FanDuelAPIClient:
             '_ak': 'FhMFpcPWXMeyZxOx'
         }
 
-        try:
-            response = requests.get(self.BASE_URL, headers=self.headers, params=params, timeout=20)
-            response.raise_for_status()
-            data = response.json()
-            return self._parse_api_response(data, default_settled=is_settled)
-        except Exception as e:
-            print(f"[FanDuelAPI] Error: {e}")
-            if hasattr(e, 'response') and e.response:
-                print(e.response.text)
-            return []
+        response = requests.get(self.BASE_URL, headers=self.headers, params=params, timeout=20)
+        if response.status_code in (401, 403):
+            raise PermissionError("FanDuel login required. Reconnect the sportsbook account.")
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("bets"), list):
+            raise ValueError("FanDuel did not return bet history.")
+        return self._parse_api_response(data, default_settled=is_settled)
 
     def fetch_all_recent_bets(self, settled_limit: int = 100, open_limit: int = 50) -> List[Dict]:
-        """Fetch both open (PENDING) and settled bets, deduplicated by external_id."""
-        combined: List[Dict] = []
-        seen_ext = set()
-        for is_settled, to_rec in ((False, open_limit), (True, settled_limit)):
-            rows = self.fetch_bets(from_record=1, to_record=to_rec, is_settled=is_settled)
-            for row in rows:
-                ext = row.get("external_id")
-                if ext:
-                    if ext in seen_ext:
-                        continue
-                    seen_ext.add(ext)
-                combined.append(row)
-        return combined
+        """Read both histories in pages. Settlement wins if a bet changes while fetching."""
+        tickets = {}
+        for settled, size in ((False, open_limit), (True, settled_limit)):
+            seen = set()
+            start = 1
+            while True:
+                page = self.fetch_bets(from_record=start, to_record=start+size-1, is_settled=settled)
+                for row in page:
+                    key = row.get("external_id")
+                    if not key:
+                        raise ValueError("FanDuel returned a bet without a ticket ID.")
+                    tickets[key] = row
+                if len(page) < size:
+                    break
+                ids = {row["external_id"] for row in page}
+                if not ids - seen:
+                    raise ValueError("FanDuel repeated a history page. Sync is incomplete.")
+                seen.update(ids)
+                start += len(page)
+        return list(tickets.values())
 
     def _parse_api_response(self, data: Dict, default_settled: bool = True) -> List[Dict]:
         """
@@ -196,7 +201,7 @@ class FanDuelAPIClient:
                         odds_val = int(raw_odds)
                 except Exception:
                     odds_val = None
-                if not odds_val:
+                if not odds_val and len(legs) == 1 and len(legs[0].get("parts") or []) == 1 and raw_bt in ("SGL", "STRAIGHT", "SINGLE"):
                     try:
                         for leg in legs:
                             for part in (leg.get('parts', []) or []):
@@ -236,6 +241,6 @@ class FanDuelAPIClient:
 
                 parsed_bets.append(bet_obj)
             except Exception as e:
-                print(f"Failed to parse bet: {e}")
+                raise ValueError("FanDuel returned an unreadable bet. Sync is incomplete.") from e
 
         return parsed_bets

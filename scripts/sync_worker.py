@@ -63,6 +63,8 @@ def _ingest_bets_v2(user_id: str, provider_label: str, bets: list[dict], account
         default_account_id=account_id or "Main",
         source=source,
     )
+    if res.get("errors") or res.get("skipped"):
+        raise RuntimeError("Some sportsbook bets could not be saved. Retry the import.")
     return int(res.get("saved", 0))
 
 
@@ -73,9 +75,9 @@ def _run_fanduel_job(job: dict) -> dict:
 
     user_id = job.get("user_id")
     account_id = _extract_job_account_id(job)
-    token = get_user_preference(str(user_id), "fanduel_token")
+    token = get_user_preference(str(user_id), "fanduel_token" if account_id == "Main" else f"fanduel_token:{account_id}")
     if not token:
-        raise RuntimeError("No stored FanDuel token. Use Add Bet -> Sync -> FanDuel Token to save your token first.")
+        raise PermissionError("FanDuel login required for this account.")
 
     client = FanDuelAPIClient(auth_token=token)
     bets = client.fetch_all_recent_bets(settled_limit=100, open_limit=50)
@@ -163,6 +165,11 @@ def process_one(provider: Optional[str] = None) -> bool:
         job_type = job.get("job_type") or ""
         if job_type == "DK_INGEST":
             meta = _run_dk_ingest_job(job)
+            if meta.get("status") == "needs_auth":
+                mark_job_needs_login(job_id, "DraftKings login required for this account.")
+                return True
+            if meta.get("status") != "success":
+                raise RuntimeError(meta.get("message") or "DraftKings import failed.")
             mark_job_done(job_id, meta=meta)
             print(f"[sync-worker] DONE DK_INGEST job={job_id} meta={meta}")
         elif prov == "fanduel":

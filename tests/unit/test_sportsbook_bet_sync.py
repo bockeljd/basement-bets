@@ -591,3 +591,24 @@ def test_financial_summary_last_sync_per_account_from_bets_snaps_and_ingest():
         assert mock_conn2.return_value.__enter__.return_value.commit.called
 
 
+
+
+def test_failed_fanduel_request_is_not_an_empty_history():
+    import pytest
+    client = FanDuelAPIClient("test")
+    with patch("src.api_clients.fanduel_client.requests.get") as request:
+        request.return_value.status_code = 403
+        with pytest.raises(PermissionError, match="login required"):
+            client.fetch_bets()
+
+
+def test_settlement_replaces_open_ticket_across_pages():
+    client = FanDuelAPIClient("test")
+    def page(from_record, to_record, is_settled):
+        if not is_settled:
+            return [{"external_id":"A", "status":"PENDING"}]
+        return ([{"external_id":"A", "status":"WON"}, {"external_id":"B", "status":"LOST"}]
+                if from_record == 1 else [{"external_id":"C", "status":"WON"}])
+    with patch.object(client, "fetch_bets", side_effect=page):
+        bets = client.fetch_all_recent_bets(settled_limit=2)
+    assert [(b["external_id"], b["status"]) for b in bets] == [("A","WON"),("B","LOST"),("C","WON")]
