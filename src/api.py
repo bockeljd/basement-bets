@@ -133,7 +133,9 @@ async def check_access_key(request: Request, call_next):
 @app.get("/api/version")
 def get_version():
     """Public endpoint to check the current deployed version and build metadata."""
+    from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
     return {
+        "ncaam_model_version": NCAAMMarketFirstModelV2.VERSION,
         "version": os.environ.get("APP_VERSION", "dev"),
         "env": os.environ.get("VERCEL_ENV", "local"),
         "vercel": {
@@ -6432,6 +6434,7 @@ async def ncaam_parlay_performance_report(
                     "event_id": eid_s or None,
                     "matchup": matchup_txt,
                     "team_pick": team_pick_txt,
+                    "model_version": lg.get("model_version"),
                     "market_type": lg.get("market_type") or "MONEYLINE",
                     "side": lg.get("side"),
                     "market_line": lg.get("market_line"),

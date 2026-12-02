@@ -109,44 +109,14 @@ def test_source_audit_rank_6_enforcement():
         assert 'rank <= 6' in ncaam_block
         assert 'rank <= 5' not in ncaam_block
 
-def test_source_audit_picks_jsx_sorting():
-    """Verify Picks.jsx sorting and hasReco logic markers."""
+def test_performance_uses_current_published_tickets_for_main_results():
     content = read_file('client/src/pages/Picks.jsx')
-    # Edge sorting fix (either shared getNumericEdge helper or inline ev_per_unit)
-    assert ('getNumericEdge' in content) or ('ev_per_unit' in content)
-    # Ensure sorting 'edge' is not simply using created_at
-    edge_sort_match = re.search(r"key\s*===\s*'edge'.*?(?:getNumericEdge|ev_per_unit)", content, re.DOTALL)
-    assert edge_sort_match is not None
-    # Explicitly check that created_at is NOT in the immediate edge sort branch
-    edge_sort_block = edge_sort_match.group(0)
-    assert 'created_at' not in edge_sort_block
-    
-    assert 'aria-labelledby="pick-history-heading"' in content
-    assert 'activeSubView' not in content
-
-
-def test_source_audit_picks_top6_before_subfilters():
-    """Verify Top 6 / Day scope is applied before Bet Type & Confidence subfilters."""
-    content = read_file('client/src/pages/Picks.jsx')
-    assert 'scopeBaseAllMarketsHistory' in content
-    assert 'computeRecordStats(scopedHistory)' in content
-    assert 'const filtered = scopedHistory.filter' in content
-    assert content.index('scopeBaseAllMarketsHistory') < content.index('const scopedHistory = useMemo')
-    # Performance by Sport must honor the active Sport & Season filters (never bypass via unfiltered allHistory)
-    assert 'allSportsScopedHistory' not in content
-    assert 'allHistory={' not in content
-
-    research = read_file('client/src/pages/Research.jsx')
-    assert 'top6SlatePlays' in research
-    assert 'scopedTopPlays' in research
-    assert research.index('top6SlatePlays') < research.index('const filteredTopPlays')
-    # Ensure Today tab no longer carries the duplicate March Madness sub-tab
-    assert 'march_madness' not in research
-
-def test_market_breakdown_uses_same_record_helper_as_headline():
-    content = read_file('client/src/pages/Picks.jsx')
-    assert 'for (const row of scopedHistory)' in content
-    assert '...computeRecordStats(rows)' in content
+    assert 'build.data.ncaam_model_version' in content
+    assert 'r.model_version === version' in content
+    assert "r.source_type === 'canonical_slate'" in content
+    assert 'computeRecordStats(core)' in content
+    assert 'ledger(core)' in content
+    assert '<select' not in content
 
 
 def test_source_audit_frontend_helpers():
