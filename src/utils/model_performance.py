@@ -500,6 +500,8 @@ def normalize_history_row(row: dict) -> dict:
                     return v
         return None
 
+    if snap_obj.get("win_prob") is not None:
+        out["win_prob"] = snap_obj["win_prob"]
     out["book"] = snap_obj.get("book") or _from_containers("book")
     out["model_version"] = snap_obj.get("model_version") or _from_containers("model_version")
     out["market_type"] = normalize_market_type(
