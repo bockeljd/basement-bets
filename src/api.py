@@ -6307,7 +6307,6 @@ async def ncaam_parlay_performance_report(
                     OR p.created_at >= NOW() - (%(d)s || ' days')::interval
                   )
                 ORDER BY p.date_et DESC, COALESCE(p.locked_at, p.created_at) DESC
-                LIMIT 1000
                 """,
                 {"d": int(days)},
             ).fetchall()
@@ -6577,7 +6576,7 @@ async def ncaam_parlay_performance_report(
         "win_rate": win_rate,
         "profit_units": profit_units,
         "roi_pct": roi_pct,
-        "items": items[:100],
+        "items": items,
         "audit_items": audit_items[:100],
     }
 

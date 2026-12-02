@@ -677,7 +677,7 @@ def compute_ncaam_parlays_today(
                 fetched_dtp = _exec(
                     conn,
                     """
-                    SELECT d.event_id, d.is_actionable, d.rec_json, d.context_json,
+                    SELECT d.event_id, d.model_version, d.is_actionable, d.rec_json, d.context_json,
                            e.away_team, e.home_team, e.start_time
                     FROM daily_top_picks d
                     JOIN events e ON e.id = d.event_id
@@ -763,7 +763,7 @@ def compute_ncaam_parlays_today(
             p_latest.mu_final,
             p_latest.sigma,
             p_latest.pick AS pred_pick,
-            p_latest.model_version,
+            p_latest.model_version, dtp_latest.model_version AS board_version,
             dtp_latest.context_json AS dtp_context_json,
             dtp_latest.rec_json AS dtp_rec_json
           FROM events e
@@ -793,7 +793,7 @@ def compute_ncaam_parlays_today(
             LIMIT 1
           ) p_latest ON TRUE
           LEFT JOIN LATERAL (
-            SELECT context_json, rec_json
+            SELECT context_json, rec_json, model_version
             FROM daily_top_picks
             WHERE event_id = e.id AND league = 'NCAAM'
             ORDER BY date_et DESC
@@ -900,7 +900,7 @@ def compute_ncaam_parlays_today(
                     "win_prob": round(wp_cal, 4),
                     "ev_per_unit": round(ev_leg, 4),
                     "outcome": "PENDING",
-                    "model_version": hr.get("model_version") or "board_hf_7pt_v1",
+                    "model_version": hr.get("model_version") if mu_raw is not None else hr.get("board_version"),
                     "start_time": str(hr.get("start_time") or ""),
                     "is_home_pick": True,
                     "home_spread": round(home_sp, 1),
@@ -1037,6 +1037,7 @@ def compute_ncaam_parlays_today(
                         "market_line": mkt_line_val,
                         "price": pr_sp,
                         "book": cand_obj.get("book") or "Consensus",
+                        "model_version": cand_obj.get("model_version") or srd.get("model_version"),
                         "win_prob": wp_sp,
                         "ev": ev_sp,
                         "ev_per_unit": ev_sp,
@@ -1068,7 +1069,7 @@ def compute_ncaam_parlays_today(
                 ml_dog.side AS dog_side,
                 ml_dog.price AS dog_price,
                 ml_dog.book AS dog_book,
-                dtp.context_json AS dtp_context_json
+                dtp.model_version, dtp.context_json AS dtp_context_json
               FROM events e
               JOIN daily_top_picks dtp
                 ON dtp.event_id = e.id AND dtp.league = 'NCAAM' AND dtp.date_et = %(sp_date)s
@@ -1125,6 +1126,7 @@ def compute_ncaam_parlays_today(
                             calibrate_fn=cal_model_ud._calibrate_win_prob,
                         )
                         if dog_leg:
+                            dog_leg["model_version"] = ur.get("model_version")
                             dog_leg["is_lean_fallback"] = False
                             norm_legs.append(dog_leg)
                             seen_ud_eids.add(eid)
@@ -1479,7 +1481,8 @@ def compute_ncaam_parlays_today(
                         and float(combo.get("p_win") or 0.0) >= 0.28
                         and int(combo.get("american_odds") or 999) <= 320
                         and publication_timing(now_utc, [leg.get("start_time") for leg in legs]) == "on_time"
-                        and all(leg.get("quote_at") and not leg.get("is_lean_fallback") for leg in legs)
+                        and all(str(leg.get("model_version") or "").strip() and leg.get("quote_at")
+                                and not leg.get("is_lean_fallback") for leg in legs)
                     )
 
                 chosen = next((c for pool in (high_conf, payout_band, sorted_by_win) for c in pool

@@ -66,7 +66,7 @@ const finalizeParlayBucket = (b) => {
 
 export const computeParlayAnalytics = (
   parlayReport,
-  { selectedSeason = 'ALL', windowFilter = 'ALL' } = {}
+  { selectedSeason = 'ALL', windowFilter = 'ALL', modelVersion = null } = {}
 ) => {
   const rawItems = Array.isArray(parlayReport?.items) ? parlayReport.items : [];
   const todayEt = toEtDay(new Date()) || new Date().toISOString().slice(0, 10);
@@ -81,6 +81,8 @@ export const computeParlayAnalytics = (
 
   const items = rawItems.filter((item) => {
     if (!item) return false;
+    if (modelVersion && !(item.legs?.length === 2 &&
+      item.legs.every(leg => leg?.model_version === modelVersion))) return false;
     if (selectedSeason && selectedSeason !== 'ALL' && item.season && item.season !== selectedSeason) {
       return false;
     }

@@ -50,6 +50,8 @@ export default function Picks({ onAddBet }) {
   const [gradeMessage,setGradeMessage] = useState(null);
   const [extrasOpen,setExtrasOpen] = useState(false);
   const [parlays,setParlays] = useState(null);
+  const currentParlays = useMemo(() => version && parlays
+    ? computeParlayAnalytics(parlays, {modelVersion:version}) : null, [parlays, version]);
   const [parlayError,setParlayError] = useState(false);
   const [extras,setExtras] = useState(null);
   const [extrasError,setExtrasError] = useState(false);
@@ -312,6 +314,12 @@ export default function Picks({ onAddBet }) {
         <h2 id="parlay-title" className="text-lg font-semibold">This season’s official parlays</h2>
         {parlayError && <p role="alert">Couldn’t refresh parlay history. Use Refresh to try again.</p>}
         {parlays ? <>
+          {currentParlays && <div>
+            <h3 className="font-semibold">Current model {version.split('-')[0]}</h3>
+            <p className="text-sm text-slate-400">Both legs must come from this model.</p>
+            <SeasonRecord stats={currentParlays} stake="ticket"/>
+          </div>}
+          <h3 className="font-semibold">Full season · all versions</h3>
           <SeasonRecord stats={parlays} stake="ticket"/>
           {parlays.items.length ? <details><summary className="cursor-pointer text-sm text-indigo-300">See {parlays.total} parlay tickets</summary>
             <ul className="divide-y divide-slate-800">{parlays.items.map(t => {
@@ -319,7 +327,8 @@ export default function Picks({ onAddBet }) {
               const result = partial ? 'WON' : normalizeOutcome(t.outcome);
               return <li key={t.id} className="flex flex-wrap justify-between gap-3 py-3">
                 <div><p className="font-semibold">{t.legs.map(l => l.team_pick).join(' + ')}</p>
-                  <p className="text-xs text-slate-400">{t.date_et} · {formatLineAndOdds({price:t.american_odds})}</p></div>
+                  <p className="text-xs text-slate-400">{t.date_et} · {formatLineAndOdds({price:t.american_odds})}</p>
+                  <p className="text-xs text-slate-400">{t.legs.map(l => l.model_version || 'Version unknown').join(' / ')}</p></div>
                 <div className="text-right"><strong className={gradeColor[result] || 'text-sky-300'}>{partial ? 'Partial win' : gradeLabel[result] || 'Waiting'}</strong>
                   {result && t.roi_per_unit != null && <p className="text-xs">{dollars(t.roi_per_unit)} at $10</p>}</div>
               </li>;

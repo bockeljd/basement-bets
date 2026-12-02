@@ -215,3 +215,13 @@ describe('parlayPerformance analytics helper', () => {
     expect(res.mlVsSpreadAudit.summaryText).toContain('Spread/Total 3-0');
   });
 });
+
+it('counts a current ticket only when both locked legs match the exact release', () => {
+  const ticket = (versions) => ({
+    outcome: 'WON', roi_per_unit: 2,
+    legs: versions.map(model_version => ({model_version})),
+  });
+  const items = [['3.0.4-a', '3.0.4-a'], ['3.0.4-a', '3.0.4-b'], [null, '3.0.4-a'], []].map(ticket);
+  expect(computeParlayAnalytics({items}, {modelVersion:'3.0.4-a'})).toMatchObject({total:1, wins:1, profitUnits:2});
+  expect(computeParlayAnalytics({items})).toMatchObject({total:4, profitUnits:8});
+});

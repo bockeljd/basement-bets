@@ -549,6 +549,7 @@ def test_compute_ncaam_parlays_today_locks_on_bet_now_with_explicit_today_date(m
     dtp_rows = [
         {
             "event_id": "evt_2",
+            "model_version": "v3",
             "is_actionable": True,
             "away_team": "Marist",
             "home_team": "Iona",
@@ -580,12 +581,17 @@ def test_compute_ncaam_parlays_today_locks_on_bet_now_with_explicit_today_date(m
     assert len(inserts) == 1
 
     saved_json = json.loads(inserts[0][1][10])
+    assert {leg["event_id"]: leg["model_version"] for leg in saved_json["legs"]} == {"evt_1": "v2", "evt_2": "v3"}
     assert saved_json["lock_reason"] == "bet_now"
     assert saved_json["bet_timing"]["action"] == "BET_NOW"
     for lg in odp["legs"]:
         assert "_dk_fd_prices" not in lg
         assert "_timing_context" not in lg
         assert "_timing_payload" not in lg
+
+    del dtp_rows[0]["model_version"]
+    assert compute_ncaam_parlays_today(date=today_et, persist=True)["official_daily_parlay"] is None
+    assert len(inserts) == 1
 
 
 def test_compute_ncaam_parlays_today_waits_on_monitor_and_locks_at_30m_cutoff(monkeypatch):
