@@ -27,6 +27,17 @@ function ResultsBar({stats}) {
   </div>;
 }
 
+function SeasonRecord({ stats, stake }) {
+  return <>
+    <ResultsBar stats={stats}/>
+    <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+      {outcomes.filter(([key]) => stats[key] || key === 'wins' || key === 'losses').map(([key,label,color]) =>
+        <span key={key}><i className={'inline-block h-2 w-2 mr-1 rounded-full '+color}/>{stats[key]} {label.toLowerCase()}</span>)}
+      <strong className={moneyColor(stats.profitUnits)}>{dollars(stats.profitUnits)} profit at $10 per {stake}</strong>
+    </p>
+  </>;
+}
+
 export default function Picks({ onAddBet }) {
   const season = getCurrentNcaamSeasonShort();
   const historyParams = { sport:'NCAAM', season, limit:20000, lookback_days:400 };
@@ -38,6 +49,8 @@ export default function Picks({ onAddBet }) {
   const [isGrading,setIsGrading] = useState(false);
   const [gradeMessage,setGradeMessage] = useState(null);
   const [extrasOpen,setExtrasOpen] = useState(false);
+  const [parlays,setParlays] = useState(null);
+  const [parlayError,setParlayError] = useState(false);
   const [extras,setExtras] = useState(null);
   const [extrasError,setExtrasError] = useState(false);
   const [limit,setLimit] = useState(30);
@@ -142,17 +155,24 @@ export default function Picks({ onAddBet }) {
   };
 
   useEffect(() => {
+    if (!updated) return;
+    let active = true;
+    setParlayError(false);
+    api.get('/api/ncaam/parlays/performance-report', { params: { days:400, season } })
+      .then(({data}) => {
+        if (!Array.isArray(data?.items)) throw new Error('Missing parlay history');
+        if (active) setParlays(computeParlayAnalytics(data, { selectedSeason:season }));
+      }).catch(() => { if (active) setParlayError(true); });
+    return () => { active = false; };
+  }, [updated, season]);
+
+  useEffect(() => {
     if (!extrasOpen || !version) return;
     let active = true;
     setExtrasError(false);
     setExtras(null);
-    Promise.all([
-      api.get('/api/ncaam/parlays/performance-report', { params: { days:400, season } }),
-      api.get('/api/ncaam/spread-disagreements'),
-    ]).then(([p,s]) => {
-      if (!active) return;
-      const items = (p.data.items || []).filter(t => t.legs?.length && t.legs.every(l => l.model_version === version));
-      setExtras({ parlays:computeParlayAnalytics({items}), paper:(s.data.lean_performance || []).filter(r => r.version === version && r.model === 'season_blend') });
+    api.get('/api/ncaam/spread-disagreements').then(({data}) => {
+      if (active) setExtras((data.lean_performance || []).filter(r => r.version === version && r.model === 'season_blend'));
     }).catch(() => { if (active) setExtrasError(true); });
     return () => { active = false; };
   }, [extrasOpen, updated, season, version]);
@@ -182,7 +202,8 @@ export default function Picks({ onAddBet }) {
   const seasonGraded = history.filter(r => performanceGroup(r) === 'core' &&
     ['WON','LOST','PUSH'].includes(normalizeOutcome(getRawOutcome(r))));
   const seasonStats = computeRecordStats(seasonGraded);
-  const risk = picks.filter(r => performanceGroup(r) === 'smart');
+  const risk = history.filter(r => performanceGroup(r) === 'smart');
+  const riskStats = computeRecordStats(risk);
   const resultsFirst = [...core].sort((a,b) =>
     Number(!!normalizeOutcome(getRawOutcome(b))) - Number(!!normalizeOutcome(getRawOutcome(a))));
   const stats = computeRecordStats(core);
@@ -281,16 +302,34 @@ export default function Picks({ onAddBet }) {
         <p>{seasonStats.wins} won · {seasonStats.losses} lost · {seasonStats.pushes} tied · <span className={moneyColor(seasonStats.profitUnits)}>{dollars(seasonStats.profitUnits)} at $10 per pick</span></p>
         <details><summary className="cursor-pointer text-sm text-indigo-300">See {seasonStats.settled} graded picks</summary>{ledger(seasonGraded)}</details>
       </section>}
-      {!!risk.length && <section className="ui-card p-5"><h2 className="text-lg font-semibold">Higher-risk picks</h2>{ledger(risk)}</section>}
+      <section className="ui-card p-5 space-y-3" aria-labelledby="risk-title">
+        <h2 id="risk-title" className="text-lg font-semibold">This season’s higher-risk picks</h2>
+        <SeasonRecord stats={riskStats} stake="pick"/>
+        {risk.length ? <details><summary className="cursor-pointer text-sm text-indigo-300">See {risk.length} higher-risk picks</summary>{ledger(risk)}</details>
+          : <p>No higher-risk picks this season yet.</p>}
+      </section>
+      <section className="ui-card p-5 space-y-3" aria-labelledby="parlay-title">
+        <h2 id="parlay-title" className="text-lg font-semibold">This season’s official parlays</h2>
+        {parlayError && <p role="alert">Couldn’t refresh parlay history. Use Refresh to try again.</p>}
+        {parlays ? <>
+          <SeasonRecord stats={parlays} stake="ticket"/>
+          {parlays.items.length ? <details><summary className="cursor-pointer text-sm text-indigo-300">See {parlays.total} parlay tickets</summary>
+            <ul className="divide-y divide-slate-800">{parlays.items.map(t => {
+              const partial = t.outcome === 'WON (PARTIAL)';
+              const result = partial ? 'WON' : normalizeOutcome(t.outcome);
+              return <li key={t.id} className="flex flex-wrap justify-between gap-3 py-3">
+                <div><p className="font-semibold">{t.legs.map(l => l.team_pick).join(' + ')}</p>
+                  <p className="text-xs text-slate-400">{t.date_et} · {formatLineAndOdds({price:t.american_odds})}</p></div>
+                <div className="text-right"><strong className={gradeColor[result] || 'text-sky-300'}>{partial ? 'Partial win' : gradeLabel[result] || 'Waiting'}</strong>
+                  {result && t.roi_per_unit != null && <p className="text-xs">{dollars(t.roi_per_unit)} at $10</p>}</div>
+              </li>;
+            })}</ul></details> : <p>No official parlays this season yet.</p>}
+        </> : !parlayError && <p role="status">Loading parlay results…</p>}
+      </section>
       <details className="ui-card p-5" onToggle={e=>setExtrasOpen(e.currentTarget.open)}>
-        <summary className="cursor-pointer font-semibold">Parlays and practice picks</summary>
-        {extrasOpen && (extrasError ? <p role="alert">Couldn’t load these results. Use Refresh to try again.</p> : !extras ? <p>Loading results…</p> :
-          <div className="mt-4 space-y-4"><section><h3 className="font-semibold">Parlays</h3>{extras.parlays.items.length ? <>
-            <p>{extras.parlays.wins} won · {extras.parlays.losses} lost · {extras.parlays.pending} waiting</p>
-            {extras.parlays.items.map(t=><p className="py-1 text-sm" key={t.id}>{t.date_et} · {t.legs.map(l=>l.team_pick).join(' + ')} · {t.outcome}</p>)}</> :
-            <p className="text-sm text-slate-400">No parlays with every leg recorded under this model yet.</p>}</section>
-            <section><h3 className="font-semibold">Basement Line practice picks</h3>
-              {extras.paper.length ? extras.paper.map(r=><p key={r.book} className="text-sm">{r.book} · {r.wins} won · {r.losses} lost · {r.pushes} tied · {r.pending} waiting</p>) : <p className="text-sm text-slate-400">No practice picks recorded yet.</p>}</section></div>)}
+        <summary className="cursor-pointer font-semibold">Basement Line practice picks</summary>
+        {extrasOpen && (extrasError ? <p role="alert">Couldn’t load practice results. Use Refresh to try again.</p> : !extras ? <p>Loading results…</p> :
+          extras.length ? extras.map(r=><p key={r.book} className="text-sm">{r.book} · {r.wins} won · {r.losses} lost · {r.pushes} tied · {r.pending} waiting</p>) : <p>No practice picks recorded yet.</p>)}
       </details>
     </>}
   </main>;
