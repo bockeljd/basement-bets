@@ -1,3 +1,4 @@
+import { normalizeActualStatus as normalizeStatus } from '../utils/actualBetStatus';
 import React, { useMemo, useState } from 'react';
 import { TrendingUp } from 'lucide-react';
 import ActualsModelReconciliationCard from './ActualsModelReconciliationCard';
@@ -23,16 +24,6 @@ export default function PerformanceView({
     }
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? null : d;
-  };
-
-  const normalizeStatus = (raw) => {
-    const st = String(raw || '').trim().toUpperCase();
-    if (st === 'WIN' || st === 'WON') return 'WON';
-    if (st === 'LOSS' || st === 'LOST') return 'LOST';
-    if (st === 'PUSH' || st === 'TIED' || st === 'TIE') return 'PUSH';
-    if (st === 'CASHED_OUT' || st === 'CASHOUT') return 'CASHED_OUT';
-    if (st === 'OPEN' || st === 'PENDING') return 'OPEN';
-    return st;
   };
 
   const normalizeBook = (b) => {

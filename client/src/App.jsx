@@ -1,3 +1,4 @@
+import { normalizeActualStatus, isSettledBet } from './utils/actualBetStatus';
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import api from './api/axios';
 import { loadCache, isCacheFresh } from './utils/httpCache';
@@ -407,18 +408,11 @@ function App() {
 
             const ps = d.period_stats || {};
             const defaultPeriod = { net_profit: 0, roi: 0, wins: 0, losses: 0, total_bets: 0, actual_win_rate: 0, implied_win_rate: 0 };
-            const allPeriod = ps['all'] || defaultPeriod;
-            const finAll = d?.financials?.net_bet_profit;
-            const allMerged = {
-                ...allPeriod,
-                net_profit: (finAll !== undefined && finAll !== null) ? Number(finAll) : allPeriod.net_profit,
-            };
-
             setPeriodStats({
                 '7d': ps['7d'] || defaultPeriod,
                 '30d': ps['30d'] || defaultPeriod,
                 'ytd': ps['ytd'] || defaultPeriod,
-                'all': allMerged
+                'all': ps.all || defaultPeriod
             });
             return true;
         };
@@ -708,20 +702,11 @@ function App() {
 
                     {page === 'actuals' && stats && (() => {
                         const allRows = Array.isArray(bets) ? bets : [];
-                        const normSt = (raw) => {
-                            const st = String(raw || '').trim().toUpperCase();
-                            if (st === 'WIN' || st === 'WON') return 'WON';
-                            if (st === 'LOSS' || st === 'LOST') return 'LOST';
-                            if (st === 'PUSH' || st === 'TIED' || st === 'TIE') return 'PUSH';
-                            if (['CASHED_OUT','CASHED OUT','CASH OUT','CASHOUT'].includes(st)) return 'CASHED_OUT';
-                            if (st === 'OPEN' || st === 'PENDING') return 'OPEN';
-                            return st;
-                        };
                         const actualBets = allRows.filter((b) => !['Deposit', 'Withdrawal', 'Other'].includes(b.bet_type) && String(b.category || '').toLowerCase() !== 'transaction');
-                        const settledBetsAll = actualBets.filter((b) => ['WON', 'LOST', 'PUSH', 'CASHED_OUT'].includes(normSt(b.status)));
+                        const settledBetsAll = actualBets.filter(isSettledBet);
                         let wonCnt = 0, lostCnt = 0, pushCnt = 0, settledWager = 0, settledProfit = 0;
                         settledBetsAll.forEach((b) => {
-                            const st = normSt(b.status);
+                            const st = normalizeActualStatus(b.status);
                             const w = Number(b.wager ?? b.stake ?? 0) || 0;
                             const p = Number(b.profit ?? 0) || 0;
                             settledWager += w;
@@ -730,7 +715,7 @@ function App() {
                             else if (st === 'LOST' || (st === 'CASHED_OUT' && p < 0)) lostCnt += 1;
                             else pushCnt += 1;
                         });
-                        const openBets = actualBets.filter((b) => normSt(b.status) === 'OPEN');
+                        const openBets = actualBets.filter((b) => normalizeActualStatus(b.status) === 'OPEN');
                         const openStake = openBets.reduce((acc, b) => acc + (Number(b.wager ?? b.stake ?? 0) || 0), 0);
                         const realizedProfit = settledProfit;
                         const roiPct = settledWager > 0 ? ((settledProfit / settledWager) * 100).toFixed(1) : null;

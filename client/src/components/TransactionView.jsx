@@ -1,3 +1,4 @@
+import { isSettledBet } from '../utils/actualBetStatus';
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
 import SportsbookSyncHub from './SportsbookSyncHub';
@@ -147,6 +148,7 @@ export const dedupeFilterOptions = (values, kind = 'generic') => {
 // Extracted from App.jsx. Keep behavior identical; dependencies are passed as props when needed.
 
 export default function TransactionView({ bets, setBets, financials, reconciliation, loading, formatCurrency, formatDateMDY, showOpenBets = true, showFinancials = true }) {
+    const [visibleCount, setVisibleCount] = useState(50);
     const [openBets, setOpenBets] = useState([]);
     const [openBetsLoading, setOpenBetsLoading] = useState(false);
     const [openBetsError, setOpenBetsError] = useState(null);
@@ -965,7 +967,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                 <div className="p-4 border-b border-gray-800 flex justify-between items-center bg-gray-900/50 backdrop-blur min-h-[72px]">
                     <div className="flex items-center gap-4">
                         <div className="text-gray-400 text-sm">
-                            Showing <span className="text-white font-bold">{filtered.length}</span> of {bets.length} transactions
+                            Showing <span className="text-white font-bold">{Math.min(visibleCount, filtered.length)}</span> of {filtered.length} matching bets
                         </div>
                         {/* 7-day trend sparkline removed */}
                     </div>
@@ -1010,11 +1012,11 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
 
                 {(() => {
                     const betRows = (sortedBets || []).filter(b => (b.category || '') !== 'Transaction');
-                    const sum = betRows.reduce((acc, b) => acc + (Number(b.profit) || 0), 0);
+                    const sum = betRows.filter(isSettledBet).reduce((acc, b) => acc + (Number(b.profit) || 0), 0);
                     return (
                         <div className="px-4 py-3 border-b border-gray-800 bg-gray-900/40 flex items-center justify-between text-xs backdrop-blur-sm">
                             <div className="text-gray-500 font-medium">Filtered: <span className="text-green-400 font-bold">{betRows.length}</span></div>
-                            <div className="text-gray-500 font-medium">Σ Profit/Loss: <span className={`font-mono font-bold ${sum >= 0 ? 'text-green-400' : 'text-red-400'}`}>{formatCurrency(sum)}</span></div>
+                            <div className="text-gray-500 font-medium">Settled profit: <span className={`font-mono font-bold ${sum >= 0 ? 'text-green-400' : 'text-red-400'}`}>{formatCurrency(sum)}</span></div>
                         </div>
                     );
                 })()}
@@ -1030,7 +1032,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                             </div>
                         ))
                     ) : (
-                        (sortedBets || []).map((bet) => {
+                        (sortedBets || []).slice(0,visibleCount).map((bet) => {
                             const isTxn = (bet.category === 'Transaction');
                             const title = isTxn
                                 ? (bet.description || bet.type || 'Transaction')
@@ -1038,7 +1040,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
 
                             const sel = String(bet.display_selection || bet.selection || '').trim();
                             const wager = (bet.wager !== undefined && bet.wager !== null) ? formatCurrency(bet.wager) : '—';
-                            const pl = (bet.profit !== undefined && bet.profit !== null) ? formatCurrency(bet.profit) : '—';
+                            const pl = !isTxn && !isSettledBet(bet) ? 'Pending' : (bet.profit !== undefined && bet.profit !== null) ? formatCurrency(bet.profit) : '—';
 
                             return (
                                 <div
@@ -1201,7 +1203,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                         <tbody className="divide-y divide-gray-800">
                             {loading ? (
                                 Array(10).fill(0).map((_, i) => <SkeletonRow key={i} />)
-                            ) : sortedBets.map((bet) => {
+                            ) : sortedBets.slice(0,visibleCount).map((bet) => {
                                 const isTxn = (bet.category === 'Transaction');
                                 const isDeposit = isTxn && (Number(bet.wager) < 0 || (bet.description || '').toLowerCase().includes('deposit'));
                                 const isSelected = false;
@@ -1299,7 +1301,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                             </span>
                                         </td>
                                         <td className={`px-3 py-3 text-right font-bold text-[11px] whitespace-nowrap ${bet.profit >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                                            {(bet.profit !== undefined && bet.profit !== null) ? (bet.profit >= 0 ? '+' : '') + formatCurrency(bet.profit) : '-'}
+                                            {!isTxn && !isSettledBet(bet) ? 'Pending' : (bet.profit !== undefined && bet.profit !== null) ? (bet.profit >= 0 ? '+' : '') + formatCurrency(bet.profit) : '-'}
                                         </td>
 
                                     </tr>
@@ -1309,6 +1311,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                     </table>
                 </div>
 
+                {filtered.length > visibleCount && <button className="m-3 text-indigo-300" onClick={() => setVisibleCount(n=>n+50)}>Show more bets</button>}
                 {filtered.length === 0 && (
                     <div className="p-8 text-center text-gray-500 text-sm">
                         No transactions found matching criteria.
