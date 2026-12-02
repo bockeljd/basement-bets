@@ -1967,6 +1967,7 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
         rsi.prediction_id,
         rsi.event_id,
         rsi.snapshot AS snapshot,
+        m1.book AS book, m1.model_version AS model_version,
         COALESCE(NULLIF(TRIM(rsi.market_type), ''), m1.market_type, m2.market_type) AS market_type,
         COALESCE(NULLIF(TRIM(rsi.selection), ''), m1.selection, m2.selection) AS selection,
         COALESCE(rsi.bet_line, m1.bet_line, m2.bet_line) AS bet_line,
@@ -2050,6 +2051,7 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
                 d.event_id,
                 d.computed_at,
                 d.rec_json,
+                d.model_version,
                 e.league AS sport,
                 e.home_team,
                 e.away_team,
@@ -2084,17 +2086,14 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
                        selection, market_type, pick
                 FROM model_predictions mp
                 WHERE mp.event_id = d.event_id
-                ORDER BY
-                    CASE
-                        WHEN UPPER(COALESCE(mp.market_type, '')) = UPPER(COALESCE(d.rec_json->>'bet_type', d.rec_json->>'market_type', ''))
-                          AND (COALESCE(d.rec_json->>'selection', d.rec_json->>'side', '') = ''
-                               OR UPPER(COALESCE(mp.selection, '')) = UPPER(COALESCE(d.rec_json->>'selection', d.rec_json->>'side', '')))
-                        THEN 0
-                        WHEN UPPER(COALESCE(mp.market_type, '')) = UPPER(COALESCE(d.rec_json->>'bet_type', d.rec_json->>'market_type', ''))
-                        THEN 1
-                        ELSE 2
-                    END ASC,
-                    mp.analyzed_at DESC
+                  AND UPPER(mp.market_type) = UPPER(COALESCE(d.rec_json->>'bet_type', d.rec_json->>'market_type'))
+                  AND UPPER(TRIM(mp.selection)) = UPPER(TRIM(d.rec_json->>'selection'))
+                  AND mp.analyzed_at <= e.start_time
+                  AND mp.bet_line IS NOT DISTINCT FROM
+                    (CASE WHEN COALESCE(d.rec_json->>'bet_line', d.rec_json->>'market_line', d.rec_json->>'line')
+                                  ~ '^[+-]{{0,1}}[0-9]+([.][0-9]+){{0,1}}$'
+                          THEN COALESCE(d.rec_json->>'bet_line', d.rec_json->>'market_line', d.rec_json->>'line')::float8 END)
+                ORDER BY mp.analyzed_at DESC, mp.id
                 LIMIT 1
             ) m ON TRUE
             WHERE d.league = 'NCAAM'
@@ -2106,10 +2105,7 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
             LIMIT %s
             """
             dtp_params.append(limit)
-            try:
-                dtp_rows = _exec(conn, dtp_query, tuple(dtp_params)).fetchall()
-            except Exception:
-                dtp_rows = []
+            dtp_rows = _exec(conn, dtp_query, tuple(dtp_params)).fetchall()
 
             by_day = {}
             for raw_r in dtp_rows:
@@ -2153,18 +2149,15 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
                 if conf_val is None and mkt_matches:
                     conf_val = rd.get("pred_conf")
 
-                price_val = rec.get("price") if rec.get("price") is not None else (
-                    rec.get("odds") if rec.get("odds") is not None else (rd.get("pred_price") if mkt_matches else None)
-                )
-                line_val = rec.get("market_line") if rec.get("market_line") is not None else (
-                    rec.get("line") if rec.get("line") is not None else (
-                        rec.get("bet_line") if rec.get("bet_line") is not None else (rd.get("pred_line") if mkt_matches else None)
-                    )
-                )
+                price_val = next((rec[k] for k in ("bet_price", "price", "odds") if rec.get(k) is not None),
+                                 rd.get("pred_price") if mkt_matches else None)
+                line_val = next((rec[k] for k in ("bet_line", "market_line", "line") if rec.get(k) is not None), None)
                 sel_val = rec.get("selection") or rec.get("side") or (rd.get("pred_selection") if mkt_matches else None) or (rd.get("pred_pick") if mkt_matches else None)
 
                 item = normalize_history_row({
                     "day_et": day_key,
+                    "model_version": rec.get("model_version") or rd.get("model_version"),
+                    "book": rec.get("book"),
                     "event_id": rd.get("event_id"),
                     "id": (rd.get("id") if mkt_matches and rd.get("id") else f"dtp:{day_key}:{rd.get('event_id')}"),
                     "prediction_id": rd.get("prediction_id") if mkt_matches else None,

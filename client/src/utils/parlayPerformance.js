@@ -75,7 +75,7 @@ export const computeParlayAnalytics = (
   let cutoffEt = null;
   if (daysBack) {
     const dt = new Date(`${todayEt}T12:00:00Z`);
-    dt.setUTCDate(dt.getUTCDate() - daysBack);
+    dt.setUTCDate(dt.getUTCDate() - daysBack + 1);
     cutoffEt = dt.toISOString().slice(0, 10);
   }
 
@@ -84,7 +84,7 @@ export const computeParlayAnalytics = (
     if (selectedSeason && selectedSeason !== 'ALL' && item.season && item.season !== selectedSeason) {
       return false;
     }
-    if (cutoffEt && item.date_et && String(item.date_et).slice(0, 10) < cutoffEt) {
+    if (cutoffEt && (!item.date_et || item.date_et.slice(0, 10) < cutoffEt || item.date_et.slice(0, 10) > todayEt)) {
       return false;
     }
     return true;

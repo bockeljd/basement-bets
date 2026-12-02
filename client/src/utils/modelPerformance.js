@@ -231,7 +231,7 @@ export const formatLineAndOdds = (row) => {
 };
 
 export const getNumericEdge = (row) => {
-  const raw = row?.ev_per_unit ?? row?.ev ?? row?.edge ?? row?.edge_points;
+  const raw = row?.ev_per_unit ?? row?.ev ?? row?.edge;
   if (raw === null || raw === undefined || raw === '') return null;
   if (typeof raw === 'string') {
     const trimmed = raw.trim();

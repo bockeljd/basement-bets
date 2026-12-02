@@ -189,5 +189,6 @@ def test_source_audit_no_implied_win_rule_on_games():
 
 def test_ticket_release_survives_history_normalization():
     from src.utils.model_performance import normalize_history_row
-    row = normalize_history_row({"model_version": "later", "snapshot": {"model_version": "locked"}})
+    row = normalize_history_row({"model_version": "later", "book": "FanDuel", "snapshot": {"model_version": "locked", "book": "DraftKings"}})
     assert normalize_history_row(row)["model_version"] == "locked"
+    assert normalize_history_row(row)["book"] == "DraftKings"

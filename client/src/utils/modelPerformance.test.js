@@ -4,12 +4,18 @@ import {
   formatLineAndOdds,
   formatMarketLabel,
   getQualityRankScore,
+  getNumericEdge,
   getSegmentStatusMeta,
   normalizeMarketType,
   performanceGroup,
 } from './modelPerformance';
 
 describe('modelPerformance helpers', () => {
+  it('does not present a point spread difference as expected return', () => {
+    expect(getNumericEdge({edge_points: 2.5})).toBeNull();
+    expect(getNumericEdge({edge_points: 2.5, ev_per_unit: 0.04})).toBe(0.04);
+  });
+
   it('keeps parlay tickets separate from risk-tiered straight picks', () => {
     expect(performanceGroup({ market_type: 'ML', is_smart_risk: 'false' })).toBe('core');
     expect(performanceGroup({ market_type: 'ML', risk_tier: 'SMART_RISK' })).toBe('smart');

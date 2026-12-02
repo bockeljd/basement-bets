@@ -163,7 +163,7 @@ export default function ParlayPerformanceSection({
     );
   }
 
-  const breakEvenPct = stats.breakEvenWinPct ?? 33.3;
+  const breakEvenPct = stats.breakEvenWinPct ?? null;
   const calDiffPct =
     stats.decided > 0 && stats.avgModelWinPct !== null
       ? Number((stats.winRate - stats.avgModelWinPct).toFixed(1))
@@ -228,7 +228,7 @@ export default function ParlayPerformanceSection({
               <div className="flex items-baseline gap-2.5">
                 <span
                   className={`perf-kpi-value font-extrabold font-mono ${
-                    stats.decided === 0
+                    stats.decided === 0 || breakEvenPct === null
                       ? 'text-slate-300'
                       : stats.winRate >= breakEvenPct
                         ? 'text-emerald-400'
@@ -242,9 +242,9 @@ export default function ParlayPerformanceSection({
                 </span>
               </div>
               <div className="text-xs text-slate-400">
-                {stats.breakEvenWinPct !== null
-                  ? `Break-even at avg odds is ${breakEvenPct.toFixed(1)}%`
-                  : 'Plus-money break-even sits near 33%'}
+                {breakEvenPct !== null
+                  ? `Average break-even at settled ticket prices: ${breakEvenPct.toFixed(1)}%`
+                  : 'Awaiting settled ticket prices'}
               </div>
             </div>
             {stats.pending > 0 && (
@@ -257,7 +257,7 @@ export default function ParlayPerformanceSection({
             <div className="relative h-2.5 w-full rounded-full bg-slate-800/90 overflow-hidden" aria-hidden="true">
               <div
                 className={`h-full rounded-full transition-all ${
-                  stats.decided === 0
+                  stats.decided === 0 || breakEvenPct === null
                     ? 'bg-slate-600'
                     : stats.winRate >= breakEvenPct
                       ? 'bg-gradient-to-r from-indigo-500 to-emerald-400'
@@ -265,14 +265,14 @@ export default function ParlayPerformanceSection({
                 }`}
                 style={{ width: `${stats.decided > 0 ? Math.max(0, Math.min(100, stats.winRate)) : 0}%` }}
               />
-              <div
+              {breakEvenPct !== null && <div
                 className="absolute top-0 bottom-0 w-0.5 bg-amber-300 shadow-[0_0_6px_rgba(251,191,36,0.9)]"
                 style={{ left: `${Math.max(5, Math.min(95, breakEvenPct))}%` }}
-              />
+              />}
             </div>
             <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
               <span>0%</span>
-              <span className="text-amber-300/90">{breakEvenPct.toFixed(1)}% Break-Even</span>
+              {breakEvenPct !== null && <span className="text-amber-300/90">{breakEvenPct.toFixed(1)}% Break-Even</span>}
               <span>100%</span>
             </div>
           </div>

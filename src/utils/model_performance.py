@@ -500,6 +500,7 @@ def normalize_history_row(row: dict) -> dict:
                     return v
         return None
 
+    out["book"] = snap_obj.get("book") or _from_containers("book")
     out["model_version"] = snap_obj.get("model_version") or _from_containers("model_version")
     out["market_type"] = normalize_market_type(
         _first_present(out.get("market_type"), out.get("market"), out.get("bet_type")),

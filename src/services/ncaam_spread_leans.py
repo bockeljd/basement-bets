@@ -88,23 +88,25 @@ def capture():
 def report(conn, day=None):
     if not _exec(conn, "SELECT to_regclass('ncaam_spread_leans')").fetchone()[0]:
         return []
-    # Today shows the latest paper snapshot. Performance grades the first per
-    # game/book/release, so repeated worker runs cannot multiply the stake.
-    order = 'DESC' if day else 'ASC'
-    rows = _exec(conn, f"""SELECT DISTINCT ON(t.event_id,t.book,t.version)
+    # A model can first appear after earlier snapshots (e.g. a newly released blend).
+    # Choose its first observed forecast before grading, even when that forecast passes.
+    if not day:
+        rows = _exec(conn, """SELECT DISTINCT ON(t.event_id,t.book,t.version,m.name)
+                t.*,m.name tracked_model,g.home_score,g.away_score,g.final
+            FROM ncaam_spread_leans t
+            CROSS JOIN (VALUES ('v3','v3'), ('basement','basement'),
+                               ('season_blend','season_blend_home')) m(name,field)
+            LEFT JOIN game_results g ON g.event_id=t.event_id
+            WHERE (t.sides->0->>m.field) IS NOT NULL
+            ORDER BY t.event_id,t.book,t.version,m.name,t.observed_at,t.quote_at,t.forecast_at""").fetchall()
+        return summarize(rows)
+    rows = _exec(conn, """SELECT DISTINCT ON(t.event_id,t.book)
             t.*,e.start_time,g.home_score,g.away_score,g.final
             FROM ncaam_spread_leans t JOIN events e ON e.id=t.event_id
             LEFT JOIN game_results g ON g.event_id=e.id
-            WHERE (%s::date IS NULL OR (e.start_time AT TIME ZONE 'America/New_York')::date=%s::date)
-            ORDER BY t.event_id,t.book,t.version,t.observed_at {order},t.quote_at {order}""",(day,day)).fetchall()
-    if day:
-        latest = {}
-        for r in rows:
-            k = (r['event_id'],r['book'])
-            if k not in latest or latest[k]['observed_at'] < r['observed_at']:
-                latest[k] = dict(r)
-        return list(latest.values())
-    return summarize(rows)
+            WHERE (e.start_time AT TIME ZONE 'America/New_York')::date=%s::date
+            ORDER BY t.event_id,t.book,t.observed_at DESC,t.quote_at DESC,t.forecast_at DESC""",(day,)).fetchall()
+    return [dict(row) for row in rows]
 
 
 def summarize(rows):
@@ -132,6 +134,8 @@ def summarize(rows):
             if side['line'] > side_fair:
                 selections.append(('season_blend', 'Directional lean', side))
         for model, category, s in selections:
+            if r.get('tracked_model') and r['tracked_model'] != model:
+                continue
             stats = groups[(r['version'],r['book'],model,category)]
             if not r['final'] or r['home_score'] is None or r['away_score'] is None:
                 stats['pending'] += 1

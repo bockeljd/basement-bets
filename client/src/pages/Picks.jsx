@@ -63,7 +63,7 @@ const formatOutcomeBadge = (rawOutcome) => {
 const etDaysAgoIso = (days) => {
   const todayEt = toEtDay(new Date()) || new Date().toISOString().slice(0, 10);
   const dt = new Date(`${todayEt}T12:00:00Z`);
-  dt.setUTCDate(dt.getUTCDate() - days);
+  dt.setUTCDate(dt.getUTCDate() - days + 1);
   return dt.toISOString().slice(0, 10);
 };
 
@@ -156,22 +156,19 @@ export default function Picks({ onAddBet }) {
     }
   };
 
+  const historyRequest = useRef(0);
   const load = async () => {
-    const hasCachedRows = Array.isArray(loadCache('/api/research/history', { limit: 20000, lookback_days: 400 })?.payload);
-    setLoading(!hasCachedRows && history.length === 0);
+    const request = ++historyRequest.current;
+    setLoading(true);
     setErr(null);
     void loadParlays();
     try {
       const res = await api.get('/api/research/history', { params: { limit: 20000, lookback_days: 400 } });
       let rows = res.data || [];
 
-      if (!(Array.isArray(rows) && rows.length > 0)) {
-        const n = await api
-          .get('/api/ncaam/history', { params: { limit: 2000 } })
-          .catch(() => ({ data: [] }));
-        rows = n.data || [];
-      }
+      if (!Array.isArray(rows)) throw new Error('The history service returned an invalid response.');
 
+      if (request !== historyRequest.current) return;
       setHistory(rows);
 
       // Auto-grade once per 15-minute cooldown if yesterday or finished today (>3.5h since tip) still has open picks
@@ -206,29 +203,20 @@ export default function Picks({ onAddBet }) {
         // non-blocking
       }
 
+      if (request !== historyRequest.current) return;
       setHistory(rows);
       setLastRefreshedAt(new Date());
     } catch (e) {
-      if (e?.response?.status === 403) {
-        const pass = prompt('Authentication failed. Please enter the Basement Password:');
-        if (pass) {
-          try {
-            localStorage.setItem('basement_password', pass);
-          } catch (storageErr) {
-            // ignore storage errors
-          }
-          window.location.reload();
-          return;
-        }
-      }
+      if (request !== historyRequest.current) return;
       setErr(e?.response?.data?.detail || e?.response?.data?.message || e?.message || 'Failed to load model performance');
     } finally {
-      setLoading(false);
+      if (request === historyRequest.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     load();
+    return () => { historyRequest.current++; parlayRequest.current++; };
   }, []);
 
   const gradeNow = async () => {
@@ -273,7 +261,7 @@ export default function Picks({ onAddBet }) {
       const ev = getNumericEdge(h);
       return Boolean((h.id || h.prediction_id || h.event_id) && (pk !== '—' || (ev !== null && ev >= 0.02)));
     });
-    return usable.length > 0 ? usable : base;
+    return usable;
   }, [history]);
 
   const sectionHistory = useMemo(() => {
@@ -379,9 +367,10 @@ export default function Picks({ onAddBet }) {
               : null;
 
     if (!cutoff) return recommendedHistory;
+    const today = toEtDay(new Date());
     return recommendedHistory.filter((h) => {
       const day = getPerformanceDay(h);
-      return Boolean(day && day >= cutoff);
+      return Boolean(day && day >= cutoff && day <= today);
     });
   }, [recommendedHistory, windowFilter]);
 
@@ -790,10 +779,10 @@ export default function Picks({ onAddBet }) {
           {[
             ...(activeSection === 'parlays' ? [] : [
               ['Sport', selectedSport, handleSportChange, [['ALL','All sports'], ...availableSports.map(s => [s.sport,s.sport])]],
-              ['Pick scope', historyScope, setHistoryScope, [['all','All tracked picks'],['published','Published tickets only'],['top6','Historical top 6 per day']]],
+              ['Pick scope', historyScope, value => { setHistoryScope(value); setRelease('ALL'); }, [['all','All tracked picks'],['published','Published tickets only'],['top6','Historical top 6 per day']]],
             ]),
-            ['Season', selectedSeason, setSelectedSeason, [['ALL','All seasons'], ...availableSeasons.map(s => [s.season,formatSeasonLabel(s.season)])]],
-            ['Period', windowFilter, setWindowFilter, [['ALL','Full season'],['30','Last 30 days'],['7','Last 7 days']]],
+            ['Season', selectedSeason, value => { setSelectedSeason(value); setRelease('ALL'); }, [['ALL','All seasons'], ...availableSeasons.map(s => [s.season,formatSeasonLabel(s.season)])]],
+            ['Period', windowFilter, value => { setWindowFilter(value); setRelease('ALL'); }, [['ALL','Full season'],['30','Last 30 days'],['7','Last 7 days']]],
             ...(activeSection === 'parlays' ? [] : [
               ['Model release', release, setRelease, [['ALL','All releases'], ...[...new Set([...releases, ...(release === 'ALL' ? [] : [release])])].map(v => [v,v])]],
               ['Bet type', marketFilter, setMarketFilter, [['ALL','All types'], ...availableMarkets.map(m => [m,formatMarketLabel(m)])]],
@@ -1000,7 +989,7 @@ export default function Picks({ onAddBet }) {
                           </span>
                         </div>
                         <div className="text-xs text-slate-400 truncate" title={`${lineOdds} • ${market}`}>
-                          {lineOdds} • {market}{h.model_version && ` · v${h.model_version}`}
+                          {lineOdds}{h.book && ` · ${h.book}`} • {market}{h.model_version && ` · v${h.model_version}`}
                         </div>
                         <div className="text-xs text-slate-400">{isPublishedTicket(h) ? 'Published ticket' : 'Model history'}</div>
                       </td>

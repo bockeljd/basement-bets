@@ -1,10 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   computeParlayAnalytics,
   impliedBreakEvenPctFromAmericanOdds,
 } from './parlayPerformance';
 
 describe('parlayPerformance analytics helper', () => {
+  it('limits a seven-day window to today and the preceding six ET dates', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-02T02:00:00Z')); // Dec 1 in New York
+      const items = ['2026-11-24','2026-11-25','2026-12-01','2026-12-02'].map(date_et => ({date_et}));
+      const stats = computeParlayAnalytics({ items }, { windowFilter: '7' });
+      expect(stats.items.map(i => i.date_et).sort()).toEqual(['2026-11-25','2026-12-01']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   const sampleReport = {
     items: [
       {

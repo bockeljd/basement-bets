@@ -41,6 +41,9 @@ def test_season_blend_freeze_and_tracker():
                 home_score=80, away_score=76)
     blended = [r for r in summarize([game]) if r['model'] == 'season_blend']
     assert len(blended) == 1 and blended[0]['roi'] == pytest.approx(100/112)
+    # Performance can select different first snapshots for each model.
+    split_rows = [{**game, 'tracked_model': name} for name in ('v3','basement','season_blend')]
+    assert summarize(split_rows) == summarize([game])
     for side in sides:
         side.pop('season_blend_home')  # Legacy snapshots have no blend.
     assert all(r['model'] != 'season_blend' for r in summarize([game]))
