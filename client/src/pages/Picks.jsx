@@ -37,6 +37,8 @@ import { computeParlayAnalytics } from '../utils/parlayPerformance';
 import { getCurrentNcaamSeasonShort, formatSeasonLabel } from '../utils/ncaamSeason';
 import { getOutcomeOutlineClasses } from '../components/today/todayHelpers';
 
+const isPublishedTicket = row => row.source_type === 'canonical_slate' && ['cached', 'full'].includes(row.source);
+
 const formatUnits = (u) => {
   const val = Number(u || 0);
   if (Math.abs(val) < 0.005) return '0.00u';
@@ -102,7 +104,7 @@ function PriorReleaseHistory() {
 export default function Picks({ onAddBet }) {
   const cachedInitHistory = loadCache('/api/research/history', { limit: 20000, lookback_days: 400 })?.payload;
   const [history, setHistory] = useState(() => (Array.isArray(cachedInitHistory) ? cachedInitHistory : []));
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => !Array.isArray(cachedInitHistory));
   const [err, setErr] = useState(null);
   const [isGrading, setIsGrading] = useState(false);
   const [gradeMessage, setGradeMessage] = useState(null);
@@ -122,7 +124,7 @@ export default function Picks({ onAddBet }) {
   const [release, setRelease] = useState('ALL');
   const [marketFilter, setMarketFilter] = useState('ALL');
   const [confFilter, setConfFilter] = useState('ALL');
-  const [historyScope, setHistoryScope] = useState('published');
+  const [historyScope, setHistoryScope] = useState('all');
   const [outcomeFilter, setOutcomeFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [historyRowLimit, setHistoryRowLimit] = useState(100);
@@ -131,8 +133,7 @@ export default function Picks({ onAddBet }) {
   const selectSection = (section) => {
     setActiveSection(section);
     if (section === 'parlays' || section === 'disagreements') setSelectedSport('NCAAM');
-    if (section === 'smart') setHistoryScope('all');
-    if (section === 'core') setHistoryScope('published');
+    setHistoryScope('all');
     setRelease('ALL');
     setMarketFilter('ALL');
     setConfFilter('ALL');
@@ -410,7 +411,7 @@ export default function Picks({ onAddBet }) {
   const scopeBaseAllMarketsHistory = useMemo(() => {
     let rows = sportSeasonWindowHistory;
     if (historyScope === 'published') {
-      rows = rows.filter(row => row.source_type === 'canonical_slate' && ['cached','full'].includes(row.source));
+      rows = rows.filter(isPublishedTicket);
     } else if (historyScope === 'top6') {
       rows = selectTopPicksPerDay(rows, 6);
     }
@@ -573,7 +574,7 @@ export default function Picks({ onAddBet }) {
     release !== 'ALL' ||
     marketFilter !== 'ALL' ||
     confFilter !== 'ALL' ||
-    historyScope !== (activeSection === 'smart' ? 'all' : 'published') ||
+    historyScope !== 'all' ||
     outcomeFilter !== 'ALL' ||
     searchQuery.trim() !== '';
 
@@ -584,7 +585,7 @@ export default function Picks({ onAddBet }) {
     setRelease('ALL');
     setMarketFilter('ALL');
     setConfFilter('ALL');
-    setHistoryScope(activeSection === 'smart' ? 'all' : 'published');
+    setHistoryScope('all');
     setOutcomeFilter('ALL');
     setSearchQuery('');
   };
@@ -789,7 +790,7 @@ export default function Picks({ onAddBet }) {
           {[
             ...(activeSection === 'parlays' ? [] : [
               ['Sport', selectedSport, handleSportChange, [['ALL','All sports'], ...availableSports.map(s => [s.sport,s.sport])]],
-              ['Pick scope', historyScope, setHistoryScope, [['published','Published tickets'],['top6','Historical top 6 per day'],['all','All recommendations']]],
+              ['Pick scope', historyScope, setHistoryScope, [['all','All tracked picks'],['published','Published tickets only'],['top6','Historical top 6 per day']]],
             ]),
             ['Season', selectedSeason, setSelectedSeason, [['ALL','All seasons'], ...availableSeasons.map(s => [s.season,formatSeasonLabel(s.season)])]],
             ['Period', windowFilter, setWindowFilter, [['ALL','Full season'],['30','Last 30 days'],['7','Last 7 days']]],
@@ -965,7 +966,7 @@ export default function Picks({ onAddBet }) {
                   const badge = formatOutcomeBadge(getRawOutcome(h));
                   const rowSurface = getOutcomeOutlineClasses(badge.key, 'bet');
                   const profitUnits = computeRowProfitUnits(h);
-                  const rankNum = historyScope === 'published' ? h.rank : rankByRowKey.get(h);
+                  const rankNum = isPublishedTicket(h) ? h.rank : historyScope === 'top6' ? rankByRowKey.get(h) : null;
 
                   const tierCls =
                     confTier === 'High'
@@ -1001,6 +1002,7 @@ export default function Picks({ onAddBet }) {
                         <div className="text-xs text-slate-400 truncate" title={`${lineOdds} • ${market}`}>
                           {lineOdds} • {market}{h.model_version && ` · v${h.model_version}`}
                         </div>
+                        <div className="text-xs text-slate-400">{isPublishedTicket(h) ? 'Published ticket' : 'Model history'}</div>
                       </td>
                       <td data-label="Edge" className="py-2.5 px-2.5 text-right whitespace-nowrap">
                         <div className="font-mono text-xs font-semibold text-slate-200">
