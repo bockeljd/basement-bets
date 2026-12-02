@@ -598,6 +598,7 @@ const TodayFullBoardTable = ({
                                 pick: rec.selection || rec.pick,
                                 line: rec.market_line,
                                 odds: rec.price,
+                                modelTicketId: rec.prediction_id,
                                 book: rec.book || 'Consensus',
                                 units: sizeInfo?.units,
                                 stake: sizeInfo?.dollarStake,

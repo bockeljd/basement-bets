@@ -204,6 +204,7 @@ export default function Picks({ onAddBet }) {
   const seasonGraded = history.filter(r => performanceGroup(r) === 'core' &&
     ['WON','LOST','PUSH'].includes(normalizeOutcome(getRawOutcome(r))));
   const seasonStats = computeRecordStats(seasonGraded);
+  const seasonMain = computeRecordStats(history.filter(r => performanceGroup(r) === 'core'));
   const risk = history.filter(r => performanceGroup(r) === 'smart');
   const riskStats = computeRecordStats(risk);
   const currentRiskStats = computeRecordStats(risk.filter(r => version && r.locked_model_version === version));
@@ -258,7 +259,7 @@ export default function Picks({ onAddBet }) {
           <div className="text-right"><strong className={gradeColor[outcome] || 'text-sky-300'}>{gradeLabel[outcome] || 'Waiting'}</strong>
             {r.final && r.score && <div className="text-xs text-slate-300">Final: {r.score} (away–home)</div>}
             {outcome && outcome !== 'VOID' && <div className="text-xs">{dollars(computeRowProfitUnits(r))} at $10</div>}
-            {onAddBet && outcome !== 'VOID' && <button className="block ml-auto text-xs text-indigo-300 underline" onClick={() => onAddBet({sport:'NCAAM',market:formatMarketLabel(r),game:formatMatchup(r),pick:formatPickLabel(r),odds:getEffectivePrice(r),book:r.book,status:outcome || 'PENDING',placed_at:getPerformanceDay(r)})}>Log bet</button>}
+            {onAddBet && outcome !== 'VOID' && <button className="block ml-auto text-xs text-indigo-300 underline" onClick={() => onAddBet({sport:'NCAAM',modelTicketId:r.locked_model_version ? r.prediction_id : null,market:formatMarketLabel(r),game:formatMatchup(r),pick:formatPickLabel(r),odds:getEffectivePrice(r),book:r.book,status:outcome || 'PENDING',placed_at:getPerformanceDay(r)})}>Log bet</button>}
           </div></li>;
       })}
       {rows.length > limit && <li><button className="p-3 text-indigo-300" onClick={() => setLimit(n => n+30)}>Show more picks</button></li>}
@@ -274,6 +275,18 @@ export default function Picks({ onAddBet }) {
     {err && <p role="alert" className="text-rose-300">{err}</p>}
     {gradeMessage && <p role="status">{gradeMessage}</p>}
     {!updated ? !err && <p role="status">Loading current picks…</p> : <>
+      <section className="ui-card p-4" aria-labelledby="comparison-title">
+        <h2 id="comparison-title" className="text-lg font-semibold">Results at $10 per bet</h2>
+        <table className="w-full mt-3 text-left text-sm"><thead><tr>
+          <th>Pick group</th><th>Current model</th><th>Full season</th>
+        </tr></thead><tbody>{[['Main picks', stats, seasonMain], ['Higher-risk picks', currentRiskStats, riskStats],
+          ['Parlays', currentParlays, parlays]].map(([label, current, seasonRecord]) =>
+          <tr key={label} className="border-t border-slate-800"><th scope="row" className="py-3 pr-2">{label}</th>
+            {[current, seasonRecord].map((r,i) => <td key={i} className="py-2 pr-1">{r ? <>
+              <strong className={moneyColor(r.profitUnits)}>{dollars(r.profitUnits)}</strong>
+              <div className="text-xs text-slate-400">{r.settled} settled · {r.pending} pending</div>
+            </> : parlayError ? 'Unavailable' : 'Loading…'}</td>)}</tr>)}</tbody></table>
+      </section>
       <section className="ui-card p-5 space-y-4" aria-labelledby="results-title">
         <h2 id="results-title" className="text-xl font-semibold">Current model · main picks</h2>
         <p className="text-xs text-slate-400">Results checked {tipTime.format(updated)} ET</p>

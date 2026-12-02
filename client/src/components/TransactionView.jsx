@@ -57,6 +57,13 @@ export const formatSyncDateLabel = (ts) => {
     });
 };
 
+function BetPrices({bet}) {
+    const odds = value => value == null || value === '' ? '—' : Number(value) > 0 ? '+' + value : String(value);
+    return <div className="text-xs"><div>Taken {odds(bet.odds)}</div>
+        <div className="text-slate-400">{bet.locked_odds != null
+            ? 'Locked '+odds(bet.locked_odds)+' · '+bet.locked_book : 'No verified lock'}</div></div>;
+}
+
 export const getAccountLastSync = (provName, accId, accRow, allBets = []) => {
     const targetProv = String(provName || '').trim().toLowerCase();
     const targetAcc = normalizeAccountKey(accId);
@@ -190,8 +197,8 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                 setOpenBetsLoading(false);
             }
         };
-        load();
-    }, []);
+        if (showOpenBets) load();
+    }, [showOpenBets]);
 
     // Optional prefill from other charts (e.g., Performance scatter)
     useEffect(() => {
@@ -687,7 +694,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                 onClose={() => setShowManualAdd(false)}
             />
             {/* Sportsbook Balance Summary Tiles (Primary + Secondary per book) */}
-            {normalizedFinancials?.breakdown && (
+            {showFinancials && normalizedFinancials?.breakdown && (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
                     {(() => {
                         const bd = normalizedFinancials.breakdown || [];
@@ -826,7 +833,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                     </div>
                                     <div className="text-right shrink-0">
                                         <div className="text-xs font-mono font-black text-slate-200">{formatCurrency(Number(b.wager || 0))}</div>
-                                        <div className="text-[11px] text-slate-500 font-mono">{b.odds ? (Number(b.odds) > 0 ? `+${b.odds}` : String(b.odds)) : '—'}</div>
+                                        <div className="text-[11px] text-slate-500 font-mono"><BetPrices bet={b}/></div>
                                     </div>
                                 </div>
                             ))}
@@ -1030,7 +1037,6 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                 : `${extractEvent(bet) || (bet.away_team && bet.home_team ? `${bet.away_team} @ ${bet.home_team}` : 'Bet')}`;
 
                             const sel = String(bet.display_selection || bet.selection || '').trim();
-                            const odds = (bet.odds !== undefined && bet.odds !== null && bet.odds !== '') ? String(bet.odds) : '—';
                             const wager = (bet.wager !== undefined && bet.wager !== null) ? formatCurrency(bet.wager) : '—';
                             const pl = (bet.profit !== undefined && bet.profit !== null) ? formatCurrency(bet.profit) : '—';
 
@@ -1085,8 +1091,8 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                             <div className="text-slate-200 font-semibold whitespace-normal break-words">{bet.bet_type || bet.type || '—'}</div>
                                         </div>
                                         <div className="bg-slate-950/20 border border-slate-700/40 rounded-xl p-2">
-                                            <div className="ui-label">Odds</div>
-                                            <div className="text-slate-200 font-mono font-semibold">{odds}</div>
+                                            <div className="ui-label">Price</div>
+                                            {!isTxn && <BetPrices bet={bet}/>}
                                         </div>
                                         <div className="bg-slate-950/20 border border-slate-700/40 rounded-xl p-2">
                                             <div className="ui-label">Status</div>
@@ -1112,7 +1118,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                 <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[70px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('bet_type')}>Type{getSortIcon('bet_type')}</th>
                                 <th className="px-3 py-3 border-b border-gray-700/50 select-none w-[180px] text-gray-500 font-black uppercase tracking-tighter">Event</th>
                                 <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[200px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('selection')}>Selection{getSortIcon('selection')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[60px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('odds')}>Odds{getSortIcon('odds')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[60px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('odds')}>Price{getSortIcon('odds')}</th>
                                 <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[70px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('wager')}>Wager{getSortIcon('wager')}</th>
                                 <th className="px-3 py-3 border-b border-gray-700/50 text-center cursor-pointer hover:bg-gray-800/50 select-none w-[64px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('status')}>Status{getSortIcon('status')}</th>
                                 <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[76px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('profit')}>P/L{getSortIcon('profit')}</th>
@@ -1277,7 +1283,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                             {bet.is_bonus && <span className="ml-2 text-[9px] bg-yellow-900/50 text-yellow-300 px-1 rounded border border-yellow-800">BONUS</span>}
                                         </td>
                                         <td className="px-3 py-3 text-right font-mono text-gray-400 text-[11px] whitespace-nowrap">
-                                            {!isTxn ? (bet.odds ? (bet.odds > 0 ? `+${bet.odds}` : bet.odds) : '-') : '-'}
+                                            {!isTxn ? <BetPrices bet={bet}/> : '—'}
                                         </td>
                                         <td className={`px-3 py-3 text-right font-medium text-[11px] whitespace-nowrap ${isTxn ? 'text-gray-400' : 'text-gray-300'}`}>
                                             {formatCurrency(bet.wager)}

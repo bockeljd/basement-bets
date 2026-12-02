@@ -232,6 +232,7 @@ function App() {
                 : null;
             setManualBet(prev => ({
                 ...prev,
+                modelTicketId: prefill.modelTicketId || null,
                 sport: prefill.sport || prev.sport,
                 sportsbook: matchedBook || prev.sportsbook,
                 market_type: prefill.market || prefill.market_type || prev.market_type,
@@ -262,6 +263,7 @@ function App() {
                 market_type: manualBet.market_type,
                 event_name: manualBet.event_name,
                 selection: manualBet.selection,
+                model_ticket_id: manualBet.modelTicketId,
                 price: { american },
                 stake,
                 status: manualBet.status,
@@ -711,7 +713,7 @@ function App() {
                             if (st === 'WIN' || st === 'WON') return 'WON';
                             if (st === 'LOSS' || st === 'LOST') return 'LOST';
                             if (st === 'PUSH' || st === 'TIED' || st === 'TIE') return 'PUSH';
-                            if (st === 'CASHED_OUT' || st === 'CASHOUT') return 'CASHED_OUT';
+                            if (['CASHED_OUT','CASHED OUT','CASH OUT','CASHOUT'].includes(st)) return 'CASHED_OUT';
                             if (st === 'OPEN' || st === 'PENDING') return 'OPEN';
                             return st;
                         };
@@ -730,60 +732,40 @@ function App() {
                         });
                         const openBets = actualBets.filter((b) => normSt(b.status) === 'OPEN');
                         const openStake = openBets.reduce((acc, b) => acc + (Number(b.wager ?? b.stake ?? 0) || 0), 0);
-                        const settledDecided = wonCnt + lostCnt;
-                        const winPct = settledDecided > 0 ? ((wonCnt / settledDecided) * 100).toFixed(1) : null;
                         const realizedProfit = settledProfit;
                         const roiPct = settledWager > 0 ? ((settledProfit / settledWager) * 100).toFixed(1) : null;
-                        const totalDeposited = Number(financials?.total_deposited || 0);
-                        const totalWithdrawn = Number(financials?.total_withdrawn || 0);
-                        const netCashFlow = totalWithdrawn - totalDeposited;
                         const totalBankroll = Number(financials?.ledger_total_in_play ?? financials?.total_in_play ?? 0);
 
                         return (
                             <div className="mb-6 space-y-4">
                                 {/* Always-Visible Core Actuals KPI Strip */}
-                                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                     <div className="rounded-xl border border-slate-800 bg-slate-900/75 px-3.5 py-3">
                                         <div
                                             title="Settled betting P/L across all graded bets (matches Performance All-Time & ROI)."
                                             className="text-[10px] font-bold uppercase tracking-wider text-slate-400 cursor-help"
                                         >
-                                            Realized Gains
+                                            Profit on bets placed
                                         </div>
                                         <div className={`mt-0.5 text-lg font-mono font-bold ${realizedProfit >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                                             {realizedProfit >= 0 ? '+' : ''}{formatCurrency(realizedProfit)}
                                         </div>
                                         <div className="text-[11px] font-mono text-slate-400">
-                                            {roiPct != null ? `${Number(roiPct) >= 0 ? '+' : ''}${roiPct}% ROI` : 'ROI —'}
+                                            {roiPct != null ? `${Number(roiPct) >= 0 ? '+' : ''}${roiPct}% ROI` : 'ROI —'} · {wonCnt} won · {lostCnt} lost{pushCnt > 0 && ' · '+pushCnt+' tied'}
                                         </div>
                                     </div>
                                     <div className="rounded-xl border border-slate-800 bg-slate-900/75 px-3.5 py-3">
-                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Record (W–L)</div>
+                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Money on open bets</div>
+                                        <div className="mt-0.5 text-lg font-mono font-bold">{formatCurrency(openStake)}</div>
+                                        <div className="text-xs text-slate-400">{openBets.length} open</div>
+                                    </div>
+                                    <div className="rounded-xl border border-slate-800 bg-slate-900/75 px-3.5 py-3">
+                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Available cash</div>
                                         <div className="mt-0.5 text-lg font-mono font-bold text-white">
-                                            {wonCnt}–{lostCnt}{pushCnt > 0 ? `–${pushCnt}` : ''}
-                                        </div>
-                                        <div className="text-[11px] font-mono text-slate-400">
-                                            {winPct ? `${winPct}% win rate` : 'No settled bets'}
-                                        </div>
-                                    </div>
-                                    <div className="rounded-xl border border-slate-800 bg-slate-900/75 px-3.5 py-3">
-                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Deposits / Withdrawals</div>
-                                        <div className={`mt-0.5 text-lg font-mono font-bold ${netCashFlow >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
-                                            {netCashFlow >= 0 ? '+' : ''}{formatCurrency(netCashFlow)} <span className="text-[11px] font-normal text-slate-400">net</span>
+                                            {Object.keys(balances).length ? formatCurrency(totalBankroll) : 'Balance unavailable'}
                                         </div>
                                         <div className="text-[11px] font-mono text-slate-400 truncate">
-                                            In {formatCurrency(totalDeposited)} · Out {formatCurrency(totalWithdrawn)}
-                                        </div>
-                                    </div>
-                                    <div className="rounded-xl border border-slate-800 bg-slate-900/75 px-3.5 py-3">
-                                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cash Bankroll</div>
-                                        <div className="mt-0.5 text-lg font-mono font-bold text-white">
-                                            {formatCurrency(totalBankroll)}
-                                        </div>
-                                        <div className="text-[11px] font-mono text-slate-400 truncate">
-                                            {openBets.length > 0
-                                                ? `In play ${formatCurrency(openStake)} (${openBets.length} open) · Equity ${formatCurrency(totalBankroll + openStake)}`
-                                                : `Equity ${formatCurrency(totalBankroll)}`}
+                                            Across tracked accounts
                                         </div>
                                     </div>
                                 </div>
@@ -792,7 +774,6 @@ function App() {
                                 <div className="flex flex-wrap items-center justify-between gap-3">
                                     <div className="inline-flex flex-wrap gap-1 p-1 rounded-2xl bg-slate-900/60 border border-slate-700/50" role="tablist" aria-label="Actuals sections">
                                         {[
-                                            { id: 'sync', label: 'Sync DK & FanDuel' },
                                             { id: 'transactions', label: 'My Bets' },
                                             { id: 'performance', label: 'Performance' },
                                             { id: 'bankroll', label: 'Bankroll' },
@@ -805,9 +786,7 @@ function App() {
                                                 onClick={() => setActualsTab(t.id)}
                                                 className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition cursor-pointer ${
                                                     actualsTab === t.id
-                                                        ? t.id === 'sync'
-                                                            ? 'bg-emerald-600 text-white shadow-sm'
-                                                            : 'bg-slate-800 text-white shadow-sm ring-1 ring-white/10'
+                                                        ? 'bg-slate-800 text-white shadow-sm ring-1 ring-white/10'
                                                         : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
                                                 }`}
                                             >

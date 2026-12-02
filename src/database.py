@@ -510,6 +510,7 @@ def init_bets_db():
         "ALTER TABLE bets ADD COLUMN IF NOT EXISTS date_et DATE;",
         "CREATE INDEX IF NOT EXISTS idx_bets_user_date_et ON bets(user_id, date_et);",
 
+        "ALTER TABLE bets ADD COLUMN IF NOT EXISTS model_ticket_id TEXT;",
         # Provenance / ingest source tagging
         "ALTER TABLE bets ADD COLUMN IF NOT EXISTS source TEXT;",
         "CREATE INDEX IF NOT EXISTS idx_bets_source ON bets(source);",
@@ -1741,11 +1742,11 @@ def insert_bet_v2(doc: dict, legs: list = None) -> int:
     INSERT INTO bets (
         user_id, account_id, provider, date, sport, bet_type, wager, profit, status,
         description, selection, odds, closing_odds, is_live, is_bonus, raw_text, event_text,
-        external_id, validation_errors, source
+        external_id, validation_errors, source, model_ticket_id
     ) VALUES (
         :user_id, :account_id, :provider, :date, :sport, :bet_type, :wager, :profit, :status,
         :description, :selection, :odds, :closing_odds, :is_live, :is_bonus, :raw_text, :event_text,
-        :external_id, :validation_errors, :source
+        :external_id, :validation_errors, :source, :model_ticket_id
     )
     ON CONFLICT (user_id, provider, description, date, wager) DO UPDATE SET
         profit = EXCLUDED.profit,
@@ -1757,7 +1758,8 @@ def insert_bet_v2(doc: dict, legs: list = None) -> int:
         event_text = COALESCE(EXCLUDED.event_text, bets.event_text),
         external_id = COALESCE(EXCLUDED.external_id, bets.external_id),
         validation_errors = EXCLUDED.validation_errors,
-        source = COALESCE(EXCLUDED.source, bets.source)
+        source = COALESCE(EXCLUDED.source, bets.source),
+        model_ticket_id = COALESCE(EXCLUDED.model_ticket_id, bets.model_ticket_id)
     RETURNING id;
     """
 
@@ -1770,6 +1772,7 @@ def insert_bet_v2(doc: dict, legs: list = None) -> int:
             doc.get('selection') or '',
         )
 
+    doc.setdefault("model_ticket_id", None)
     # Ensure validation_errors is present in doc, default to None
     if 'validation_errors' not in doc:
         doc['validation_errors'] = None
@@ -2819,7 +2822,7 @@ def fetch_all_bets(user_id=None, limit=None):
         query = """
         SELECT id, user_id, account_id, provider, date, date_et, sport, bet_type,
                wager, profit, status, status_raw, description, selection, odds,
-               closing_odds, is_live, is_bonus, event_text, created_at
+               model_ticket_id, closing_odds, is_live, is_bonus, event_text, created_at
         FROM bets
         WHERE user_id = %s
         ORDER BY COALESCE(date_et::text, date) DESC
@@ -2833,7 +2836,7 @@ def fetch_all_bets(user_id=None, limit=None):
         query = """
         SELECT id, user_id, account_id, provider, date, date_et, sport, bet_type,
                wager, profit, status, status_raw, description, selection, odds,
-               closing_odds, is_live, is_bonus, event_text, created_at
+               model_ticket_id, closing_odds, is_live, is_bonus, event_text, created_at
         FROM bets
         ORDER BY COALESCE(date_et::text, date) DESC
         """

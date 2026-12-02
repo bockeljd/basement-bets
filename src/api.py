@@ -8,6 +8,7 @@ from fastapi.security.api_key import APIKeyHeader
 import os
 
 from src.models.odds_client import OddsAPIClient
+from src.services.actual_bet_prices import with_locked_prices
 from src.database import fetch_all_bets, insert_model_prediction, fetch_model_history, init_db, reuse_db_connection
 from src.utils.model_performance import norm_outcome, is_decided, payout_per_unit, roi_per_unit, conf_bucket
 from typing import Optional
@@ -476,7 +477,7 @@ We keep financial ledger data separate under /api/financials/*.
     engine = get_analytics_engine(user_id=user_id)
     # Settled-only for ROI/performance: exclude pending/open + void placeholders
     bets = engine.get_all_bets(user_id=user_id)
-    return [b for b in bets if (b.get('status') or '').upper() not in ('PENDING', 'OPEN', 'VOID')]
+    return with_locked_prices([b for b in bets if (b.get('status') or '').upper() not in ('PENDING', 'OPEN', 'VOID')])
 
 @app.get("/api/bets/open")
 async def get_open_bets(user: dict = Depends(get_current_user)):
@@ -484,7 +485,7 @@ async def get_open_bets(user: dict = Depends(get_current_user)):
     user_id = user.get("sub")
     engine = get_analytics_engine(user_id=user_id)
     bets = engine.get_all_bets(user_id=user_id)
-    return [b for b in bets if (b.get('status') or '').upper() in ('PENDING', 'OPEN')]
+    return with_locked_prices([b for b in bets if (b.get('status') or '').upper() in ('PENDING', 'OPEN')])
 
 @app.get("/api/odds/{sport}")
 async def get_odds(sport: str):
@@ -612,7 +613,7 @@ async def get_dashboard(user: dict = Depends(get_current_user)):
 
     return {
         "stats": engine.get_summary(user_id=user_id),
-        "bets": active_bets,
+        "bets": with_locked_prices(active_bets),
         "sport_breakdown": engine.get_breakdown("sport", user_id=user_id),
         "player_breakdown": engine.get_player_performance(user_id=user_id),
         "monthly_breakdown": engine.get_monthly_performance(user_id=user_id),
@@ -1318,6 +1319,7 @@ async def save_manual_bet(request: Request, user: dict = Depends(get_current_use
                              or None),
             # Prefer explicit external_id from client parse; fallback to raw_text extraction above.
             "external_id": bet_data.get('external_id') or external_id,
+            "model_ticket_id": bet_data.get("model_ticket_id"),
             "is_live": bet_data.get("is_live", False),
             "is_bonus": bet_data.get("is_bonus", False),
             "raw_text": bet_data.get("raw_text"),

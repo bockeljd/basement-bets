@@ -220,6 +220,8 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
                 market: 'Parlay',
                 game: legs.map((l) => l.matchup).filter(Boolean).join(' + '),
                 pick: legs.map((l) => l.team_pick).filter(Boolean).join(' + '),
+                modelTicketId: c?.is_locked ? c.id : null,
+                book: c?.parlay_book,
                 odds: c?.american_odds,
                 units: sizeInfo?.units,
                 stake: sizeInfo?.dollarStake,

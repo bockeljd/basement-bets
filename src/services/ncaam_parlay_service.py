@@ -1437,6 +1437,7 @@ def compute_ncaam_parlays_today(
                         pj["legs"][0].get("outcome"),
                         pj["legs"][1].get("outcome"),
                     )
+                pj["id"] = locked_row.get("id")
                 pj["is_locked"] = True
                 pj["locked_at"] = str(locked_row.get("locked_at") or "")
                 pj["lock_reason"] = pj.get("lock_reason") or "pre_tip_cutoff"
@@ -1453,7 +1454,7 @@ def compute_ncaam_parlays_today(
                     row_lk = _exec(
                         conn,
                         """
-                        SELECT parlay_json, locked_at, american_odds, p_win, ev, bucket
+                        SELECT parlay_json, locked_at, american_odds, p_win, ev, bucket, id
                         FROM recommended_parlays
                         WHERE league = 'NCAAM' AND date_et = %s AND kind = 'ML2'
                           AND locked_at IS NOT NULL AND parlay_json IS NOT NULL
@@ -1567,12 +1568,13 @@ def compute_ncaam_parlays_today(
                                 json.dumps(clean_chosen_legs, default=str), date_et_val,
                             )).fetchone()
                             if saved:
+                                official_daily_parlay["id"] = pid
                                 official_daily_parlay["locked_at"] = str(saved["locked_at"])
                             else:
                                 raced_row = _exec(
                                     conn,
                                     """
-                                    SELECT parlay_json, locked_at, american_odds, p_win, ev, bucket
+                                    SELECT parlay_json, locked_at, american_odds, p_win, ev, bucket, id
                                     FROM recommended_parlays
                                     WHERE league = 'NCAAM' AND date_et = %s AND kind = 'ML2'
                                       AND locked_at IS NOT NULL AND parlay_json IS NOT NULL

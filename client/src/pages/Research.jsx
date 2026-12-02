@@ -62,6 +62,7 @@ const LEAGUES = IS_MLB_SEASON ? ['NCAAM', 'MLB', 'NFL', 'EPL'] : ['NCAAM', 'NFL'
 
 const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true }) => {
   const [edges, setEdges] = useState([]);
+  const [boardKey, setBoardKey] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
@@ -71,6 +72,8 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
 
   const [leagueFilter, setLeagueFilter] = useState('NCAAM');
   const [selectedDate, setSelectedDate] = useState(getTodayEtStr());
+  const slateKey = leagueFilter + '/' + selectedDate;
+  const boardReady = boardKey === slateKey;
   const [activeSubTab, setActiveSubTab] = useState('top_plays'); // top_plays | board | parlays
 
   const [rowTopPicks, setRowTopPicks] = useState({});
@@ -205,6 +208,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       }
     }
 
+    if (hydratedFromCache) setBoardKey(slateKey);
     setLoading(!hydratedFromCache);
     setRefreshing(hydratedFromCache);
     setError(null);
@@ -302,6 +306,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
 
       const dedupedBoard = dedupeBoardGames(Array.isArray(boardRes.data) ? boardRes.data : []);
       setEdges(dedupedBoard);
+      setBoardKey(slateKey);
 
       let mapped = {};
       let mappedByKey = {};
@@ -395,6 +400,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
             : null;
         if (cachedBoard?.payload) {
           setEdges(dedupeBoardGames(cachedBoard.payload || []));
+          setBoardKey(slateKey);
           setDegradedMode(true);
           setDegradedAsOf(cachedBoard?.at || null);
         }
@@ -435,19 +441,20 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     });
     if (!hasActiveWindow) return undefined;
 
+    let active = true;
     const timer = setInterval(async () => {
       try {
         const res = await api.get('/api/board', {
           params: { league: leagueFilter, date: selectedDate, days: BOARD_DAYS_DEFAULT, live: true },
         });
-        if (Array.isArray(res?.data)) {
+        if (active && Array.isArray(res?.data)) {
           setEdges(dedupeBoardGames(res.data));
         }
       } catch {
         // Ignore silent live-poll errors
       }
     }, 60000);
-    return () => clearInterval(timer);
+    return () => { active = false; clearInterval(timer); };
   }, [edges, leagueFilter, selectedDate, BOARD_DAYS_DEFAULT]);
 
   useEffect(() => {
@@ -980,16 +987,19 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     dataHealth.length > 0 &&
     (!healthSummary.feedsHealthy || (leagueFilter === 'NCAAM' && !healthSummary.kenpomOk));
 
+  const picksReady = leagueFilter === 'NCAAM' && pickViewMode === 'top6'
+    ? publicationStatus?.day === selectedDate && Array.isArray(publicationStatus.picks)
+    : boardReady && !loading;
   const tabs = useMemo(() => {
     const base = [
-      { id: 'board', label: `All Games (${slateSummary.totalGames})` },
-      { id: 'top_plays', label: `Best Bets (${scopedTopPlays.length})` },
+      { id: 'board', label: boardReady ? `All Games (${slateSummary.totalGames})` : 'All Games' },
+      { id: 'top_plays', label: picksReady ? `Best Bets (${scopedTopPlays.length})` : 'Best Bets' },
     ];
     if (leagueFilter === 'NCAAM') {
       base.push({ id: 'parlays', label: 'Parlays' });
     }
     return base;
-  }, [scopedTopPlays.length, slateSummary.totalGames, leagueFilter]);
+  }, [boardReady, picksReady, scopedTopPlays.length, slateSummary.totalGames, leagueFilter]);
 
   useEffect(() => {
     const activeBtn = tablistRef.current?.querySelector(`[data-tab-id="${activeSubTab}"]`);
@@ -1113,8 +1123,8 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               }}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 font-medium cursor-pointer transition-colors"
             >
-              <strong className="font-mono text-white">{slateSummary.totalGames}</strong>
-              <span>{leagueFilter} {slateSummary.totalGames === 1 ? 'game' : 'games'}</span>
+              {boardReady ? <><strong className="font-mono text-white">{slateSummary.totalGames}</strong>
+              <span>{leagueFilter} {slateSummary.totalGames === 1 ? 'game' : 'games'}</span></> : (error ? 'Games unavailable' : 'Loading games…')}
             </button>
             <button
               type="button"
@@ -1125,7 +1135,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                   : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300'
               }`}
             >
-              <strong className="font-mono">{scopedTopPlays.length}</strong>
+              <strong className="font-mono">{picksReady ? scopedTopPlays.length : null}</strong>
               <span>best {scopedTopPlays.length === 1 ? 'bet' : 'bets'}</span>
             </button>
             {actionablePlays.length < 4 && closestLeans.length > 0 && (
@@ -1528,7 +1538,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                   onClick={() => setActiveSubTab('board')}
                   className="inline-flex px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer"
                 >
-                  View All Games ({slateSummary.totalGames})
+                  View All Games {boardReady && `(${slateSummary.totalGames})`}
                 </button>
               </div>
             </div>
@@ -1600,7 +1610,8 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         </section>
       )}
 
-      {activeSubTab === 'board' && (
+      {activeSubTab === 'board' && !boardReady && <p role="status">{error ? 'Schedule unavailable.' : 'Loading games…'}</p>}
+      {activeSubTab === 'board' && boardReady && (
         <section role="tabpanel" aria-labelledby="today-tab-board">
           <Suspense fallback={<div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">Loading all games...</div>}>
             <TodayFullBoardTable

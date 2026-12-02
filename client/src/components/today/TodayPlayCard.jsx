@@ -162,7 +162,7 @@ const TodayPlayCard = ({
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="font-mono font-bold text-indigo-300">#{rank}</span>
             <span className="font-semibold text-slate-300">{marketLabel}</span>
-            <span aria-hidden="true">·</span>
+            {((isBetSettled || liveInfo.isLive || liveInfo.isFinal)) && <span aria-hidden="true">·</span>}
             {isBetSettled ? (
               <span
                 className={`px-2 py-0.5 rounded-full border font-extrabold text-[11px] uppercase tracking-wider ${betSurface.badgeCls}`}
@@ -179,9 +179,7 @@ const TodayPlayCard = ({
               <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-200 font-bold text-[11px]">
                 FINAL
               </span>
-            ) : (
-              <time dateTime={game?.start_time || ''}>{fmtTimeEt(game?.start_time)} ET</time>
-            )}
+            ) : null}
             {isLocked && currentModelVersion && rec?.model_version && rec.model_version !== currentModelVersion && (
               <span>· Locked under v{rec.model_version.split('-')[0]}</span>
             )}
@@ -253,6 +251,7 @@ const TodayPlayCard = ({
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
             <span className="font-semibold text-slate-200">{bookName}</span>
+            {game?.start_time && <time dateTime={game.start_time}>· Tip {fmtTimeEt(game.start_time)} ET</time>}
             <span aria-hidden="true">·</span>
             <span className="font-mono font-semibold text-indigo-300">Bet {sizeSummary}</span>
             <span aria-hidden="true">·</span>
@@ -547,6 +546,7 @@ const TodayPlayCard = ({
               pick: rec?.selection || rec?.pick,
               line: rec?.market_line,
               odds: rec?.price,
+              modelTicketId: isLocked ? rec?.prediction_id : null,
               book: bookName,
               units: sizeInfo?.units,
               stake: sizeInfo?.dollarStake,

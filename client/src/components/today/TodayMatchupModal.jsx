@@ -501,6 +501,7 @@ const TodayMatchupModal = ({
                               pick: topRec.selection || topRec.pick,
                               line: topRec.market_line,
                               odds: topRec.price,
+                              modelTicketId: topRec.prediction_id,
                               book: topRec.book || 'Consensus',
                               units: sizeInfo?.units,
                               stake: sizeInfo?.dollarStake,
