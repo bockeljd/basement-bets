@@ -4,11 +4,11 @@ import {
   PlusCircle,
   Loader2,
   AlertTriangle,
+  CheckCircle2,
   TrendingUp,
   TrendingDown,
   Activity,
   Users,
-  ShieldCheck,
   RefreshCw,
 } from 'lucide-react';
 import api from '../../api/axios';
@@ -18,9 +18,9 @@ import {
   fmtOdds,
   fmtPct,
   fmtSigned,
+  getBetTimingGuidance,
   getConfidenceMeta,
   getRecEv,
-  normalizeMovementTag,
   safeReasonText,
   getProjectedScore,
   buildVisualModelData,
@@ -161,32 +161,170 @@ const TodayMatchupModal = ({
           : 'bg-slate-950/90 border-slate-800';
   const modelSignals = getModelSignalData(topRec, analysisResult?.context, dbg, game);
   const fmtStat = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(1) : '—');
-  const bookSpreadHome =
-    effectiveContext?.current_spread_home ??
-    (game?.home_spread != null ? Number(game.home_spread) : null);
-  const bookTotal =
-    effectiveContext?.current_total ??
-    (game?.total_line != null ? Number(game.total_line) : null);
-  const modelSpreadHome =
-    dbg.mu_spread_final ??
-    dbg.mu_spread_power ??
-    analysisResult?.outputs?.mu_spread ??
-    effectiveContext?.fair_spread_home ??
-    null;
-  const modelTotal =
-    dbg.mu_total_final ??
-    dbg.mu_total_power ??
-    analysisResult?.outputs?.mu_total ??
-    effectiveContext?.fair_total ??
-    null;
-  const spreadDiffHome =
-    bookSpreadHome != null && modelSpreadHome != null
-      ? Number(bookSpreadHome) - Number(modelSpreadHome)
-      : null;
-  const totalDiff =
-    bookTotal != null && modelTotal != null
-      ? Number(modelTotal) - Number(bookTotal)
-      : null;
+  const topBetType = String(topRec?.bet_type || topRec?.market_type || '').toUpperCase();
+  const topIsMoneyline = topBetType === 'ML' || topBetType === 'MONEYLINE' || topBetType === 'H2H';
+  const topIsTotal = topBetType === 'TOTAL' || topBetType === 'TOTAL_1H';
+  const fromBookPrices = ['top_down_spread_edge', 'top_down_total_edge'].some((t) =>
+    topRec?.movement_tags?.includes(t)
+  );
+  const topWinProb = topRec
+    ? fromBookPrices
+      ? topRec.win_prob
+      : topRec.calibrated_win_prob ?? topRec.win_prob
+    : null;
+  const topTiming =
+    topRec && !liveInfo.isLive && !liveInfo.isFinal ? getBetTimingGuidance(topRec, game, effectiveContext) : null;
+
+  const whyBetReasons = [];
+  if (topRec) {
+    const rawTags = [...(topRec.movement_tags || []), ...(topRec.sanity_reasons || [])]
+      .map((t) => String(t || '').trim().toLowerCase())
+      .filter(Boolean);
+    const bookName = topRec.book || 'the sportsbook';
+
+    if (
+      rawTags.includes('top_down_spread_edge') ||
+      rawTags.includes('sharp_price_edge') ||
+      rawTags.includes('lagging_book_edge')
+    ) {
+      whyBetReasons.push({
+        id: 'sharp_price',
+        tone: 'emerald',
+        title: 'Better price than sharp sportsbooks',
+        text: `${bookName} is offering a better line than sharper sportsbooks where pro bettors set the market.`,
+      });
+    }
+
+    const ep = topRec.edge_points != null ? Number(topRec.edge_points) : null;
+    if (!topIsMoneyline && ep != null && Number.isFinite(ep) && Math.abs(ep) > 0) {
+      const fairLbl =
+        topRec.fair_line != null
+          ? topIsTotal
+            ? Number(topRec.fair_line).toFixed(1)
+            : fmtSigned(topRec.fair_line, 1)
+          : null;
+      const mktLbl =
+        topRec.market_line != null
+          ? topIsTotal
+            ? Number(topRec.market_line).toFixed(1)
+            : fmtSigned(topRec.market_line, 1)
+          : null;
+      whyBetReasons.push({
+        id: 'line_gap',
+        tone: 'emerald',
+        title: 'Line advantage',
+        text:
+          fairLbl && mktLbl
+            ? `Our projected line is ${fairLbl} vs. ${bookName}’s ${mktLbl} — a ${Math.abs(ep).toFixed(1)}-point advantage${
+                projectedScore ? ` (projected score: ${projectedScore.text})` : ''
+              }.`
+            : `Our model sees a ${Math.abs(ep).toFixed(1)}-point advantage over the book line${
+                projectedScore ? ` (projected score: ${projectedScore.text})` : ''
+              }.`,
+      });
+    }
+
+    if (rawTags.includes('sharp_backing')) {
+      whyBetReasons.push({
+        id: 'sharp_backing',
+        tone: 'emerald',
+        title: 'Big money backing',
+        text: 'A higher share of total dollars than ticket count is backing this side.',
+      });
+    }
+
+    if (rawTags.includes('rlm_confirmed')) {
+      whyBetReasons.push({
+        id: 'rlm_confirmed',
+        tone: 'emerald',
+        title: 'Line moving our way',
+        text: 'The line has moved in favor of this pick even with public bets on the other side.',
+      });
+    }
+
+    if (modelSignals.convCount >= 2) {
+      whyBetReasons.push({
+        id: 'consensus',
+        tone: 'indigo',
+        title: 'Rating systems agree',
+        text: `${modelSignals.convCount} independent college basketball rating systems back this side.`,
+      });
+    }
+
+    if (topIsTotal && modelSignals.totalMove) {
+      whyBetReasons.push({
+        id: 'line_move',
+        tone: 'sky',
+        title: 'Line movement',
+        text: `The game total moved from ${modelSignals.totalMove.text}.`,
+      });
+    } else if (!topIsTotal && !topIsMoneyline && modelSignals.spreadMove) {
+      whyBetReasons.push({
+        id: 'line_move',
+        tone: 'sky',
+        title: 'Line movement',
+        text: `The point spread moved from ${modelSignals.spreadMove.text}.`,
+      });
+    }
+
+    const impactPlayers = injImpact?.impact_players || rawInjuries || [];
+    if (impactPlayers.length > 0 || (injImpact && (injImpact.spread_adj || injImpact.total_adj))) {
+      const playerList = impactPlayers
+        .slice(0, 3)
+        .map((p) => `${p.player} (${p.status})`)
+        .join(', ');
+      whyBetReasons.push({
+        id: 'injuries',
+        tone: 'amber',
+        title: 'Injuries factored in',
+        text: playerList
+          ? `Includes current injury updates (${playerList}).`
+          : `Model line is adjusted for current team injuries (${fmtSigned(injImpact.spread_adj || 0, 1)} pts spread).`,
+      });
+    }
+
+    if (conf.tier === 'SMART_RISK') {
+      whyBetReasons.push({
+        id: 'smart_risk',
+        tone: 'amber',
+        title: 'Higher-risk play',
+        text: 'Higher-variance spot — a smaller 0.5u bet is recommended.',
+      });
+    }
+
+    if (modelSignals.blowoutSigmaAdd) {
+      whyBetReasons.push({
+        id: 'blowout',
+        tone: 'amber',
+        title: 'Watch out',
+        text: 'Larger spread games can have bigger late score swings.',
+      });
+    }
+
+    if (
+      rawTags.includes('contra_sharp_money') ||
+      rawTags.includes('contra_sharp_line') ||
+      rawTags.some((t) => t.startsWith('reverse_steam='))
+    ) {
+      whyBetReasons.push({
+        id: 'contra_sharp',
+        tone: 'rose',
+        title: 'Caution',
+        text: 'Sharp money or recent line movement is leaning the other way.',
+      });
+    }
+
+    if (whyBetReasons.length === 0) {
+      whyBetReasons.push({
+        id: 'edge_fallback',
+        tone: 'emerald',
+        title: 'Positive value vs. odds',
+        text: `Estimated win chance (${fmtPct(topWinProb, 1)}) beats what ${bookName}’s ${fmtOdds(
+          topRec.price
+        )} odds require (+${Number((topEv || 0) * 100).toFixed(1)}% edge).`,
+      });
+    }
+  }
   const rotationHome = analysisResult?.rotation_players?.home || [];
   const rotationAway = analysisResult?.rotation_players?.away || [];
   const ffDetail = analysisResult?.kenpom_data?.four_factors_detail || null;
@@ -429,9 +567,9 @@ const TodayMatchupModal = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                   <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Matchup details sections">
                     {[
-                      { id: 'overview', label: 'Overview & Lines' },
-                      { id: 'stats', label: 'Stats & Four Factors' },
-                      { id: 'lineup', label: 'Lineup, Splits & Refs' },
+                      { id: 'overview', label: topRec ? 'Why This Bet' : 'Why We Passed' },
+                      { id: 'stats', label: 'Team Stats' },
+                      { id: 'lineup', label: 'Injuries & Lineups' },
                     ].map((tab) => {
                       const active = modalTab === tab.id;
                       return (
@@ -464,68 +602,98 @@ const TodayMatchupModal = ({
                 {modalTab === 'overview' && (topRec ? (
                   <section className="rounded-xl border border-indigo-500/35 bg-gradient-to-br from-indigo-950/45 to-slate-950 p-4 space-y-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">
-                          Recommended Bet
-                        </span>
-                        <h3 className="text-lg font-extrabold text-white mt-0.5">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">
+                            Recommended Bet
+                          </span>
+                          {conf.tier === 'SMART_RISK' && (
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/35 text-[10px] font-semibold text-indigo-200">
+                              Higher risk
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-lg font-extrabold text-white">
                           {topRec.selection || topRec.pick}{' '}
                           <span className="font-mono text-emerald-300 text-base">({fmtOdds(topRec.price)})</span>
                         </h3>
-                        <p className="text-xs text-slate-300 mt-0.5">
-                          {topRec.book || 'Consensus'} · Our Line {topRec.fair_line ?? '—'} vs Sportsbook {topRec.market_line ?? '—'} ·{' '}
-                          <strong className="text-emerald-300">
-                            {fmtPct(topRec.calibrated_win_prob ?? topRec.win_prob, 1)} Win
-                          </strong>{' '}
-                          (+{Number((topEv || 0) * 100).toFixed(1)}% edge)
+                        <p className="text-xs text-slate-300">
+                          {topRec.book || 'Consensus'} · Bet {sizeInfo?.summary || '1u'} ·{' '}
+                          <strong className="text-emerald-300">{fmtPct(topWinProb, 1)} win chance</strong> (+
+                          {Number((topEv || 0) * 100).toFixed(1)}% edge)
                         </p>
-                        {sizeInfo && (
-                          <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-400/35 text-xs text-indigo-100">
-                            <span className="font-bold text-indigo-300">Size:</span>
-                            <span className="font-mono font-bold text-white">{sizeInfo.detailedLabel}</span>
-                          </div>
+                        {topTiming?.reason && (
+                          <p className="text-xs text-slate-300 pt-0.5">
+                            <strong className="text-white">{topTiming.shortLabel || topTiming.label}:</strong>{' '}
+                            {topTiming.reason}
+                          </p>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <span className={`px-2.5 py-1 rounded-full border text-xs font-bold ${conf.badgeCls}`}>
-                          {conf.tier}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onAddBet?.({
-                              sport: game.sport || 'NCAAM',
-                              game: `${game.away_team} @ ${game.home_team}`,
-                              market: topRec.bet_type || topRec.market_type,
-                              pick: topRec.selection || topRec.pick,
-                              line: topRec.market_line,
-                              odds: topRec.price,
-                              modelTicketId: topRec.prediction_id,
-                              book: topRec.book || 'Consensus',
-                              units: sizeInfo?.units,
-                              stake: sizeInfo?.dollarStake,
-                            })
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
-                        >
-                          <PlusCircle size={14} aria-hidden="true" />
-                          <span>Add Bet</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddBet?.({
+                            sport: game.sport || 'NCAAM',
+                            game: `${game.away_team} @ ${game.home_team}`,
+                            market: topRec.bet_type || topRec.market_type,
+                            pick: topRec.selection || topRec.pick,
+                            line: topRec.market_line,
+                            odds: topRec.price,
+                            modelTicketId: topRec.prediction_id,
+                            book: topRec.book || 'Consensus',
+                            units: sizeInfo?.units,
+                            stake: sizeInfo?.dollarStake,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <PlusCircle size={14} aria-hidden="true" />
+                        <span>Add Bet</span>
+                      </button>
                     </div>
                   </section>
                 ) : (
                   <section className="rounded-xl border border-slate-700/80 bg-slate-950/75 p-4 space-y-1">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      No Bet Recommended
+                      Why We Passed
                     </h3>
-                    <p className="text-xs text-slate-300">
+                    <p className="text-xs text-slate-200">
                       {safeReasonText(analysisResult.block_reason || analysisResult.headline) ||
-                        'Sportsbook line matches fair value.'}
+                        'The sportsbook line already matches our projection.'}
                     </p>
                   </section>
                 ))}
+
+                {/* 1b. Plain-English Reasons to Make This Bet */}
+                {modalTab === 'overview' && topRec && whyBetReasons.length > 0 && (
+                  <section className="rounded-xl border border-slate-800 bg-slate-950/65 p-4 space-y-2.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                      Why Make This Bet
+                    </h3>
+                    <ul className="space-y-2 text-xs">
+                      {whyBetReasons.map((item) => {
+                        const isWarn = item.tone === 'amber' || item.tone === 'rose';
+                        return (
+                          <li key={item.id} className="flex items-start gap-2 text-slate-200 leading-snug">
+                            {isWarn ? (
+                              <AlertTriangle
+                                size={14}
+                                className={`shrink-0 mt-0.5 ${item.tone === 'rose' ? 'text-rose-400' : 'text-amber-300'}`}
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <CheckCircle2 size={14} className="shrink-0 mt-0.5 text-emerald-400" aria-hidden="true" />
+                            )}
+                            <span>
+                              <strong className="text-white">{item.title}:</strong> {item.text}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                )}
 
                 {/* Visual Sportsbook vs. Model Comparison + Projected Final Score (Overview) */}
                 {modalTab === 'overview' && (
@@ -535,159 +703,6 @@ const TodayMatchupModal = ({
                   />
                 )}
 
-                {/* 2. Explicit Sportsbook Line vs. Model Line + Source Projections (Overview) */}
-                {modalTab === 'overview' && (bookSpreadHome != null || bookTotal != null || modelSpreadHome != null || modelTotal != null) && (
-                  <section className="rounded-xl border border-slate-800 bg-slate-950/65 p-4 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                        Sportsbook Line vs. Our Model
-                      </h3>
-                      <span className="text-[11px] text-slate-400">
-                        Spreads shown for {game.home_team} (negative = favored)
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                      <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-3 space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Point Spread
-                        </div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-400">Sportsbook Line</span>
-                          <span className="font-mono font-bold text-amber-200">
-                            {bookSpreadHome != null ? `${game.home_team} ${fmtSigned(bookSpreadHome, 1)}` : '—'}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-400">Our Model Line</span>
-                          <span className="font-mono font-bold text-sky-200">
-                            {modelSpreadHome != null ? `${game.home_team} ${fmtSigned(modelSpreadHome, 1)}` : '—'}
-                          </span>
-                        </div>
-                        {spreadDiffHome != null && (
-                          <div className="pt-1 border-t border-slate-800/80 text-[11px] text-slate-300">
-                            {Math.abs(spreadDiffHome) < 0.25 ? (
-                              <span>In line with sportsbook ({Math.abs(spreadDiffHome).toFixed(1)} pt diff)</span>
-                            ) : (
-                              <span>
-                                Model leans{' '}
-                                <strong className="text-emerald-300">
-                                  {spreadDiffHome > 0 ? game.home_team : game.away_team}
-                                </strong>{' '}
-                                by <span className="font-mono font-semibold">{Math.abs(spreadDiffHome).toFixed(1)} pts</span>
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-3 space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Game Total (Over / Under)
-                        </div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-400">Sportsbook Line</span>
-                          <span className="font-mono font-bold text-amber-200">
-                            {bookTotal != null ? Number(bookTotal).toFixed(1) : '—'}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-400">Our Model Line</span>
-                          <span className="font-mono font-bold text-sky-200">
-                            {modelTotal != null ? Number(modelTotal).toFixed(1) : '—'}
-                          </span>
-                        </div>
-                        {totalDiff != null && (
-                          <div className="pt-1 border-t border-slate-800/80 text-[11px] text-slate-300">
-                            {Math.abs(totalDiff) < 0.25 ? (
-                              <span>In line with sportsbook ({Math.abs(totalDiff).toFixed(1)} pt diff)</span>
-                            ) : (
-                              <span>
-                                Model leans{' '}
-                                <strong className="text-emerald-300">
-                                  {totalDiff > 0 ? 'Over' : 'Under'}
-                                </strong>{' '}
-                                by <span className="font-mono font-semibold">{Math.abs(totalDiff).toFixed(1)} pts</span>
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                {modalTab === 'overview' && (
-                  <section className="rounded-xl border border-slate-800 bg-slate-950/65 p-4 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-sky-400">
-                        Model Breakdown
-                      </h3>
-                      <span className="text-[11px] text-slate-400">
-                        Each source modeled against {game.home_team} spread &amp; game total
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 text-xs">
-                      {[
-                        {
-                          label: 'Sportsbook Line (Market)',
-                          spread: bookSpreadHome,
-                          total: bookTotal,
-                          score: null,
-                          isMarket: true,
-                        },
-                        {
-                          label: 'BartTorvik',
-                          spread: analysisResult.torvik_view?.fair_spread_home ?? sig.torvik?.fair_spread_home,
-                          total: analysisResult.torvik_view?.fair_total ?? sig.torvik?.fair_total,
-                          score: analysisResult.torvik_view?.projected_score,
-                        },
-                        {
-                          label: 'Haslametrics',
-                          spread: analysisResult.haslametrics_view?.fair_spread_home ?? sig.haslametrics?.fair_spread_home,
-                          total: analysisResult.haslametrics_view?.fair_total ?? sig.haslametrics?.fair_total,
-                          score: analysisResult.haslametrics_view?.projected_score,
-                        },
-                        {
-                          label: 'KenPom',
-                          spread: sig.kenpom?.fair_spread_home,
-                          total: sig.kenpom?.fair_total,
-                          score: null,
-                          emptyNote: 'Updating',
-                        },
-                        {
-                          label: 'Basement Bets Final',
-                          spread: modelSpreadHome ?? topRec?.fair_line,
-                          total: modelTotal,
-                          score: null,
-                          highlight: true,
-                        },
-                      ].map((row) => (
-                        <div
-                          key={row.label}
-                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg ${
-                            row.isMarket
-                              ? 'bg-amber-500/10 border border-amber-500/30 font-semibold'
-                              : row.highlight
-                                ? 'bg-indigo-500/15 border border-indigo-500/30 font-semibold'
-                                : 'bg-slate-900/80'
-                          }`}
-                        >
-                          <span className={row.isMarket ? 'text-amber-200' : 'text-slate-200'}>{row.label}</span>
-                          {row.spread == null && row.total == null && row.emptyNote ? (
-                            <span className="text-[11px] text-amber-300/90">{row.emptyNote}</span>
-                          ) : (
-                            <span className="font-mono text-slate-300 text-right">
-                              {game.home_team} {row.spread != null ? fmtSigned(row.spread, 1) : '—'} · Total{' '}
-                              {row.total != null ? Number(row.total).toFixed(1) : '—'}
-                              {row.score ? ` (${row.score})` : ''}
-                            </span>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
-
                 {modalTab === 'stats' && (
                   <section className="rounded-xl border border-slate-800 bg-slate-950/65 p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -695,51 +710,30 @@ const TodayMatchupModal = ({
                         Team Efficiency
                       </h3>
                       <span className="text-[11px] text-slate-400">
-                        Hover any metric for definition
+                        Points per 100 possessions
                       </span>
                     </div>
                     <table className="w-full text-xs border-collapse">
                       <thead>
                         <tr className="border-b border-slate-800 text-slate-400">
-                          <th scope="col" className="py-1 text-left font-medium">Metric</th>
+                          <th scope="col" className="py-1 text-left font-medium">Stat</th>
                           <th scope="col" className="py-1 text-right font-medium">{game.away_team}</th>
                           <th scope="col" className="py-1 text-right font-medium">{game.home_team}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/70 font-mono">
                         <tr>
-                          <td className="py-1.5 font-sans text-slate-300">
-                            <span
-                              title="Adjusted Offensive Efficiency — points scored per 100 possessions, adjusted for opponent defense (higher is better)."
-                              className="cursor-help underline decoration-dotted decoration-slate-500 underline-offset-2"
-                            >
-                              Adj. Offense
-                            </span>
-                          </td>
+                          <td className="py-1.5 font-sans text-slate-300">Offense (higher is better)</td>
                           <td className="py-1.5 text-right">{fmtStat(awayStats.adj_off)}</td>
                           <td className="py-1.5 text-right">{fmtStat(homeStats.adj_off)}</td>
                         </tr>
                         <tr>
-                          <td className="py-1.5 font-sans text-slate-300">
-                            <span
-                              title="Adjusted Defensive Efficiency — points allowed per 100 possessions, adjusted for opponent offense (lower is better)."
-                              className="cursor-help underline decoration-dotted decoration-slate-500 underline-offset-2"
-                            >
-                              Adj. Defense
-                            </span>
-                          </td>
+                          <td className="py-1.5 font-sans text-slate-300">Defense (lower is better)</td>
                           <td className="py-1.5 text-right">{fmtStat(awayStats.adj_def)}</td>
                           <td className="py-1.5 text-right">{fmtStat(homeStats.adj_def)}</td>
                         </tr>
                         <tr>
-                          <td className="py-1.5 font-sans text-slate-300">
-                            <span
-                              title="Adjusted Tempo — estimated possessions per 40 minutes (higher = faster pace, more total points)."
-                              className="cursor-help underline decoration-dotted decoration-slate-500 underline-offset-2"
-                            >
-                              Tempo
-                            </span>
-                          </td>
+                          <td className="py-1.5 font-sans text-slate-300">Pace (possessions / game)</td>
                           <td className="py-1.5 text-right">{fmtStat(awayStats.adj_tempo ?? torvikStats.game_tempo)}</td>
                           <td className="py-1.5 text-right">{fmtStat(homeStats.adj_tempo ?? torvikStats.game_tempo)}</td>
                         </tr>
@@ -748,137 +742,46 @@ const TodayMatchupModal = ({
                   </section>
                 )}
 
-                {/* 2b. Backend Model Weighting & Situational Adjustments (Overview) */}
-                {modalTab === 'overview' && (modelSignals.modelPct != null ||
-                  modelSignals.sosMomShift ||
-                  modelSignals.restSpotShift ||
-                  modelSignals.shootingShift ||
-                  modelSignals.blowoutSigmaAdd ||
-                  modelSignals.spreadMove ||
-                  modelSignals.totalMove) && (
-                  <section className="rounded-xl border border-slate-800 bg-slate-950/65 p-4 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-300">
-                        What Moved Our Line
-                      </h3>
-                      {modelSignals.modelPct != null && (
-                        <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/30 text-[11px] font-semibold text-indigo-200">
-                          {modelSignals.modelPct}% Team Ratings / {modelSignals.marketPct}% Sportsbook Anchor
-                          {modelSignals.convCount >= 2 ? ` · ${modelSignals.convCount} Sources Agree` : ''}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
-                      {modelSignals.modelPct != null && (
-                        <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-3 py-2">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            Rating Weights
-                          </div>
-                          <div className="mt-0.5 font-mono text-slate-200">
-                            Torvik {Math.round(modelSignals.weights.torvik * 100)}%
-                            {modelSignals.weights.haslametrics > 0
-                              ? ` · Hasla ${Math.round(modelSignals.weights.haslametrics * 100)}%`
-                              : ''}
-                            {modelSignals.weights.kenpom > 0
-                              ? ` · KenPom ${Math.round(modelSignals.weights.kenpom * 100)}%`
-                              : ''}
-                          </div>
-                        </div>
-                      )}
-
-                      {modelSignals.sosMomShift && (
-                        <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-3 py-2">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            Schedule &amp; Recent Form
-                          </div>
-                          <div className="mt-0.5 font-mono text-emerald-300">{modelSignals.sosMomShift.text}</div>
-                        </div>
-                      )}
-
-                      {modelSignals.restSpotShift && (
-                        <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-3 py-2">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            Rest &amp; Travel Spot
-                          </div>
-                          <div className="mt-0.5 font-mono text-amber-300">{modelSignals.restSpotShift.text}</div>
-                        </div>
-                      )}
-
-                      {modelSignals.shootingShift && (
-                        <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-3 py-2">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            3-Point Shooting Luck
-                          </div>
-                          <div className="mt-0.5 font-mono text-sky-300">{modelSignals.shootingShift.text}</div>
-                        </div>
-                      )}
-
-                      {modelSignals.blowoutSigmaAdd && (
-                        <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-3 py-2">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            Blowout Risk Warning
-                          </div>
-                          <div className="mt-0.5 text-amber-300">Higher score swing risk (+{modelSignals.blowoutSigmaAdd} pt range)</div>
-                        </div>
-                      )}
-
-                      {(modelSignals.spreadMove || modelSignals.totalMove) && (
-                        <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-3 py-2">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                            Sportsbook Line Movement
-                          </div>
-                          <div className="mt-0.5 font-mono text-slate-200">
-                            {modelSignals.spreadMove ? `Spread ${modelSignals.spreadMove.text}` : ''}
-                            {modelSignals.spreadMove && modelSignals.totalMove ? ' · ' : ''}
-                            {modelSignals.totalMove ? `Total ${modelSignals.totalMove.text}` : ''}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </section>
-                )}
-
-                {/* 2c. Four-Factors Visual Edge Breakdown (Stats tab, no dropdowns) */}
+                {/* 2c. Style Matchup (Stats tab) */}
                 {modalTab === 'stats' && ffDetail?.home && ffDetail?.away && (
                   <section className="rounded-xl border border-slate-800 bg-slate-950/65 p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                        Four-Factors Style Matchup
+                        Style Matchup
                       </h3>
                       <span className="text-[11px] text-slate-400">
-                        {game.away_team} (left) vs. {game.home_team} (right) · Hover metric for definition
+                        {game.away_team} (left) vs. {game.home_team} (right)
                       </span>
                     </div>
                     <div className="space-y-2.5 text-xs">
                       {[
                         {
-                          label: 'Shooting (eFG%)',
-                          tip: 'Effective Field Goal % — shooting accuracy weighting 3-pointers 1.5× vs. 2-pointers (higher is better).',
+                          label: 'Shooting',
+                          tip: 'Effective Field Goal % — overall shooting accuracy factoring in 3-pointers (higher is better).',
                           awayVal: ffDetail.away.off_efg,
                           homeVal: ffDetail.home.off_efg,
                           higherBetter: true,
                           unit: '%',
                         },
                         {
-                          label: 'Ball Security (TO%)',
-                          tip: 'Turnover Rate — percentage of possessions ending in a turnover (lower is better).',
+                          label: 'Turnovers',
+                          tip: 'Turnover Rate — how often possessions end in a turnover (lower is better).',
                           awayVal: ffDetail.away.off_to,
                           homeVal: ffDetail.home.off_to,
                           higherBetter: false,
                           unit: '%',
                         },
                         {
-                          label: 'Off. Rebounding (OR%)',
-                          tip: 'Offensive Rebound % — percentage of missed shots recovered for second-chance points (higher is better).',
+                          label: 'Offensive Rebounds',
+                          tip: 'Offensive Rebound % — how often missed shots lead to second-chance points (higher is better).',
                           awayVal: ffDetail.away.off_or,
                           homeVal: ffDetail.home.off_or,
                           higherBetter: true,
                           unit: '%',
                         },
                         {
-                          label: 'Free-Throw Rate (FTR)',
-                          tip: 'Free-Throw Rate (FTA / FGA × 100) — how often a team gets to the free-throw line relative to shot attempts (D1 avg ~33; higher is better).',
+                          label: 'Free Throws',
+                          tip: 'Free-Throw Rate — how often a team gets to the free-throw line (higher is better).',
                           awayVal: ffDetail.away.off_ftr,
                           homeVal: ffDetail.home.off_ftr,
                           higherBetter: true,

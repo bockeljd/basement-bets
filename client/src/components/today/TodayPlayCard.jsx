@@ -19,26 +19,14 @@ import {
   fmtPct,
   getConfidenceMeta,
   getRecEv,
-  normalizeMovementTag,
-  dedupeMovementTags,
   getProjectedScore,
   getLiveGameStatus,
-  getModelSignalData,
   getRecommendedBetSize,
   getBetTimingGuidance,
   getOutcomeOutlineClasses,
   formatTeamWithRecord,
   resolveMatchupRecords,
 } from './todayHelpers';
-
-const TONE_BADGES = {
-  emerald: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25',
-  amber: 'bg-amber-500/10 text-amber-300 border-amber-500/25',
-  rose: 'bg-rose-500/10 text-rose-300 border-rose-500/25',
-  indigo: 'bg-indigo-500/10 text-indigo-300 border-indigo-500/25',
-  blue: 'bg-sky-500/10 text-sky-300 border-sky-500/25',
-  slate: 'bg-slate-900/70 text-slate-300 border-slate-700/80',
-};
 
 const TIMING_STYLE = {
   BET_NOW: {
@@ -88,21 +76,14 @@ const TodayPlayCard = ({
             : betType === 'SPREAD'
               ? 'Spread'
               : betType;
-  const isSmartRisk = conf.tier === 'SMART_RISK';
   const fromBookPrices = ['top_down_spread_edge', 'top_down_total_edge'].some(tag => rec?.movement_tags?.includes(tag));
   const winProb = fromBookPrices ? rec.win_prob : rec?.calibrated_win_prob ?? rec?.win_prob;
   const sizeInfo = getRecommendedBetSize(rec, bankroll);
   const sizeSummary = sizeInfo ? sizeInfo.summary : conf.tier === 'HIGH' ? '1.5u' : '1u';
-  const movTags = dedupeMovementTags(rec?.movement_tags, { isSmartRisk, maxTags: 1 });
-  const injImpact = rec?.signals?.injuries_impact;
 
   const analysisLike = context ? { context } : null;
   const projectedScore = getProjectedScore(game, analysisLike, rec);
   const liveInfo = getLiveGameStatus(game, rec, context);
-  const modelSignals = getModelSignalData(rec, context, null, game);
-  const cardSignals = modelSignals.pills
-    .filter((pill) => pill.id !== 'consensus' && pill.id !== 'weight')
-    .slice(0, movTags.length > 0 ? 1 : 2);
   const bookName = rec?.book || 'Consensus';
   const isBetWon = liveInfo.trendVerdict === 'WON';
   const isBetLost = liveInfo.trendVerdict === 'LOST';
@@ -421,36 +402,6 @@ const TodayPlayCard = ({
             </div>
           </div>
         </div>
-
-        {/* Concise Signal Chips (max 2 + optional injury) */}
-        {(cardSignals.length > 0 || movTags.length > 0 || injImpact) && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {cardSignals.map((pill) => (
-              <span
-                key={pill.id}
-                className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-medium ${TONE_BADGES[pill.tone] || TONE_BADGES.slate}`}
-              >
-                {pill.label}
-              </span>
-            ))}
-            {movTags.map((rawTag) => {
-              const norm = normalizeMovementTag(rawTag);
-              return (
-                <span
-                  key={rawTag}
-                  className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-medium ${TONE_BADGES[norm.tone] || TONE_BADGES.slate}`}
-                >
-                  {norm.label}
-                </span>
-              );
-            })}
-            {injImpact && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-amber-500/25 bg-amber-500/10 text-amber-300 text-[11px] font-medium">
-                Injury {fmtSigned(injImpact.spread_adj || 0, 1)} pts
-              </span>
-            )}
-          </div>
-        )}
       </div>
 
       {/* 3. Footer Actions */}
