@@ -10,13 +10,20 @@ import {
   safeReasonText,
   getProjectedScore,
   getLiveGameStatus,
-  getModelSignalData,
   getRecommendedBetSize,
   getBetTimingGuidance,
   getOutcomeOutlineClasses,
 } from './todayHelpers';
 
-import { SpreadLean, useSpreadLeans } from './SpreadLean';
+const formatFavSpread = (homeSpread, homeTeam, awayTeam) => {
+  if (homeSpread === null || homeSpread === undefined || homeSpread === '') return null;
+  const val = Number(homeSpread);
+  if (!Number.isFinite(val)) return null;
+  if (Math.abs(val) < 0.05) return 'Pick’em';
+  return val < 0
+    ? `${homeTeam || 'Home'} ${fmtSigned(val, 1)}`
+    : `${awayTeam || 'Away'} ${fmtSigned(-val, 1)}`;
+};
 
 const TABLE_TIMING_STYLES = {
   BET_NOW: {
@@ -51,7 +58,6 @@ const SortHeaderButton = ({ label, column, sortConfig, onSort, align = 'left' })
 };
 
 const TodayFullBoardTable = ({
-  day,
   edges = [],
   leagueFilter = 'NCAAM',
   rowTopPicks = {},
@@ -62,7 +68,6 @@ const TodayFullBoardTable = ({
   onOpenDetails,
   onAddBet,
 }) => {
-  const leans = useSpreadLeans(leagueFilter === 'NCAAM' ? day : null, filterSignal, edges);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'all'); // all | picks | live | nobet | final
   const [sortConfig, setSortConfig] = useState({ key: 'edge', direction: 'desc' });
@@ -95,7 +100,6 @@ const TodayFullBoardTable = ({
         const liveInfo = getLiveGameStatus(game, rec || lean, ctx);
         const isFinal = liveInfo.isFinal;
         const projScore = getProjectedScore(game, { context: ctx }, rec);
-        const modelSig = getModelSignalData(rec || lean, ctx, null, game);
         const evVal =
           recEv !== null
             ? recEv
@@ -113,7 +117,6 @@ const TodayFullBoardTable = ({
           isFinal,
           liveInfo,
           projScore,
-          modelSig,
           evVal: Number.isFinite(evVal) ? evVal : -999,
           confVal: Number.isFinite(confVal) ? confVal : -1,
         };
@@ -275,17 +278,12 @@ const TodayFullBoardTable = ({
                 </td>
               </tr>
             ) : (
-              rows.map(({ game, meta, rec, recEv, conf, ctx, lean, isActionable, isFinal, liveInfo, projScore, modelSig }) => {
+              rows.map(({ game, meta, rec, recEv, conf, ctx, lean, isActionable, isFinal, liveInfo, projScore }) => {
                 const cleanReason = safeReasonText(meta?.reason);
                 const homeSpread = game.home_spread ?? game.spread_home;
                 const totalLine = game.total_line ?? game.total;
-                const mlHome = game.ml_home_odds ?? game.moneyline_home;
-                const mlAway = game.ml_away_odds ?? game.moneyline_away;
-                const showMl =
-                  mlAway != null &&
-                  mlHome != null &&
-                  Number.isFinite(Number(mlAway)) &&
-                  Math.abs(Number(mlAway)) <= 1000;
+                const bookFav = formatFavSpread(homeSpread, game.home_team, game.away_team);
+                const ourFav = formatFavSpread(ctx?.fair_spread_home, game.home_team, game.away_team);
                 const hasFairLines = ctx?.fair_spread_home != null || ctx?.fair_total != null;
                 const matchupLabel = `${game.away_team || 'Away'} at ${game.home_team || 'Home'}`;
                 const sizeInfo = isActionable && rec ? getRecommendedBetSize(rec, bankroll) : null;
@@ -411,32 +409,23 @@ const TodayFullBoardTable = ({
                           ) : null}
                         </div>
                       </button>
-                      {leagueFilter === 'NCAAM' && <SpreadLean game={game} rows={leans.byGame[game.id]} status={leans.status} />}
                     </th>
 
-                    <td data-label="Lines" className="py-2.5 px-2 font-mono text-slate-300">
-                      <div className="flex flex-col gap-0.5 text-[11px]">
+                    <td data-label="Lines" className="py-2.5 px-2 text-slate-300">
+                      <div className="flex flex-col gap-0.5 text-xs">
                         <span>
-                          Sportsbook:{' '}
-                          <strong className="text-slate-100">
-                            {homeSpread !== null && homeSpread !== undefined ? `Home ${fmtSigned(homeSpread, 1)}` : '—'}
-                          </strong>{' '}
-                          <span className="text-slate-500">·</span> Total{' '}
-                          <strong className="text-slate-100">
-                            {totalLine !== null && totalLine !== undefined ? `${Number(totalLine).toFixed(1)} pts` : '—'}
-                          </strong>
-                          {showMl && (
-                            <>
-                              {' '}
-                              <span className="text-slate-500">·</span>{' '}
-                              <span className="text-slate-400">Moneyline {fmtOdds(mlAway)}/{fmtOdds(mlHome)}</span>
-                            </>
+                          <span className="text-slate-400">Book:</span>{' '}
+                          <strong className="font-mono text-slate-100">{bookFav || 'No line'}</strong>
+                          {totalLine != null && (
+                            <span className="font-mono text-slate-300"> · O/U {Number(totalLine).toFixed(1)}</span>
                           )}
                         </span>
                         {hasFairLines && (
-                          <span className="text-[11px] font-medium text-indigo-300">
-                            Our Line: {ctx.fair_spread_home != null ? `Home ${fmtSigned(ctx.fair_spread_home, 1)}` : '—'} · Total{' '}
-                            {ctx.fair_total != null ? `${Number(ctx.fair_total).toFixed(1)} pts` : '—'}
+                          <span className="text-indigo-300">
+                            Our Line: <span className="font-mono font-medium">{ourFav || '—'}</span>
+                            {ctx.fair_total != null && (
+                              <span className="font-mono"> · O/U {Number(ctx.fair_total).toFixed(1)}</span>
+                            )}
                           </span>
                         )}
                       </div>
