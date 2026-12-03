@@ -182,6 +182,8 @@ export default function Picks({ onAddBet }) {
   const picks = useMemo(() => history.filter(r => version && r.model_version === version &&
     r.source_type === 'canonical_slate' && ['cached','full'].includes(r.source)), [history,version]);
   const core = picks.filter(r => performanceGroup(r) === 'core');
+  const seasonCore = history.filter(r => performanceGroup(r) === 'core');
+  const activeCore = core.length > 0 ? core : seasonCore;
   useEffect(() => {
     if (loading || isGrading || !updated) return;
     const refresh = () => {
@@ -204,16 +206,28 @@ export default function Picks({ onAddBet }) {
   const seasonGraded = history.filter(r => performanceGroup(r) === 'core' &&
     ['WON','LOST','PUSH'].includes(normalizeOutcome(getRawOutcome(r))));
   const seasonStats = computeRecordStats(seasonGraded);
-  const seasonMain = computeRecordStats(history.filter(r => performanceGroup(r) === 'core'));
+  const seasonMain = computeRecordStats(seasonCore);
   const risk = history.filter(r => performanceGroup(r) === 'smart');
   const riskStats = computeRecordStats(risk);
   const currentRiskStats = computeRecordStats(risk.filter(r => version && r.locked_model_version === version));
-  const resultsFirst = [...core].sort((a,b) =>
-    Number(!!normalizeOutcome(getRawOutcome(b))) - Number(!!normalizeOutcome(getRawOutcome(a))));
+  const allRecommended = history
+    .filter(r => ['core', 'smart'].includes(performanceGroup(r)))
+    .sort((a, b) => {
+      const dayA = getPerformanceDay(a) || '';
+      const dayB = getPerformanceDay(b) || '';
+      if (dayA !== dayB) return dayB.localeCompare(dayA);
+      const tA = Date.parse(a.start_time || a.analyzed_at || '') || 0;
+      const tB = Date.parse(b.start_time || b.analyzed_at || '') || 0;
+      if (tA !== tB) return tB - tA;
+      return Number(!!normalizeOutcome(getRawOutcome(b))) - Number(!!normalizeOutcome(getRawOutcome(a)));
+    });
+  const resultsFirst = allRecommended;
   const stats = computeRecordStats(core);
+  const activeStats = core.length > 0 ? stats : seasonMain;
+  const showingSeasonFallback = core.length === 0 && seasonCore.length > 0;
   const markets = new Map();
   const daily = new Map();
-  for (const r of core) {
+  for (const r of activeCore) {
     const market = formatMarketLabel(r);
     if (!markets.has(market)) markets.set(market, []);
     markets.get(market).push(r);
@@ -227,7 +241,7 @@ export default function Picks({ onAddBet }) {
   const groups = [...markets].map(([name,rows]) => ({name,...computeRecordStats(rows)}))
     .sort((a,b) => b.profitUnits-a.profitUnits);
   const settledGroups = groups.filter(g => g.settled);
-  const waiting = core.filter(r => !normalizeOutcome(getRawOutcome(r)))
+  const waiting = activeCore.filter(r => !normalizeOutcome(getRawOutcome(r)))
     .sort((a,b) => Date.parse(a.start_time) - Date.parse(b.start_time));
   const tipGroups = new Map();
   for (const r of waiting) {
@@ -238,21 +252,27 @@ export default function Picks({ onAddBet }) {
     .sort((a,b) => Number(b.win_prob) - Number(a.win_prob))[0];
   const best = settledGroups[0];
   const worst = settledGroups.at(-1);
-  const analysis = !stats.total ? 'No main picks have been published yet.' : !stats.settled ?
+  const analysis = !activeStats.total ? 'No main picks have been published yet.' : !activeStats.settled ?
     'The first results are still to come. Each finished game will add to the record below.' :
     [best?.profitUnits > 0 && best.name+' picks have earned '+dollars(best.profitUnits)+'.',
      worst?.profitUnits < 0 && worst.name+' picks have lost '+dollars(Math.abs(worst.profitUnits))+'.']
       .filter(Boolean).join(' ') || 'The finished picks have broken even.';
 
-  function ledger(rows, showLockVersion = false) {
+  function ledger(rows, showLockVersion = true) {
     return <ul className="divide-y divide-slate-800">
       {rows.slice(0,limit).map(r => {
         const outcome = normalizeOutcome(getRawOutcome(r));
+        const modelLabel = (r.locked_model_version || r.model_version || '').split('-')[0];
+        const isHigherRisk = performanceGroup(r) === 'smart';
         return <li key={r.prediction_id || r.id || r.event_id} className="flex flex-wrap justify-between gap-3 py-3">
-          <div className="min-w-0"><div className="font-semibold">{formatPickLabel(r)}</div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">{formatPickLabel(r)}</span>
+              {isHigherRisk && <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300">Higher risk</span>}
+            </div>
             <div className="text-sm text-slate-300">{formatMatchup(r)}</div>
-            <div className="text-xs text-slate-400">{getPerformanceDay(r)} {tipLabel(r)} · {r.book} · {formatLineAndOdds(r)}</div>
-            {showLockVersion && <div className="text-xs text-slate-400">{r.locked_model_version
+            <div className="text-xs text-slate-400">{getPerformanceDay(r)} {tipLabel(r)} · {r.book} · {formatLineAndOdds(r)}{showLockVersion && modelLabel ? ` · Model ${modelLabel}` : ''}</div>
+            {showLockVersion && isHigherRisk && <div className="text-xs text-slate-400">{r.locked_model_version
               ? 'Locked with model '+r.locked_model_version
               : 'Lock unverified'+(r.model_version ? ' · Recorded model '+r.model_version : '')}</div>}
           </div>
@@ -288,15 +308,15 @@ export default function Picks({ onAddBet }) {
             </> : parlayError ? 'Unavailable' : 'Loading…'}</td>)}</tr>)}</tbody></table>
       </section>
       <section className="ui-card p-5 space-y-4" aria-labelledby="results-title">
-        <h2 id="results-title" className="text-xl font-semibold">Current model · main picks</h2>
-        <p className="text-xs text-slate-400">Results checked {tipTime.format(updated)} ET</p>
+        <h2 id="results-title" className="text-xl font-semibold">{showingSeasonFallback ? 'Recommended main picks · full season' : 'Current model · main picks'}</h2>
+        <p className="text-xs text-slate-400">{showingSeasonFallback ? `Current model ${version?.split('-')[0]} has no published picks yet — showing all recommended main picks · ` : ''}Results checked {tipTime.format(updated)} ET</p>
         <div className="grid gap-5 grid-cols-2 sm:grid-cols-3">
-          <div><p className="text-sm text-slate-400">Profit at $10 per pick</p><p className={'text-3xl font-bold '+moneyColor(stats.profitUnits)}>{dollars(stats.profitUnits)}</p></div>
-          <div><p className="text-sm text-slate-400">Win rate</p><p className="text-3xl font-bold">{stats.decided ? stats.winRate.toFixed(1)+'%' : <span className="text-base">Awaiting a decision</span>}</p></div>
-          <div><p className="text-sm text-slate-400">Return on bets</p><p className={'text-3xl font-bold '+moneyColor(stats.profitUnits)}>{stats.settled ? stats.roiPct.toFixed(1)+'%' : <span className="text-base">Awaiting a result</span>}</p></div>
+          <div><p className="text-sm text-slate-400">Profit at $10 per pick</p><p className={'text-3xl font-bold '+moneyColor(activeStats.profitUnits)}>{dollars(activeStats.profitUnits)}</p></div>
+          <div><p className="text-sm text-slate-400">Win rate</p><p className="text-3xl font-bold">{activeStats.decided ? activeStats.winRate.toFixed(1)+'%' : <span className="text-base">Awaiting a decision</span>}</p></div>
+          <div><p className="text-sm text-slate-400">Return on bets</p><p className={'text-3xl font-bold '+moneyColor(activeStats.profitUnits)}>{activeStats.settled ? activeStats.roiPct.toFixed(1)+'%' : <span className="text-base">Awaiting a result</span>}</p></div>
         </div>
-        <ResultsBar stats={stats}/>
-        <div className="flex flex-wrap gap-4 text-sm">{outcomes.filter(([k])=>stats[k] || k==='wins' || k==='losses').map(([k,label,color])=><span key={k}><i className={'inline-block h-2 w-2 mr-1 rounded-full '+color}/>{stats[k]} {label.toLowerCase()}</span>)}</div>
+        <ResultsBar stats={activeStats}/>
+        <div className="flex flex-wrap gap-4 text-sm">{outcomes.filter(([k])=>activeStats[k] || k==='wins' || k==='losses').map(([k,label,color])=><span key={k}><i className={'inline-block h-2 w-2 mr-1 rounded-full '+color}/>{activeStats[k]} {label.toLowerCase()}</span>)}</div>
       </section>
       <div className="grid gap-4 md:grid-cols-2">
         <section className="ui-card p-5"><h2 className="text-lg font-semibold">{trend.length ? 'Profit over time' : 'When picks play'}</h2>
