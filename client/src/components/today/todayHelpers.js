@@ -2798,8 +2798,8 @@ export function mapTopPicksPayload(picksObj) {
   return { mapped, mappedByKey };
 }
 
-export function officialSlatePlays(tickets, games, forecasts) {
-  return (tickets || []).map(ticket => {
+export function officialSlatePlays(tickets, games, forecasts, provisional = []) {
+  const lockedList = (tickets || []).map(ticket => {
     const forecast = forecasts[ticket.event_id];
     const sameTicket = forecast?.rec?.prediction_id === ticket.prediction_id && !!ticket.prediction_id;
     const rec = {
@@ -2827,4 +2827,49 @@ export function officialSlatePlays(tickets, games, forecasts) {
       liveQuote: sameTicket ? forecast.liveQuote : null,
     };
   });
+
+  const seenIds = new Set(lockedList.map(item => item.id).filter(Boolean));
+  const provisionalList = [];
+  for (const item of provisional || []) {
+    if (!item?.event_id || seenIds.has(item.event_id)) continue;
+    seenIds.add(item.event_id);
+    const forecast = forecasts[item.event_id];
+    const baseRec =
+      item.recommendation && typeof item.recommendation === 'object'
+        ? item.recommendation
+        : item;
+    const rec = {
+      ...(forecast?.rec || {}),
+      ...baseRec,
+      prediction_id: item.prediction_id ?? baseRec?.prediction_id ?? forecast?.rec?.prediction_id,
+      model_version: item.model_version ?? baseRec?.model_version ?? forecast?.rec?.model_version,
+      selection: item.selection ?? baseRec?.selection,
+      market_line: item.bet_line ?? baseRec?.market_line ?? baseRec?.bet_line,
+      price: item.bet_price ?? baseRec?.price ?? baseRec?.bet_price,
+      book: item.book ?? baseRec?.book,
+      bet_type: item.market_type ?? baseRec?.bet_type ?? baseRec?.market_type,
+      locked: false,
+    };
+    provisionalList.push({
+      id: item.event_id,
+      game:
+        games.find(game => game.id === item.event_id) ||
+        {
+          ...item,
+          id: item.event_id,
+          sport: 'NCAAM',
+          start_time: item.start_time || forecast?.event?.start_time || null,
+        },
+      rec,
+      conf: getConfidenceMeta(rec),
+      locked: false,
+      lockedRank: null,
+      lockedAt: null,
+      analyzedAt: item.computed_at || forecast?.analyzedAt || null,
+      context: forecast?.context || null,
+      liveQuote: forecast?.liveQuote || null,
+    });
+  }
+
+  return [...lockedList, ...provisionalList];
 }

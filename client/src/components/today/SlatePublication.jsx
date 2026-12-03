@@ -53,7 +53,9 @@ export default function SlatePublication({ day, initialData, onUpdate }) {
   const hasLockedPicks = (slate?.picks?.length || 0) > 0;
   const labels = {
     rolling: hasLockedPicks
-      ? `${slate.picks.length} pick${slate.picks.length === 1 ? '' : 's'} locked · Still checking later games`
+      ? hasProvisional
+        ? `${slate.picks.length} locked · ${slate.provisional.length} ready to lock`
+        : `${slate.picks.length} pick${slate.picks.length === 1 ? '' : 's'} locked · Still checking later games`
       : hasProvisional
         ? `${slate.provisional.length} pick${slate.provisional.length === 1 ? '' : 's'} ready · Locking soon`
         : "No picks yet · Checking live odds until 30 min before tip",

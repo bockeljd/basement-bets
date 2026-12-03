@@ -807,3 +807,64 @@ it('shows a live score delay until the Maryland feed supplies both scores', () =
   const live = getLiveGameStatus({ ...game, home_score: 58, away_score: 47, clock: '13:14', period: 2 }, pick);
   expect(live.trendLabel).toBe('Trending to Lose');
 });
+
+it('includes ready provisional picks with locked=false and lets locked tickets win on duplicate events', () => {
+  const lockedTicket = {
+    event_id: 'evt_locked',
+    prediction_id: 'pred_locked',
+    rank: 1,
+    selection: 'Duke -4.5',
+    market_type: 'SPREAD',
+    bet_line: -4.5,
+    bet_price: -110,
+    book: 'DraftKings',
+    locked_at: '2026-12-03T18:00:00Z',
+  };
+  const provisionalItems = [
+    {
+      event_id: 'evt_locked',
+      prediction_id: 'pred_dup',
+      selection: 'Duke -5.5',
+      market_type: 'SPREAD',
+      bet_line: -5.5,
+      bet_price: -115,
+      book: 'FanDuel',
+    },
+    {
+      event_id: 'evt_ready',
+      prediction_id: 'pred_ready',
+      selection: 'UC Davis +5.5',
+      market_type: 'SPREAD',
+      bet_line: 5.5,
+      bet_price: -110,
+      book: 'FanDuel',
+      computed_at: '2026-12-03T17:22:00Z',
+    },
+  ];
+  const forecasts = {
+    evt_ready: {
+      rec: { bet_type: 'SPREAD', selection: 'UC Davis +5.5', market_line: 5.5, price: -110, ev: 0.029 },
+      context: { fair_spread_home: -3.5 },
+      liveQuote: { book: 'FanDuel', line: 5.5, price: -110, status: 'SAME' },
+    },
+  };
+  const plays = officialSlatePlays([lockedTicket], [], forecasts, provisionalItems);
+  expect(plays).toHaveLength(2);
+  expect(plays[0]).toMatchObject({ id: 'evt_locked', locked: true, lockedRank: 1 });
+  expect(plays[0].rec).toMatchObject({ locked: true, selection: 'Duke -4.5', market_line: -4.5 });
+  expect(plays[1]).toMatchObject({
+    id: 'evt_ready',
+    locked: false,
+    lockedRank: null,
+    lockedAt: null,
+    context: { fair_spread_home: -3.5 },
+  });
+  expect(plays[1].rec).toMatchObject({
+    locked: false,
+    selection: 'UC Davis +5.5',
+    market_line: 5.5,
+    price: -110,
+    book: 'FanDuel',
+    bet_type: 'SPREAD',
+  });
+});

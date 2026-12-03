@@ -890,7 +890,12 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
 
   const top6SlatePlays = useMemo(
     () => leagueFilter === 'NCAAM'
-      ? officialSlatePlays(publicationStatus?.day === selectedDate ? publicationStatus.picks : [], edges, rowTopPicks)
+      ? officialSlatePlays(
+          publicationStatus?.day === selectedDate ? publicationStatus.picks : [],
+          edges,
+          rowTopPicks,
+          publicationStatus?.day === selectedDate ? publicationStatus.provisional : []
+        )
       : actionablePlays.filter(({ rec }) => !hasTop6RiskFlag(rec)).slice(0, 6),
     [leagueFilter, publicationStatus, selectedDate, edges, rowTopPicks, actionablePlays]
   );
@@ -988,7 +993,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     (!healthSummary.feedsHealthy || (leagueFilter === 'NCAAM' && !healthSummary.kenpomOk));
 
   const picksReady = leagueFilter === 'NCAAM' && pickViewMode === 'top6'
-    ? publicationStatus?.day === selectedDate && Array.isArray(publicationStatus.picks)
+    ? publicationStatus?.day === selectedDate && (Array.isArray(publicationStatus.picks) || Array.isArray(publicationStatus.provisional))
     : boardReady && !loading;
   const tabs = useMemo(() => {
     const base = [
@@ -1511,6 +1516,15 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                     className="inline-flex px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer"
                   >
                     Show All Bets
+                  </button>
+                )}
+                {scopedTopPlays.length === 0 && actionablePlays.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPickViewMode('all')}
+                    className="inline-flex px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Show All {actionablePlays.length} Bets
                   </button>
                 )}
                 {actionablePlays.length === 0 && leagueFilter === 'NCAAM' && (
