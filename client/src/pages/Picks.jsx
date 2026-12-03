@@ -496,10 +496,9 @@ export default function Picks({ onAddBet }) {
     );
   }
 
-  const updateLabel = `Since ${shortDate(updateStartDay)}`;
   const timeframeTabs = [
     { id: 'season', label: 'Full Season' },
-    { id: 'update', label: updateLabel },
+    { id: 'update', label: 'Since Last Update' },
     { id: '7d', label: 'Last 7 Days' },
   ];
 
