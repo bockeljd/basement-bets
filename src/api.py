@@ -2854,6 +2854,8 @@ _LIVE_SCOREBOARD_CACHE: dict[str, tuple[float, list[dict]]] = {}
 
 
 def _norm_live_team_key(name: Optional[str]) -> str:
+    from src.utils.ncaam_slate import normalize_ncaam_team_key
+
     if not name:
         return ""
     s = str(name).strip()
@@ -2879,7 +2881,7 @@ def _norm_live_team_key(name: Optional[str]) -> str:
     ]
     for a, b in replacements:
         s = s.replace(a, b)
-    return "".join(ch for ch in s.lower() if ch.isalnum())
+    return normalize_ncaam_team_key(s)
 
 
 def _fetch_espn_live_scoreboard_date(yyyymmdd: str) -> list[dict]:
@@ -3247,25 +3249,25 @@ def _enrich_ncaam_board_with_live_scores(items: list[dict], start_date, end_date
         return
 
     total_days = max(1, (end_date - start_date).days + 1)
-    live_games: list[dict] = []
+    live_games: list[tuple[str, dict]] = []
     for offset in range(min(total_days, 3)):
         d = start_date + timedelta(days=offset)
         if not has_unknown_start_time and (d > today_et + timedelta(days=1) or d not in active_dates):
             continue
-        live_games.extend(_fetch_espn_live_scoreboard_date(d.strftime("%Y%m%d")))
+        live_games.extend((d.isoformat(), game) for game in _fetch_espn_live_scoreboard_date(d.strftime("%Y%m%d")))
 
     if not live_games:
         return
 
     by_espn_id: dict[str, dict] = {}
-    by_pair: dict[tuple[str, str], dict] = {}
-    for g in live_games:
+    by_pair: dict[tuple[str, str, str], list[dict]] = {}
+    for day, g in live_games:
         eid = g.get("espn_id")
         if eid:
             by_espn_id[eid] = g
         for hk in g.get("home_variants") or ():
             for ak in g.get("away_variants") or ():
-                by_pair[(hk, ak)] = g
+                by_pair.setdefault((day, hk, ak), []).append(g)
 
     for item in items:
         matched = None
@@ -3276,11 +3278,12 @@ def _enrich_ncaam_board_with_live_scores(items: list[dict], start_date, end_date
         if not matched:
             hk = _norm_live_team_key(item.get("home_team"))
             ak = _norm_live_team_key(item.get("away_team"))
-            matched = by_pair.get((hk, ak))
-            if not matched:
-                matched = by_pair.get((ak, hk))
-                if matched:
-                    swapped = True
+            day = str(item.get("day_et") or (start_date if start_date == end_date else ""))
+            direct = by_pair.get((day, hk, ak), [])
+            reverse = by_pair.get((day, ak, hk), [])
+            if len(direct) + len(reverse) == 1:
+                swapped = bool(reverse)
+                matched = (direct or reverse)[0]
 
         if not matched:
             continue
@@ -3468,7 +3471,7 @@ def _build_board_data(league: str, date: Optional[str] = None, days: int = 1, li
     ORDER BY e.start_time ASC
     """
 
-    cache_key = f"board:{league}:{start_date}:{end_date}"
+    cache_key = f"board:{league}:{start_date}:{end_date}:{int(live)}"
 
     def _build():
         with get_db_connection() as conn:

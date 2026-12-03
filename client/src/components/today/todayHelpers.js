@@ -1160,7 +1160,7 @@ const resolveLiveFlags = (game) => {
       /\bHALFTIME\b/i.test(statusDetail) ||
       /^HALF$/i.test(statusDetail));
   const isLive =
-    !isFinal && (rawStatus === 'IN_PROGRESS' || rawStatus === 'LIVE' || isHalftime);
+    !isFinal && (/^IN[ _-]?PROGRESS$/.test(rawStatus) || rawStatus === 'LIVE' || isHalftime);
   return { rawStatus, statusDetail, isFinal, isHalftime, isLive };
 };
 
@@ -1823,6 +1823,11 @@ export const getLiveGameStatus = (game, rec = null, context = null) => {
       coverText = parts.join(' · ');
       trendLabel = 'Final Result';
     }
+  }
+
+  if (isLive && !hasScore) {
+    trendLabel = 'Waiting for live score';
+    coverText = trendLabel;
   }
 
   return {

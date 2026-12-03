@@ -796,3 +796,14 @@ it('uses the published ticket when a forecast for the same game has changed', ()
   expect(plays[0].rec.ev).toBeUndefined();
   expect(officialSlatePlays([], [], forecasts)).toEqual([]);
 });
+
+
+it('shows a live score delay until the Maryland feed supplies both scores', () => {
+  const game = { sport: 'NCAAM', status: 'inprogress', home_team: 'Maryland Terrapins', away_team: 'American Eagles' };
+  const pick = { bet_type: 'TOTAL', selection: 'UNDER 144.5', market_line: 144.5 };
+  expect(getLiveGameStatus(game, pick)).toMatchObject({
+    isLive: true, trendLabel: 'Waiting for live score', liveWinProb: null,
+  });
+  const live = getLiveGameStatus({ ...game, home_score: 58, away_score: 47, clock: '13:14', period: 2 }, pick);
+  expect(live.trendLabel).toBe('Trending to Lose');
+});

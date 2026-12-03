@@ -226,3 +226,10 @@ def test_top_picks_and_board_sql_single_base_events_cte():
         assert sql.count("FROM events e") == 1
         assert sql.count("END AS src_rank") == 1
 
+
+
+def test_live_board_matches_american_eagles_to_espn():
+    from src.api import _norm_live_team_key
+
+    assert _norm_live_team_key("American Eagles") == _norm_live_team_key("American University Eagles")
+    assert _norm_live_team_key("Maryland Terrapins") != _norm_live_team_key("Loyola Maryland Greyhounds")
