@@ -12,8 +12,6 @@ import {
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react';
-import ModelVisualComparison from './ModelVisualComparison';
-import { impliedBreakEvenPctFromAmericanOdds } from '../../utils/odds';
 import {
   fmtTimeEt,
   fmtOdds,
@@ -24,7 +22,6 @@ import {
   normalizeMovementTag,
   dedupeMovementTags,
   getProjectedScore,
-  buildVisualModelData,
   getLiveGameStatus,
   getModelSignalData,
   getRecommendedBetSize,
@@ -94,7 +91,6 @@ const TodayPlayCard = ({
   const isSmartRisk = conf.tier === 'SMART_RISK';
   const fromBookPrices = ['top_down_spread_edge', 'top_down_total_edge'].some(tag => rec?.movement_tags?.includes(tag));
   const winProb = fromBookPrices ? rec.win_prob : rec?.calibrated_win_prob ?? rec?.win_prob;
-  const breakEven = impliedBreakEvenPctFromAmericanOdds(rec?.price);
   const sizeInfo = getRecommendedBetSize(rec, bankroll);
   const sizeSummary = sizeInfo ? sizeInfo.summary : conf.tier === 'HIGH' ? '1.5u' : '1u';
   const movTags = dedupeMovementTags(rec?.movement_tags, { isSmartRisk, maxTags: 1 });
@@ -102,10 +98,11 @@ const TodayPlayCard = ({
 
   const analysisLike = context ? { context } : null;
   const projectedScore = getProjectedScore(game, analysisLike, rec);
-  const visualData = buildVisualModelData(rec, game, analysisLike);
   const liveInfo = getLiveGameStatus(game, rec, context);
   const modelSignals = getModelSignalData(rec, context, null, game);
-  const cardSignals = modelSignals.pills.slice(0, movTags.length > 0 ? 1 : 2);
+  const cardSignals = modelSignals.pills
+    .filter((pill) => pill.id !== 'consensus' && pill.id !== 'weight')
+    .slice(0, movTags.length > 0 ? 1 : 2);
   const bookName = rec?.book || 'Consensus';
   const isBetWon = liveInfo.trendVerdict === 'WON';
   const isBetLost = liveInfo.trendVerdict === 'LOST';
@@ -144,12 +141,6 @@ const TodayPlayCard = ({
       : rec?.fair_line !== null && rec?.fair_line !== undefined
         ? `${isSpreadType ? fmtSigned(rec.fair_line, 1) : Number(rec.fair_line).toFixed(1)}`
         : '—';
-
-  const sourceCount = visualData?.sources?.length || 0;
-  const summaryMetaParts = [
-    sourceCount > 0 ? `${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}` : null,
-  ].filter(Boolean);
-  const hasBreakdown = Boolean(visualData || timing?.reason || analyzedAt);
 
   return (
     <article
@@ -251,19 +242,9 @@ const TodayPlayCard = ({
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
             <span className="font-semibold text-slate-200">{bookName}</span>
-            {game?.start_time && <time dateTime={game.start_time}>· Tip {fmtTimeEt(game.start_time)} ET</time>}
+            {game?.start_time && <time dateTime={game.start_time}>· {fmtTimeEt(game.start_time)} ET</time>}
             <span aria-hidden="true">·</span>
             <span className="font-mono font-semibold text-indigo-300">Bet {sizeSummary}</span>
-            <span aria-hidden="true">·</span>
-            <span
-              className="inline-flex items-center gap-1 text-slate-300 font-medium"
-              title={`How much we trust this pick${conf.score !== null ? ` (${conf.score} out of 100)` : ''}. Based on edge size, how many models agree, and risk. It is not the chance of winning.`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${conf.dotCls}`} aria-hidden="true" />
-              <span>
-                {conf.tier === 'SMART_RISK' ? conf.label : `${conf.label} confidence`}
-              </span>
-            </span>
             {!isLocked && !liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && (
               <>
                 <span aria-hidden="true">·</span>
@@ -402,32 +383,31 @@ const TodayPlayCard = ({
         <div className="today-play-metrics border-y border-slate-800/80 py-2.5">
           <div className="today-play-metric min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              {isMoneyline ? 'Fair Prob' : 'Projected line'}
+              {isMoneyline ? 'Win chance' : 'Our line'}
             </div>
             <div className="mt-0.5 text-sm font-mono font-bold text-sky-300 leading-snug">
               {fairDisplay}
             </div>
             <div className="text-[11px] text-emerald-400/90 leading-snug">
-              {!isMoneyline && rec?.edge_points != null && `${fmtSigned(rec.edge_points, 1)} pts vs book`}
+              {!isMoneyline && rec?.edge_points != null && `${fmtSigned(rec.edge_points, 1)} pts better`}
             </div>
           </div>
 
           <div className="today-play-metric min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              {fromBookPrices ? 'Market-implied chance' : isSpreadType ? 'Cover chance' : 'Win chance'}
+              Win chance
             </div>
             <div className="mt-0.5 text-sm font-mono font-bold text-emerald-300 leading-snug">
               {winProb != null ? fmtPct(winProb, 1) : '—'}
             </div>
             <div className="text-[11px] text-slate-400 leading-snug">
-              {evDecimal !== null && `${fmtSigned(evDecimal * 100, 1)}% EV`}
-              {breakEven != null && ` · Break-even ${breakEven.toFixed(1)}%`}
+              {evDecimal !== null && `${fmtSigned(evDecimal * 100, 1)}% edge`}
             </div>
           </div>
 
           <div className="today-play-metric min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Proj. Score
+              Projected score
             </div>
             <div className="mt-0.5 text-sm font-mono font-bold text-slate-100 leading-snug">
               {projectedScore ? projectedScore.shortText : '—'}
@@ -470,57 +450,6 @@ const TodayPlayCard = ({
               </span>
             )}
           </div>
-        )}
-
-        {/* On-Demand Disclosure for Model Breakdown & Metadata */}
-        {hasBreakdown && (
-          <details className="today-card-details text-xs text-slate-400">
-            <summary className="text-[11px] font-semibold text-slate-300 hover:text-white transition-colors py-1">
-              <span>Why this pick</span>
-              {summaryMetaParts.length > 0 && (
-                <span className="ml-auto font-normal text-slate-500">{summaryMetaParts.join(' · ')}</span>
-              )}
-            </summary>
-
-            <div className="today-card-details-body pt-2.5 space-y-3 border-t border-slate-800/70 mt-1">
-              {timing?.reason && timingUi && (
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
-                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-bold ${timingUi.badgeCls}`}>
-                    <timingUi.Icon size={11} aria-hidden="true" />
-                    <span>{timing.label}</span>
-                  </span>
-                  <span className="leading-snug">{timing.reason}</span>
-                </div>
-              )}
-
-              {visualData && (
-                <ModelVisualComparison
-                  visualData={visualData}
-                  projectedScore={projectedScore}
-                  compact
-                  embedded
-                />
-              )}
-
-              <div className="text-[11px] text-slate-400 leading-snug space-y-0.5">
-                <p>
-                  {isLocked && effLockedAt ? (
-                    <>Locked {fmtTimeEt(effLockedAt)} ET</>
-                  ) : analyzedAt && (
-                    <>
-                      Updated {fmtTimeEt(analyzedAt)} ET
-                      {game?.start_time && (
-                        <> · Locks {fmtTimeEt(new Date(new Date(game.start_time).getTime() - 1800000))} ET</>
-                      )}
-                    </>
-                  )}
-                </p>
-                {rec?.signals?.referees?.officials?.length > 0 && (
-                  <p>Referees: {rec.signals.referees.officials.join(', ')}</p>
-                )}
-              </div>
-            </div>
-          </details>
         )}
       </div>
 

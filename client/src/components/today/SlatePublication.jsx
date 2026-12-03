@@ -54,17 +54,17 @@ export default function SlatePublication({ day, initialData, onUpdate }) {
   const labels = {
     rolling: hasLockedPicks
       ? hasProvisional
-        ? `${slate.picks.length} locked · ${slate.provisional.length} ready to lock`
-        : `${slate.picks.length} pick${slate.picks.length === 1 ? '' : 's'} locked · Still checking later games`
+        ? `${slate.picks.length} locked · ${slate.provisional.length} ready`
+        : `${slate.picks.length} ${slate.picks.length === 1 ? 'pick' : 'picks'} locked`
       : hasProvisional
-        ? `${slate.provisional.length} pick${slate.provisional.length === 1 ? '' : 's'} ready · Locking soon`
-        : "No picks yet · Checking live odds until 30 min before tip",
+        ? `${slate.provisional.length} ${slate.provisional.length === 1 ? 'pick' : 'picks'} ready`
+        : 'No picks yet',
     locked: `Locked at ${time}`,
-    stale_odds: "Refreshing odds before locking picks",
-    no_eligible_picks: `All games checked${time ? ` (${time})` : ''} · No bets today`,
-    unpublished: day < getTodayEtStr() ? 'No picks recorded for this day' : 'Waiting for today’s first check',
+    stale_odds: 'Updating odds',
+    no_eligible_picks: 'No picks today',
+    unpublished: day < getTodayEtStr() ? 'No picks recorded' : 'Waiting for odds',
     locking: 'Locking picks',
-    unconfirmed: 'Status not confirmed yet',
+    unconfirmed: 'Status unavailable',
     unavailable: 'Status unavailable',
   };
   const isStale = Boolean(slate?.evaluation?.is_odds_feed_stale);
@@ -72,6 +72,29 @@ export default function SlatePublication({ day, initialData, onUpdate }) {
     Number(slate?.evaluation?.actionable_games || 0) + Number(slate?.evaluation?.true_no_bet_games || 0);
   const unlinedGames = Number(slate?.evaluation?.unlined_games ?? slate?.evaluation?.stale_or_missing_odds_games ?? 0);
   const staleGames = Number(slate?.evaluation?.stale_odds_games || 0);
+  const totalGamesChecked = linedEvaluated + unlinedGames + staleGames;
+  const isToday = day === getTodayEtStr();
+
+  const contextNote =
+    slate?.status === 'rolling' && !hasLockedPicks && !hasProvisional
+      ? 'Checking DraftKings & FanDuel until 30 min before tip'
+      : slate?.status === 'rolling' && hasProvisional
+        ? 'Locks before tipoff · DraftKings & FanDuel'
+        : isToday
+          ? 'DraftKings & FanDuel'
+          : null;
+
+  const secondaryParts = [
+    contextNote,
+    slate?.evaluation && totalGamesChecked > 0
+      ? `${linedEvaluated} of ${totalGamesChecked} games checked`
+      : null,
+    slate?.evaluation?.latest_computed_at
+      ? `Updated ${fmtTimeEt(slate.evaluation.latest_computed_at)} ET`
+      : null,
+    isStale ? 'Waiting for fresh odds' : null,
+  ].filter(Boolean);
+
   return (
     <div
       className={`min-w-0 break-words rounded-xl border p-3 text-sm text-slate-200 ${
@@ -80,27 +103,13 @@ export default function SlatePublication({ day, initialData, onUpdate }) {
       aria-live="polite"
     >
       <strong>{labels[slate?.status] || 'Checking today’s games'}</strong>
-      {slate?.model_version && ` · Model v${slate.model_version.split('-')[0]}`}
-      {slate?.day === getTodayEtStr() && ' · DraftKings & FanDuel'}
-      {slate?.evaluation && (
+      {secondaryParts.length > 0 && (
         <p className="mt-1 text-xs text-slate-400">
-          {`${linedEvaluated} games evaluated`}
-          {unlinedGames > 0 && ` · ${unlinedGames} no line yet`}
-          {staleGames > 0 && (
-            <span className="text-amber-300 font-semibold">
-              { ` · ${staleGames} stale at check` }
-            </span>
-          )}
-          {isStale && <span> · Waiting for fresh odds</span>}
-          {slate.evaluation.latest_computed_at && ` · Updated ${fmtTimeEt(slate.evaluation.latest_computed_at)} ET`}
-          {slate.evaluation.latest_odds_at && ` · Odds ${fmtTimeEt(slate.evaluation.latest_odds_at)} ET`}
+          {secondaryParts.join(' · ')}
         </p>
       )}
       {Object.entries(slate?.stale_holds || {}).map(([event, reason]) => (
-        <p key={event} className="text-amber-300 text-xs mt-1">Held at last publication · {reason}</p>
-      ))}
-      {Object.entries(slate?.passes || {}).map(([event, reason]) => (
-        <p key={event} className="text-xs text-slate-400 mt-1">Skipped · {reason}</p>
+        <p key={event} className="text-amber-300 text-xs mt-1">Waiting to lock · {reason}</p>
       ))}
     </div>
   );

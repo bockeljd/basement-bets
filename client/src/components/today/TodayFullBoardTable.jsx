@@ -240,7 +240,7 @@ const TodayFullBoardTable = ({
               </th>
               <th scope="col" className="py-2.5 px-2">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Sportsbook vs. Our Line
+                  Book vs. Our Line
                 </span>
               </th>
               <th
@@ -255,7 +255,7 @@ const TodayFullBoardTable = ({
                 className="py-2.5 px-2 text-right w-20"
                 aria-sort={sortConfig.key === 'conf' ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
-                <SortHeaderButton label="Value / Conf." column="conf" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                <SortHeaderButton label="Edge" column="conf" sortConfig={sortConfig} onSort={handleSort} align="right" />
               </th>
               <th scope="col" className="py-2.5 pl-1.5 pr-3 text-right w-28">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Action</span>
@@ -406,7 +406,7 @@ const TodayFullBoardTable = ({
                             </span>
                           ) : projScore ? (
                             <span className="text-[10px] text-sky-300/90 truncate">
-                              Proj Score: {projScore.text}
+                              Projected: {projScore.text}
                             </span>
                           ) : null}
                         </div>
@@ -451,7 +451,7 @@ const TodayFullBoardTable = ({
                             </span>
                             {(rec.is_smart_risk || String(rec.risk_tier || '').toUpperCase() === 'SMART_RISK') && (
                               <span className="shrink-0 px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-400/35 text-indigo-200 text-[10px] font-bold uppercase">
-                                Smart Risk
+                                Higher risk
                               </span>
                             )}
                             <span className="font-bold text-white truncate">
@@ -550,7 +550,7 @@ const TodayFullBoardTable = ({
                             </div>
                           )}
                           <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${conf.badgeCls}`}>
-                            {conf.tier}
+                            {conf.label}
                           </span>
                           {sizeInfo && (
                             <span className="text-[10px] font-mono font-semibold text-indigo-200" title={sizeInfo.tierLabel}>
