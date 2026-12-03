@@ -112,7 +112,7 @@ def test_source_audit_rank_6_enforcement():
 def test_performance_uses_current_published_tickets_for_main_results():
     content = read_file('client/src/pages/Picks.jsx')
     assert 'build.data.ncaam_model_version' in content
-    assert 'r.model_version === version' in content
+    assert 'matchesModelSeries(r.model_version, version)' in content
     assert "r.source_type === 'canonical_slate'" in content
     assert 'computeRecordStats(core)' in content
     assert 'ledger(resultsFirst)' in content

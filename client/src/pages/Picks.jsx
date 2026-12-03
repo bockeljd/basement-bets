@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import api from '../api/axios';
 import { computeRecordStats, computeRowProfitUnits, formatLineAndOdds, formatMarketLabel, formatMatchup,
-  formatPickLabel, getEffectivePrice, getPerformanceDay, getRawOutcome, normalizeOutcome, performanceGroup, toEtDay } from '../utils/modelPerformance';
+  formatPickLabel, getEffectivePrice, getModelSeries, getPerformanceDay, getRawOutcome, matchesModelSeries,
+  normalizeOutcome, performanceGroup, toEtDay } from '../utils/modelPerformance';
 import { getCurrentNcaamSeasonShort } from '../utils/ncaamSeason';
 import { computeParlayAnalytics } from '../utils/parlayPerformance';
 
@@ -174,12 +175,14 @@ export default function Picks({ onAddBet }) {
     setExtrasError(false);
     setExtras(null);
     api.get('/api/ncaam/spread-disagreements').then(({data}) => {
-      if (active) setExtras((data.lean_performance || []).filter(r => r.version === version && r.model === 'season_blend'));
+      if (active) setExtras((data.lean_performance || []).filter(r => matchesModelSeries(r.version, version) && r.model === 'season_blend'));
     }).catch(() => { if (active) setExtrasError(true); });
     return () => { active = false; };
   }, [extrasOpen, updated, season, version]);
 
-  const picks = useMemo(() => history.filter(r => version && r.model_version === version &&
+  const modelSeries = getModelSeries(version);
+  const exactVersion = version ? version.split('-')[0] : null;
+  const picks = useMemo(() => history.filter(r => version && matchesModelSeries(r.model_version, version) &&
     r.source_type === 'canonical_slate' && ['cached','full'].includes(r.source)), [history,version]);
   const core = picks.filter(r => performanceGroup(r) === 'core');
   const seasonCore = history.filter(r => performanceGroup(r) === 'core');
@@ -209,7 +212,7 @@ export default function Picks({ onAddBet }) {
   const seasonMain = computeRecordStats(seasonCore);
   const risk = history.filter(r => performanceGroup(r) === 'smart');
   const riskStats = computeRecordStats(risk);
-  const currentRiskStats = computeRecordStats(risk.filter(r => version && r.locked_model_version === version));
+  const currentRiskStats = computeRecordStats(risk.filter(r => version && matchesModelSeries(r.locked_model_version, version)));
   const allRecommended = history
     .filter(r => ['core', 'smart'].includes(performanceGroup(r)))
     .sort((a, b) => {
@@ -288,7 +291,7 @@ export default function Picks({ onAddBet }) {
 
   return <main className="space-y-5 pb-12">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1>Model Performance</h1><p className="text-sm text-slate-400">Men’s college basketball{version && ' · Current model '+version.split('-')[0]}</p></div>
+      <div><h1>Model Performance</h1><p className="text-sm text-slate-400">Men’s college basketball{modelSeries ? ` · Model ${modelSeries}${exactVersion && exactVersion !== modelSeries ? ` (v${exactVersion})` : ''}` : ''}</p></div>
       <div className="flex gap-2"><button className="btn-secondary" disabled={loading || isGrading} onClick={load}>Refresh</button>
         <button className="btn-secondary" disabled={loading || isGrading} onClick={gradeNow}>{isGrading ? 'Checking…' : 'Check scores'}</button></div>
     </header>
@@ -298,7 +301,7 @@ export default function Picks({ onAddBet }) {
       <section className="ui-card p-4" aria-labelledby="comparison-title">
         <h2 id="comparison-title" className="text-lg font-semibold">Results at $10 per bet</h2>
         <table className="w-full mt-3 text-left text-sm"><thead><tr>
-          <th>Pick group</th><th>Current model</th><th>Full season</th>
+          <th>Pick group</th><th>{modelSeries ? `Model ${modelSeries}` : 'Current model'}</th><th>Full season</th>
         </tr></thead><tbody>{[['Main picks', stats, seasonMain], ['Higher-risk picks', currentRiskStats, riskStats],
           ['Parlays', currentParlays, parlays]].map(([label, current, seasonRecord]) =>
           <tr key={label} className="border-t border-slate-800"><th scope="row" className="py-3 pr-2">{label}</th>
@@ -306,10 +309,11 @@ export default function Picks({ onAddBet }) {
               <strong className={moneyColor(r.profitUnits)}>{dollars(r.profitUnits)}</strong>
               <div className="text-xs text-slate-400">{r.settled} settled · {r.pending} pending</div>
             </> : parlayError ? 'Unavailable' : 'Loading…'}</td>)}</tr>)}</tbody></table>
+        <p className="mt-2 text-xs text-slate-400">{modelSeries ? `Includes all Model ${modelSeries} releases${exactVersion && exactVersion !== modelSeries ? ` (currently v${exactVersion})` : ''}. ` : ''}Today’s picks appear here once locked before tipoff.</p>
       </section>
       <section className="ui-card p-5 space-y-4" aria-labelledby="results-title">
-        <h2 id="results-title" className="text-xl font-semibold">{showingSeasonFallback ? 'Recommended main picks · full season' : 'Current model · main picks'}</h2>
-        <p className="text-xs text-slate-400">{showingSeasonFallback ? `Current model ${version?.split('-')[0]} has no published picks yet — showing all recommended main picks · ` : ''}Results checked {tipTime.format(updated)} ET</p>
+        <h2 id="results-title" className="text-xl font-semibold">{showingSeasonFallback ? 'Recommended main picks · full season' : (modelSeries ? `Model ${modelSeries} · main picks` : 'Current model · main picks')}</h2>
+        <p className="text-xs text-slate-400">{showingSeasonFallback ? `Model ${modelSeries || exactVersion} has no locked picks yet — showing all recommended main picks · ` : ''}Results checked {tipTime.format(updated)} ET</p>
         <div className="grid gap-5 grid-cols-2 sm:grid-cols-3">
           <div><p className="text-sm text-slate-400">Profit at $10 per pick</p><p className={'text-3xl font-bold '+moneyColor(activeStats.profitUnits)}>{dollars(activeStats.profitUnits)}</p></div>
           <div><p className="text-sm text-slate-400">Win rate</p><p className="text-3xl font-bold">{activeStats.decided ? activeStats.winRate.toFixed(1)+'%' : <span className="text-base">Awaiting a decision</span>}</p></div>
@@ -343,7 +347,7 @@ export default function Picks({ onAddBet }) {
       </section>}
       <section className="ui-card p-5 space-y-3" aria-labelledby="risk-title">
         <h2 id="risk-title" className="text-lg font-semibold">This season’s higher-risk picks</h2>
-        <h3 className="font-semibold">Current model {version?.split('-')[0]}</h3>
+        <h3 className="font-semibold">Model {modelSeries || exactVersion}</h3>
         <SeasonRecord stats={currentRiskStats} stake="pick"/>
         <h3 className="font-semibold">Full season · all versions</h3>
         <SeasonRecord stats={riskStats} stake="pick"/>
@@ -355,8 +359,8 @@ export default function Picks({ onAddBet }) {
         {parlayError && <p role="alert">Couldn’t refresh parlay history. Use Refresh to try again.</p>}
         {parlays ? <>
           {currentParlays && <div>
-            <h3 className="font-semibold">Current model {version.split('-')[0]}</h3>
-            <p className="text-sm text-slate-400">Both legs must come from this model.</p>
+            <h3 className="font-semibold">Model {modelSeries || exactVersion}</h3>
+            <p className="text-sm text-slate-400">Both legs must come from Model {modelSeries || exactVersion}.</p>
             <SeasonRecord stats={currentParlays} stake="ticket"/>
           </div>}
           <h3 className="font-semibold">Full season · all versions</h3>

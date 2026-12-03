@@ -3,9 +3,11 @@ import {
   computePerformanceDiagnostics,
   formatLineAndOdds,
   formatMarketLabel,
+  getModelSeries,
   getQualityRankScore,
   getNumericEdge,
   getSegmentStatusMeta,
+  matchesModelSeries,
   normalizeMarketType,
   performanceGroup,
 } from './modelPerformance';
@@ -115,5 +117,18 @@ describe('modelPerformance helpers', () => {
     expect(getSegmentStatusMeta(2, 50).key).toBe('small_sample');
     expect(getSegmentStatusMeta(10, -25).label).toBe('Leaking · Guarded');
     expect(getSegmentStatusMeta(10, 15).label).toBe('Outperforming');
+  });
+
+  it('groups model releases by major.minor series', () => {
+    expect(getModelSeries('3.0.4-dk-fd')).toBe('3.0');
+    expect(getModelSeries('3.0.5-dk-fd')).toBe('3.0');
+    expect(getModelSeries('v3.0.0-sharp-first')).toBe('3.0');
+    expect(getModelSeries(null)).toBeNull();
+
+    expect(matchesModelSeries('3.0.4-dk-fd', '3.0.5-dk-fd')).toBe(true);
+    expect(matchesModelSeries('3.0.0-sharp-first', '3.0.5-dk-fd')).toBe(true);
+    expect(matchesModelSeries('2.5.1-market-first', '3.0.5-dk-fd')).toBe(false);
+    expect(matchesModelSeries('3.1.0-dk-fd', '3.0.5-dk-fd')).toBe(false);
+    expect(matchesModelSeries(null, '3.0.5-dk-fd')).toBe(false);
   });
 });

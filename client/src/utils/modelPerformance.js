@@ -23,6 +23,20 @@ export const isGradedOutcome = (value) => {
 export const isWinOutcome = (value) => normalizeOutcome(value) === 'WON';
 export const isLossOutcome = (value) => normalizeOutcome(value) === 'LOST';
 
+export const getModelSeries = (version) => {
+  const raw = String(version || '').trim();
+  if (!raw) return null;
+  const match = raw.match(/^v?(\d+\.\d+)/i);
+  if (match) return match[1];
+  return raw.split('-')[0] || null;
+};
+
+export const matchesModelSeries = (rowVersion, currentVersion) => {
+  const target = getModelSeries(currentVersion);
+  const actual = getModelSeries(rowVersion);
+  return Boolean(target && actual && actual === target);
+};
+
 /**
  * Converts a timestamp or date string to a YYYY-MM-DD string in ET.
  */

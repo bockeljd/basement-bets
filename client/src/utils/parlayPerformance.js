@@ -2,6 +2,7 @@ import { impliedBreakEvenPctFromAmericanOdds } from './odds';
 export { impliedBreakEvenPctFromAmericanOdds };
 import {
   formatMarketLabel,
+  matchesModelSeries,
   normalizeMarketType,
   normalizeOutcome,
   toEtDay,
@@ -82,7 +83,7 @@ export const computeParlayAnalytics = (
   const items = rawItems.filter((item) => {
     if (!item) return false;
     if (modelVersion && !(item.legs?.length === 2 &&
-      item.legs.every(leg => leg?.model_version === modelVersion))) return false;
+      item.legs.every(leg => matchesModelSeries(leg?.model_version, modelVersion)))) return false;
     if (selectedSeason && selectedSeason !== 'ALL' && item.season && item.season !== selectedSeason) {
       return false;
     }
