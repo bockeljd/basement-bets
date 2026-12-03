@@ -2,6 +2,7 @@
 
 import os
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("REQUIRE_DATABASE", "0")
@@ -90,9 +91,13 @@ def test_publish_slate_locks_immediately_when_enabled(monkeypatch):
     now = datetime(2026, 11, 30, 14, 0, tzinfo=timezone.utc)
     tip = now + timedelta(hours=4)
 
-    def _run_with_mode(immediate_val: str):
-        monkeypatch.setenv("NCAAM_LOCK_IMMEDIATE", immediate_val)
+    def _run_with_mode(immediate_val: Optional[str] = None, tip_offset_hours: float = 4.0):
+        if immediate_val is None:
+            monkeypatch.delenv("NCAAM_LOCK_IMMEDIATE", raising=False)
+        else:
+            monkeypatch.setenv("NCAAM_LOCK_IMMEDIATE", immediate_val)
         exec_calls = []
+        run_tip = now + timedelta(hours=tip_offset_hours)
 
         def fake_exec(_conn, sql, params=None):
             sql_norm = " ".join(str(sql).split())
@@ -110,7 +115,7 @@ def test_publish_slate_locks_immediately_when_enabled(monkeypatch):
                         "rec_json": {"prediction_id": "pred-9001", "side": "away", "ev": 0.04, "market_line": 5.5},
                         "computed_at": now - timedelta(minutes=5),
                         "model_version": NCAAMMarketFirstModelV2.VERSION,
-                        "start_time": tip,
+                        "start_time": run_tip,
                         "home_team": "Home Team",
                         "away_team": "Away Dog",
                         "id": "pred-9001",
@@ -152,6 +157,10 @@ def test_publish_slate_locks_immediately_when_enabled(monkeypatch):
 
     inserts_deferred = _run_with_mode("0")
     assert len(inserts_deferred) == 0
+
+    # Default mode (NCAAM_LOCK_IMMEDIATE unset -> 0): defers 4h+ overnight, locks inside 3.5h pre-tip window
+    assert len(_run_with_mode(None, tip_offset_hours=4.0)) == 0
+    assert len(_run_with_mode(None, tip_offset_hours=2.5)) == 1
 
 
 def test_upsert_pick_refreshes_forecast_until_deadline():

@@ -45,7 +45,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
     - Structured narratives.
     """
     
-    VERSION = "3.0.4-dk-fd"
+    VERSION = "3.0.5-dk-fd"
     
     # Optimized Model Weights (2026-02-01 Sniper Plan)
     # Target: 75% Market / 25% Torvik+KenPom
@@ -1673,6 +1673,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
         
         base_sigma_spread = 10.5
         base_sigma_total = 15.0  # Restored D1 total scoring sigma to curb marginal O/U false positives
+        td_sigma_spread = round(base_sigma_spread * tempo_factor, 2)
 
         early_season_sigma_mult = 1.05 if game_month == 11 else (1.02 if game_month == 12 else 1.0)
         if min_rec_games is not None and min_rec_games < 5:
@@ -2005,6 +2006,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "agree_count_total": agree_count_total,
                 "mean_sp_gap": mean_sp_gap,
                 "mean_tot_gap": mean_tot_gap,
+                "td_sigma_spread": td_sigma_spread,
             },
         )
 
@@ -2369,7 +2371,19 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "is_smart_risk": is_smart_risk,
                 "risk_tier": risk_tier,
             }
-            top6_eligible = not has_top6_risk_flag(quality_input)
+            sharp_support_tags = {
+                "sharp_backing",
+                "rlm_confirmed",
+                "sharp_price_edge",
+                "lagging_book_edge",
+                "top_down_spread_edge",
+                "top_down_total_edge",
+            }
+            rec_tags_lower = {str(t or "").strip().lower() for t in (r.get('movement_tags') or [])}
+            has_sharp_support = bool(r.get('top_down_edge')) or bool(rec_tags_lower & sharp_support_tags)
+            top6_eligible = (not has_top6_risk_flag(quality_input)) and (
+                risk_tier != 'SMART_RISK' or has_sharp_support
+            )
             quality_score = compute_top6_quality_score(quality_input)
             r['top6_eligible'] = top6_eligible
             r['quality_score'] = quality_score
@@ -3405,9 +3419,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
         min_n = self.PUBLISH_MIN_N_TORVIK_OK if torvik_ok else self.PUBLISH_MIN_N_TORVIK_MISSING
         tags = [str(t or "").strip().lower() for t in (rec.get("movement_tags") or [])]
         sharp_edge_pts = rec.get("sharp_edge_pts")
+        sharp_price_min_pts = 1.5 if market == "TOTAL" else 0.5
         has_sharp_price = False
         try:
-            has_sharp_price = (sharp_edge_pts is not None and float(sharp_edge_pts) >= 0.5)
+            has_sharp_price = (sharp_edge_pts is not None and float(sharp_edge_pts) >= sharp_price_min_pts)
         except Exception:
             has_sharp_price = False
         has_sharp = (
@@ -3551,6 +3566,17 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     min_ev += float(ms_bumps[ms_key])
         except Exception:
             pass
+
+        # Prevent early-season + adaptive penalties from stacking above 4.5% on non-blowout consensus spreads
+        if (
+            market == "SPREAD"
+            and market_line_home is not None
+            and abs(float(market_line_home)) < 14.0
+            and not (side_lower == "away" and float(market_line_home) > 0.0)
+            and agree_sp is not None
+            and int(agree_sp) >= 2
+        ):
+            min_ev = min(min_ev, 0.045)
 
         rec["ev_cutoff"] = min_ev
         rec["gate_ev"] = ev
@@ -4142,7 +4168,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     snap.get('_sharp_total') if isinstance(snap, dict) else None,
                 )
                 if sharp_edge_pts is not None:
-                    if sharp_edge_pts >= 0.5:
+                    sp_edge_thresh = 1.5 if str(market or "").upper() == "TOTAL" else 0.5
+                    if sharp_edge_pts >= sp_edge_thresh:
                         reasons.append("sharp_price_edge")
                     elif sharp_edge_pts <= -0.5:
                         score += 1
@@ -4357,11 +4384,12 @@ class NCAAMMarketFirstModelV2(BaseModel):
                         sharp_ref = {'line': sharp_side_line, 'fair_prob': 0.5}
                 mkt_ref = slot.get('market') or {'line': float(target_side_line), 'fair_prob': 0.5}
 
+                td_sig_s = float((model_ctx or {}).get("td_sigma_spread") or sig_s or 11.0)
                 sharp_res = (
-                    eval_price_discrepancy('SPREAD', side_up, q_line, q_price, sharp_ref.get('line'), sharp_ref.get('fair_prob'), sigma_spread=float(sig_s or 11.2), full_precision=True)
+                    eval_price_discrepancy('SPREAD', side_up, q_line, q_price, sharp_ref.get('line'), sharp_ref.get('fair_prob'), sigma_spread=td_sig_s, full_precision=True)
                     if sharp_ref else None
                 )
-                mkt_res = eval_price_discrepancy('SPREAD', side_up, q_line, q_price, mkt_ref.get('line'), mkt_ref.get('fair_prob'), sigma_spread=float(sig_s or 11.2), full_precision=True)
+                mkt_res = eval_price_discrepancy('SPREAD', side_up, q_line, q_price, mkt_ref.get('line'), mkt_ref.get('fair_prob'), sigma_spread=td_sig_s, full_precision=True)
 
                 s_ev = (sharp_res or {}).get('ev_per_unit')
                 s_le = (sharp_res or {}).get('line_edge_pts')
@@ -4371,14 +4399,14 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 m_p = (mkt_res or {}).get('fair_win_prob')
 
                 line_qual = (q_price >= -120) and ((s_le is not None and s_le >= 1.0) or (m_le is not None and m_le >= 1.0))
-                ev_qual = (s_ev is not None and s_ev >= 0.03)
+                ev_qual = (s_ev is not None and s_ev >= self.PUBLISH_MIN_EV)
                 if abs(float(market_line_s)) >= 15.0:
                     if not line_qual:
                         return None
                 elif not (line_qual or ev_qual):
                     return None
 
-                if sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= 0.03)):
+                if sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= self.PUBLISH_MIN_EV)):
                     td_prob = float(s_p)
                 else:
                     td_prob = float(m_p)
@@ -4735,9 +4763,9 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 q_price = int(q['price'])
                 if q_price < -125:
                     return None
-                # Model non-veto: do not buy a total more than 2.5 pts past our fair total.
+                # Model non-veto: ratings model must not lean the opposite side of the total.
                 model_cushion = (float(fair_total) - q_line) if side_low == 'over' else (q_line - float(fair_total))
-                if model_cushion < -2.5:
+                if model_cushion < 0.0:
                     return None
 
                 side_up = side_low.upper()
@@ -4748,6 +4776,11 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     if sharp_tot_line is not None:
                         sharp_ref = {'line': sharp_tot_line, 'fair_prob': 0.5}
                 if sharp_ref is None:
+                    return None
+                sharp_books = [str(b or "").strip().lower() for b in ((sharp_ref or {}).get("books") or [])]
+                if not sharp_books and snap.get("_sharp_total_book"):
+                    sharp_books = [str(snap.get("_sharp_total_book") or "").strip().lower()]
+                if not any(("pinnacle" in b or "circa" in b) for b in sharp_books):
                     return None
 
                 sharp_res = eval_price_discrepancy(
@@ -5336,7 +5369,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             try:
                 cand_sharp_edge = _safe_float(top_cand.get('sharp_edge_pts'))
                 if cand_sharp_edge is not None:
-                    if cand_sharp_edge >= 0.5 and 'sharp_price_edge' not in cand_tags:
+                    cand_sp_thresh = 1.5 if mkt == 'TOTAL' else 0.5
+                    if cand_sharp_edge >= cand_sp_thresh and 'sharp_price_edge' not in cand_tags:
                         cand_tags.append('sharp_price_edge')
                     elif cand_sharp_edge <= -0.5 and 'contra_sharp_line' not in cand_tags:
                         cand_tags.append('contra_sharp_line')

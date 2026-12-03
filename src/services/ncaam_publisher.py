@@ -164,14 +164,15 @@ def publish_slate(date_et=None):
             if row["opposite_price"] and row["opposite_line"] == opposite_line:
                 item.update(opposite_price=row["opposite_price"], opposite_captured_at=row["opposite_at"].isoformat())
             candidates.append(item)
-        lock_immediate = str(os.getenv("NCAAM_LOCK_IMMEDIATE", "1")).strip().lower() not in ("0", "false", "no")
+        lock_immediate = str(os.getenv("NCAAM_LOCK_IMMEDIATE", "0")).strip().lower() not in ("0", "false", "no")
+        lock_window_minutes = int(os.getenv("NCAAM_LOCK_WINDOW_MINUTES", "180"))
         pending = []
         candidates = rank_top6_items(candidates, limit=None if lock_immediate else len(free_ranks))
         for item in candidates:
             if not free_ranks:
                 break
             deadline = datetime.fromisoformat(item["locks_at"])
-            if not lock_immediate and deadline - now > timedelta(minutes=10):
+            if not lock_immediate and deadline - now > timedelta(minutes=lock_window_minutes):
                 pending.append(item)
                 continue
             # The scheduled checker runs every five minutes. Never backdate a late run.

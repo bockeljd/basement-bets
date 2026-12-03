@@ -976,3 +976,149 @@ def test_line_shopping_requires_earned_ev_and_does_not_invent_backtest_results(m
             expected = model._calculate_ev(rec["win_prob"], rec["price"], model._push_probability(rec["line"]))
             assert abs(rec["top_down_ev"] - expected) < 0.0011  # probability displayed to three decimals
             assert rec["ev"] >= rec["ev_cutoff"] == 0.02
+
+
+def test_305_sharp_total_guard_td_spread_volume_and_smart_risk_top6(monkeypatch):
+    monkeypatch.delenv("NCAAM_GATE_LIVE_TOTALS", raising=False)
+    monkeypatch.delenv("NCAAM_GATE_HOME_FAV", raising=False)
+    model = NCAAMMarketFirstModelV2()
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    monkeypatch.setattr(model, "_get_archetype_stats", lambda key: {"n": 80, "mean": 0.04, "sd": 0.10})
+    jan_dt = datetime(2027, 1, 15, 23, 0, tzinfo=timezone.utc)
+    ev = {"id": "action:ncaam:990305", "home_team": "Home Team", "away_team": "Away Team"}
+
+    # 1. LowVig-only total edge (+2.0 pts) is rejected by top-down Total shopping (requires Pinnacle/Circa),
+    # and Pinnacle total where our model disagrees (mu_t=148.0 OVER vs DraftKings UNDER 146.5) is also rejected.
+    lowvig_snap = {
+        "spread_home": -5.0,
+        "total": 144.5,
+        "_quote_as_of": jan_dt,
+        "_sharp_total_book": "LowVig",
+        "_sharp_total": 144.5,
+        "_best_total_over": {"line_value": 144.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_best_total_under": {"line_value": 146.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "TOTAL", "side": "OVER", "book": "LowVig", "line_value": 144.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "TOTAL", "side": "UNDER", "book": "LowVig", "line_value": 144.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "TOTAL", "side": "UNDER", "book": "DraftKings", "line_value": 146.5, "price": -110, "captured_at": jan_dt},
+        ],
+    }
+    recs_lv = model._generate_recommendations(
+        mu_s=-5.0, sig_s=10.5, mu_t=145.5, sig_t=15.0,
+        snap=lowvig_snap, event=ev, torvik_view={"lean": "Home"},
+        model_ctx={"game_month": 1, "min_rec_games": 15, "agree_count": 2, "agree_count_total": 2, "td_sigma_spread": 10.5},
+    )
+    assert not any(r["market"] == "TOTAL" and r.get("top_down_edge") for r in recs_lv)
+
+    pin_snap = {
+        **lowvig_snap,
+        "_sharp_total_book": "Pinnacle",
+        "_raw_snaps": [
+            {"market_type": "TOTAL", "side": "OVER", "book": "Pinnacle", "line_value": 144.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "TOTAL", "side": "UNDER", "book": "Pinnacle", "line_value": 144.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "TOTAL", "side": "UNDER", "book": "DraftKings", "line_value": 146.5, "price": -110, "captured_at": jan_dt},
+        ],
+    }
+    recs_disagree = model._generate_recommendations(
+        mu_s=-5.0, sig_s=10.5, mu_t=148.0, sig_t=15.0,  # model projects OVER 146.5 -> vetoes UNDER
+        snap=pin_snap, event=ev, torvik_view={"lean": "Home"},
+        model_ctx={"game_month": 1, "min_rec_games": 15, "agree_count": 2, "agree_count_total": 2, "td_sigma_spread": 10.5},
+    )
+    assert not any(r["market"] == "TOTAL" and r.get("top_down_edge") for r in recs_disagree)
+
+    recs_agree = model._generate_recommendations(
+        mu_s=-5.0, sig_s=10.5, mu_t=145.5, sig_t=15.0,  # model <= 146.5 -> agrees with UNDER
+        snap=pin_snap, event=ev, torvik_view={"lean": "Home"},
+        model_ctx={"game_month": 1, "min_rec_games": 15, "agree_count": 2, "agree_count_total": 2, "td_sigma_spread": 10.5},
+    )
+    assert any(r["market"] == "TOTAL" and r.get("top_down_edge") and r["side"] == "under" for r in recs_agree)
+
+    # 2. +1.0 pt TOTAL sharp edge does NOT slash Total EV hurdle down to 3.0%
+    tot_1pt = {
+        "market": "TOTAL",
+        "side": "under",
+        "ev": 0.032,
+        "edge_points": 1.8,
+        "win_prob_lb10": 0.525,
+        "sharp_edge_pts": 1.0,
+        "movement_tags": [],
+        "_agree_count_total": 2,
+    }
+    assert model._passes_publish_gates(tot_1pt, None, True) is False
+
+    # 3. +1.0 pt DK spread clears 2.0% EV via calibrated td_sigma_spread=10.5 even when rating sig_s=12.5
+    sp_snap = {
+        "spread_home": -6.5,
+        "total": 144.0,
+        "_quote_as_of": jan_dt,
+        "_sharp_spread_book": "Pinnacle",
+        "_sharp_spread_home": -6.5,
+        "_best_spread_home": {"line_value": -5.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_best_spread_away": {"line_value": 6.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "SPREAD", "side": "HOME", "book": "Pinnacle", "line_value": -6.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "Pinnacle", "line_value": 6.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "DraftKings", "line_value": -5.5, "price": -110, "captured_at": jan_dt},
+        ],
+    }
+    recs_sp = model._generate_recommendations(
+        mu_s=-6.5, sig_s=12.5, mu_t=144.0, sig_t=15.0,
+        snap=sp_snap, event=ev, torvik_view={"lean": "Home"},
+        model_ctx={"game_month": 12, "min_rec_games": 8, "agree_count": 2, "agree_count_total": 2, "td_sigma_spread": 10.5},
+    )
+    sp_home = [r for r in recs_sp if r["market"] == "SPREAD" and r["side"] == "home"]
+    assert len(sp_home) == 1
+    assert sp_home[0].get("top_down_edge") is True
+    assert sp_home[0]["ev"] >= 0.02
+
+    # 4. Unconfirmed SMART_RISK (no sharp backing tags / top_down_edge) gets top6_eligible=False in analyze()
+    model.torvik_service = MagicMock()
+    model.torvik_service.get_projection.return_value = {"margin": 0.5, "official_margin": 0.5, "total": 150.0, "lean": "Home"}
+    model.torvik_service.get_matchup_team_stats.return_value = {
+        "game_tempo": 68.0,
+        "home": {"luck": 0.0, "continuity": 0.70, "record": "6-2"},
+        "away": {"luck": 0.0, "continuity": 0.70, "record": "6-2"},
+    }
+    model.kenpom_client = MagicMock()
+    model.kenpom_client.calculate_kenpom_adjustment.return_value = {"spread_adj": 0.5, "fair_margin": 0.5, "fair_total": 150.0, "summary": "KP"}
+    model.kenpom_client.get_team_player_agg.return_value = None
+    model.kenpom_client.get_team_rating.return_value = None
+    model.kenpom_client.get_home_court.return_value = None
+    model.kenpom_client.get_player_stats_for_team.return_value = []
+    model.haslametrics_client = MagicMock()
+    model.haslametrics_client.calculate_projection.return_value = {"available": True, "margin": 0.5, "total": 150.0}
+    model.geo_service = MagicMock()
+    model.geo_service.get_altitude_adjustment.return_value = 0.0
+    model.geo_service.calculate_distance.return_value = 100.0
+    model.injury_service = MagicMock()
+    model.injury_service.get_matchup_injuries.return_value = {"has_injuries": False, "injuries": []}
+    model.news_service = MagicMock()
+    model.news_service.fetch_game_context.return_value = {}
+    model.news_service.summarize_impact.return_value = ""
+    monkeypatch.setattr(model, "_get_council_verdict", lambda eid: None)
+    monkeypatch.setattr(model, "_apply_referee_signal", lambda eid, tot, avg_ftr=None: tot)
+    monkeypatch.setattr(model, "_load_winprob_calibration", lambda: {"points": []})
+    monkeypatch.setattr(model, "_calculate_shooting_regression", lambda t, as_of_date=None: 0.0)
+    monkeypatch.setattr(model, "_calculate_situational_spots", lambda t, ev_arg: 0.0)
+    monkeypatch.setattr(model, "_calculate_fatigue_penalty", lambda t, eid, gd: 0.0)
+    sr_snap = {
+        "spread_home": -3.5,
+        "spread_price_home": -110,
+        "total": 150.0,
+        "_quote_as_of": jan_dt,
+        "_best_spread_home": {"line_value": -3.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_best_spread_away": {"line_value": 4.2, "price": -105, "book": "DraftKings", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "SPREAD", "side": "AWAY", "book": "DraftKings", "line_value": 4.2, "price": -105, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "DraftKings", "line_value": -4.2, "price": -115, "captured_at": jan_dt},
+        ],
+    }
+    monkeypatch.setattr(model, "_generate_recommendations", lambda *a, **kw: [{
+        "market": "SPREAD", "side": "away", "line": 2.5, "price": -106,
+        "prob": 0.539, "win_prob": 0.539, "win_prob_lb10": 0.513, "win_prob_ub90": 0.566,
+        "ev": 0.048, "kelly": 0.01, "book": "DraftKings", "edge_points": 1.8,
+        "is_smart_risk": True, "risk_tier": "SMART_RISK", "movement_tags": ["smart_risk_high_return"],
+    }])
+    res_sr = model.analyze("action:ncaam:990306", event_context={**ev, "start_time": jan_dt}, market_snapshot=sr_snap, persist=False)
+    assert res_sr["recommendations"][0]["risk_tier"] == "SMART_RISK"
+    assert res_sr["recommendations"][0]["top6_eligible"] is False
