@@ -116,7 +116,7 @@ def test_performance_uses_current_published_tickets_for_main_results():
     assert "r.source_type === 'canonical_slate'" in content
     assert 'computeRecordStats(core)' in content
     assert 'ledger(resultsFirst)' in content
-    assert 'computeRecordStats(seasonGraded)' in content
+    assert 'computeRecordStats(allCore)' in content
     assert '<select' not in content
 
 
