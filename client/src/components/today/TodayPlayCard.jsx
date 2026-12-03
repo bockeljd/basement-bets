@@ -168,48 +168,83 @@ const TodayPlayCard = ({
             )}
           </div>
 
-          {liveBadgeText && (liveInfo.isLive || isBetSettled) ? (
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                liveInfo.coverTone === 'win'
-                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                  : liveInfo.coverTone === 'loss'
-                    ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
-                    : liveInfo.coverTone === 'tossup'
-                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-                      : 'bg-slate-800 border-slate-700 text-slate-200'
-              }`}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {liveBadgeText && (liveInfo.isLive || isBetSettled) ? (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                  liveInfo.coverTone === 'win'
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : liveInfo.coverTone === 'loss'
+                      ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                      : liveInfo.coverTone === 'tossup'
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                        : 'bg-slate-800 border-slate-700 text-slate-200'
+                }`}
+              >
+                {liveInfo.coverTone === 'win' ? (
+                  <TrendingUp size={11} aria-hidden="true" />
+                ) : liveInfo.coverTone === 'loss' ? (
+                  <TrendingDown size={11} aria-hidden="true" />
+                ) : (
+                  <Activity size={11} aria-hidden="true" />
+                )}
+                <span>{liveBadgeText}</span>
+              </span>
+            ) : isLocked ? (
+              <span
+                title={
+                  effLockedAt
+                    ? `Official Pick locked at ${fmtTimeEt(effLockedAt)} ET — graded at this exact locked line`
+                    : 'Official Pick locked — graded at this exact locked line'
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 text-emerald-200 text-[11px] font-bold"
+              >
+                <Lock size={11} aria-hidden="true" />
+                <span>Locked</span>
+              </span>
+            ) : timing && timingUi ? (
+              <span
+                title={timing.reason}
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${timingUi.badgeCls}`}
+              >
+                <timingUi.Icon size={11} aria-hidden="true" />
+                <span>{timing.shortLabel || timing.label}</span>
+              </span>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => onOpenDetails(game)}
+              aria-label={`Details for ${matchupLabel}`}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-[11px] font-semibold text-slate-200 transition cursor-pointer"
             >
-              {liveInfo.coverTone === 'win' ? (
-                <TrendingUp size={11} aria-hidden="true" />
-              ) : liveInfo.coverTone === 'loss' ? (
-                <TrendingDown size={11} aria-hidden="true" />
-              ) : (
-                <Activity size={11} aria-hidden="true" />
-              )}
-              <span>{liveBadgeText}</span>
-            </span>
-          ) : isLocked ? (
-            <span
-              title={
-                effLockedAt
-                  ? `Official Pick locked at ${fmtTimeEt(effLockedAt)} ET — graded at this exact locked line`
-                  : 'Official Pick locked — graded at this exact locked line'
+              <BarChart2 size={11} aria-hidden="true" />
+              <span>Details</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onAddBet?.({
+                  sport: game?.sport || 'NCAAM',
+                  game: `${game?.away_team} @ ${game?.home_team}`,
+                  market: rec?.bet_type || rec?.market_type,
+                  pick: rec?.selection || rec?.pick,
+                  line: rec?.market_line,
+                  odds: rec?.price,
+                  modelTicketId: isLocked ? rec?.prediction_id : null,
+                  book: bookName,
+                  units: sizeInfo?.units,
+                  stake: sizeInfo?.dollarStake,
+                })
               }
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 text-emerald-200 text-[11px] font-bold"
+              aria-label={`Add Bet ${pickLabel}`}
+              className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/45 text-[11px] font-bold text-emerald-300 transition cursor-pointer"
             >
-              <Lock size={11} aria-hidden="true" />
-              <span>Locked</span>
-            </span>
-          ) : timing && timingUi ? (
-            <span
-              title={timing.reason}
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${timingUi.badgeCls}`}
-            >
-              <timingUi.Icon size={11} aria-hidden="true" />
-              <span>{timing.shortLabel || timing.label}</span>
-            </span>
-          ) : null}
+              <PlusCircle size={11} aria-hidden="true" />
+              <span>Add Bet</span>
+            </button>
+          </div>
         </div>
 
         <p className="text-xs font-medium text-slate-400 leading-snug break-words">
@@ -361,7 +396,7 @@ const TodayPlayCard = ({
         )}
 
         {/* Unified Hairline-Divided 3-Column Metrics Strip */}
-        <div className="today-play-metrics border-y border-slate-800/80 py-2.5">
+        <div className="today-play-metrics border-t border-slate-800/80 pt-2.5">
           <div className="today-play-metric min-w-0">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               {isMoneyline ? 'Win chance' : 'Our line'}
@@ -403,42 +438,6 @@ const TodayPlayCard = ({
           </div>
         </div>
       </div>
-
-      {/* 3. Footer Actions */}
-      <footer className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2 pt-2.5 border-t border-slate-800/80">
-        <button
-          type="button"
-          onClick={() => onOpenDetails(game)}
-          aria-label={`Details for ${matchupLabel}`}
-          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-xs font-semibold text-slate-200 transition cursor-pointer"
-        >
-          <BarChart2 size={13} aria-hidden="true" />
-          <span>Details</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() =>
-            onAddBet?.({
-              sport: game?.sport || 'NCAAM',
-              game: `${game?.away_team} @ ${game?.home_team}`,
-              market: rec?.bet_type || rec?.market_type,
-              pick: rec?.selection || rec?.pick,
-              line: rec?.market_line,
-              odds: rec?.price,
-              modelTicketId: isLocked ? rec?.prediction_id : null,
-              book: bookName,
-              units: sizeInfo?.units,
-              stake: sizeInfo?.dollarStake,
-            })
-          }
-          aria-label={`Add Bet ${pickLabel}`}
-          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/45 text-xs font-bold text-emerald-300 transition cursor-pointer"
-        >
-          <PlusCircle size={13} aria-hidden="true" />
-          <span>Add Bet</span>
-        </button>
-      </footer>
     </article>
   );
 };
