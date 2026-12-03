@@ -4143,7 +4143,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 labels.append("risk guardrail triggered")
             return "Held for safety: " + "; ".join(dict.fromkeys(labels))
 
-        def _sanity_adjust(market: str, side: str, win_prob: float, ev: float, mc: Optional[Dict[str, Any]], eval_price: Optional[int] = None, bet_line: Optional[float] = None):
+        def _sanity_adjust(market: str, side: str, win_prob: float, ev: float, mc: Optional[Dict[str, Any]], eval_price: Optional[int] = None, bet_line: Optional[float] = None, is_top_down: bool = False):
             """Soft guardrails + market-movement uncertainty.
 
             Returns: (score:int, reasons:list[str], sigma_mult:float, ev_penalty:float)
@@ -4281,10 +4281,11 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 if mc:
                     dis = mc.get('spread_disagreement') if str(market).upper() == 'SPREAD' else mc.get('total_disagreement')
                     if dis is not None and abs(float(dis)) >= float(os.getenv('SANITY_DISAGREE_WARN', '1.0')):
-                        score += 1
                         reasons.append(f"disagree={float(dis):.1f}")
-                        sigma_mult *= 1.10
-                        ev_penalty += float(os.getenv('DISAGREE_EV_PENALTY', '0.005'))
+                        if not is_top_down:
+                            score += 1
+                            sigma_mult *= 1.10
+                            ev_penalty += float(os.getenv('DISAGREE_EV_PENALTY', '0.005'))
             except Exception:
                 pass
 
@@ -4651,6 +4652,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                             mc,
                             eval_price=best.get('price'),
                             bet_line=best.get('line'),
+                            is_top_down=bool(best.get('top_down_edge')),
                         )
                         if reason:
                             try:
@@ -5031,6 +5033,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                             mc,
                             eval_price=best.get('price'),
                             bet_line=best.get('line'),
+                            is_top_down=bool(best.get('top_down_edge')),
                         )
                         if reason:
                             try:

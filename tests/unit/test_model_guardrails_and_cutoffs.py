@@ -1122,3 +1122,56 @@ def test_305_sharp_total_guard_td_spread_volume_and_smart_risk_top6(monkeypatch)
     res_sr = model.analyze("action:ncaam:990306", event_context={**ev, "start_time": jan_dt}, market_snapshot=sr_snap, persist=False)
     assert res_sr["recommendations"][0]["risk_tier"] == "SMART_RISK"
     assert res_sr["recommendations"][0]["top6_eligible"] is False
+
+
+def test_305_topdown_spread_not_penalized_for_book_disagreement(monkeypatch):
+    monkeypatch.delenv("NCAAM_GATE_HOME_FAV", raising=False)
+    model = NCAAMMarketFirstModelV2()
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    monkeypatch.setattr(model, "_get_archetype_stats", lambda key: {"n": 80, "mean": 0.04, "sd": 0.10})
+    jan_dt = datetime(2027, 1, 15, 23, 0, tzinfo=timezone.utc)
+    ev = {"id": "action:ncaam:990307", "home_team": "North Dakota State Bison", "away_team": "UC Davis Aggies"}
+
+    # +1.0 pt line-shopping spread (+5.5 -110 vs consensus +4.5) earns ~+2.3% EV;
+    # 1.0 pt spread_disagreement across books must NOT subtract -0.5% EV on a top_down_edge play.
+    snap = {
+        "spread_home": -4.5,
+        "spread_price_home": -110,
+        "spread_price_away": -110,
+        "total": 141.5,
+        "_quote_as_of": jan_dt,
+        "_market_consensus": {"spread_disagreement": 1.0},
+        "_best_spread_home": {"line_value": -4.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_best_spread_away": {"line_value": 5.5, "price": -110, "book": "FanDuel", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "SPREAD", "side": "AWAY", "book": "DraftKings", "line_value": 4.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "DraftKings", "line_value": -4.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "BetMGM", "line_value": 4.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "BetMGM", "line_value": -4.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "FanDuel", "line_value": 5.5, "price": -110, "captured_at": jan_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "FanDuel", "line_value": -5.5, "price": -110, "captured_at": jan_dt},
+        ],
+    }
+    recs = model._generate_recommendations(
+        mu_s=-4.6,
+        sig_s=11.5,
+        mu_t=142.8,
+        sig_t=15.0,
+        snap=snap,
+        event=ev,
+        torvik_view={"lean": "Away"},
+        relax_gates=False,
+        model_ctx={
+            "game_month": 12,
+            "min_rec_games": 8,
+            "agree_count": 2,
+            "agree_count_total": 3,
+            "td_sigma_spread": 10.5,
+        },
+    )
+    sp = [r for r in recs if r["market"] == "SPREAD" and r["side"] == "away"]
+    assert len(sp) == 1
+    assert sp[0]["top_down_edge"] is True
+    assert sp[0]["risk_tier"] == "CORE"
+    assert sp[0]["ev_penalty"] == 0.0
+    assert sp[0]["ev"] >= 0.02
