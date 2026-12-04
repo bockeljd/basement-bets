@@ -239,24 +239,19 @@ const TodayFullBoardTable = ({
               </th>
               <th
                 scope="col"
-                className="py-2.5 px-2.5"
+                className="py-2.5 px-2.5 min-w-[190px]"
                 aria-sort={sortConfig.key === 'team' ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
                 <SortHeaderButton label="Game" column="team" sortConfig={sortConfig} onSort={handleSort} />
               </th>
               <th scope="col" className="py-2.5 px-2.5 whitespace-nowrap">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Spread
-                </span>
-              </th>
-              <th scope="col" className="py-2.5 px-2.5 text-right whitespace-nowrap">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Total
+                  Book vs. Model
                 </span>
               </th>
               <th
                 scope="col"
-                className="py-2.5 px-2.5 min-w-[200px]"
+                className="py-2.5 px-2.5 min-w-[190px]"
                 aria-sort={sortConfig.key === 'edge' ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
                 <SortHeaderButton label="Pick" column="edge" sortConfig={sortConfig} onSort={handleSort} />
@@ -277,7 +272,7 @@ const TodayFullBoardTable = ({
           <tbody className="divide-y divide-slate-800/75">
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-12 text-center text-slate-400">
+                <td colSpan={6} className="py-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <Filter size={26} className="opacity-30" aria-hidden="true" />
                     <p className="text-sm font-medium text-slate-300">No games match this filter.</p>
@@ -295,6 +290,14 @@ const TodayFullBoardTable = ({
                 const totalLine = game.total_line ?? game.total;
                 const bookFav = formatFavSpread(homeSpread, shortHome, shortAway);
                 const ourFav = formatFavSpread(ctx?.fair_spread_home, shortHome, shortAway);
+                const activeMarket = String(rec?.bet_type || rec?.market_type || lean?.market || lean?.bet_type || '').toUpperCase();
+                const activeSel = String(rec?.selection || rec?.pick || lean?.selection || '').trim().toUpperCase();
+                const isTotalFocus =
+                  activeMarket.includes('TOTAL') ||
+                  activeSel.startsWith('OVER ') ||
+                  activeSel.startsWith('UNDER ') ||
+                  activeSel === 'OVER' ||
+                  activeSel === 'UNDER';
                 const matchupLabel = `${game.away_team || 'Away'} at ${game.home_team || 'Home'}`;
                 const sizeInfo = isActionable && rec ? getRecommendedBetSize(rec, bankroll) : null;
                 const isBetWon = isActionable && rec && liveInfo.trendVerdict === 'WON';
@@ -370,7 +373,7 @@ const TodayFullBoardTable = ({
                       )}
                     </td>
 
-                    <th scope="row" data-primary="true" className="py-3.5 px-2.5 align-top min-w-[210px] font-normal text-left">
+                    <th scope="row" data-primary="true" className="py-3.5 px-2.5 align-top min-w-[190px] font-normal text-left">
                       <button
                         type="button"
                         onClick={() => onOpenDetails(game)}
@@ -428,37 +431,41 @@ const TodayFullBoardTable = ({
                       </button>
                     </th>
 
-                    <td data-label="Spread" className="py-3.5 px-2.5 align-top whitespace-nowrap text-slate-300">
+                    <td data-label="Book vs. Model" className="py-3.5 px-2.5 align-top whitespace-nowrap text-slate-300">
                       <div className="flex flex-col gap-1 text-xs leading-snug">
-                        <span>
-                          <span className="text-slate-400">Book:</span>{' '}
-                          <strong className="font-mono text-slate-100">{bookFav || '—'}</strong>
-                        </span>
-                        {ctx?.fair_spread_home != null && (
-                          <span className="text-indigo-300">
-                            Model: <span className="font-mono font-medium">{ourFav || '—'}</span>
-                          </span>
+                        {isTotalFocus ? (
+                          <>
+                            <span>
+                              <span className="text-slate-400">Book:</span>{' '}
+                              <strong className="font-mono text-slate-100">
+                                {totalLine != null ? `O/U ${Number(totalLine).toFixed(1)}` : 'No line'}
+                              </strong>
+                            </span>
+                            {ctx?.fair_total != null && (
+                              <span className="text-indigo-300">
+                                Model: <span className="font-mono font-medium">{`O/U ${Number(ctx.fair_total).toFixed(1)}`}</span>
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span>
+                              <span className="text-slate-400">Book:</span>{' '}
+                              <strong className="font-mono text-slate-100">
+                                {bookFav || (totalLine != null ? `O/U ${Number(totalLine).toFixed(1)}` : 'No line')}
+                              </strong>
+                            </span>
+                            {ctx?.fair_spread_home != null && (
+                              <span className="text-indigo-300">
+                                Model: <span className="font-mono font-medium">{ourFav || '—'}</span>
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     </td>
 
-                    <td data-label="Total" className="py-3.5 px-2.5 align-top text-right whitespace-nowrap text-slate-300">
-                      <div className="flex flex-col items-end gap-1 text-xs leading-snug">
-                        <span>
-                          <span className="text-slate-400">Book:</span>{' '}
-                          <strong className="font-mono text-slate-100">
-                            {totalLine != null ? Number(totalLine).toFixed(1) : '—'}
-                          </strong>
-                        </span>
-                        {ctx?.fair_total != null && (
-                          <span className="text-indigo-300">
-                            Model: <span className="font-mono font-medium">{Number(ctx.fair_total).toFixed(1)}</span>
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    <td data-label="Pick" className="py-3.5 px-2.5 align-top min-w-[200px]">
+                    <td data-label="Pick" className="py-3.5 px-2.5 align-top min-w-[190px]">
                       {isActionable && rec ? (
                         <div className="flex flex-col gap-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
