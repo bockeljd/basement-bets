@@ -58,7 +58,7 @@ import {
 import '../styles/todayDashboard.css';
 
 const IS_MLB_SEASON = [2, 3, 4, 5, 6, 7, 8, 9].includes(new Date().getMonth());
-const LEAGUES = IS_MLB_SEASON ? ['NCAAM', 'MLB', 'NFL', 'EPL'] : ['NCAAM', 'NFL', 'EPL'];
+const LEAGUES = IS_MLB_SEASON ? ['NCAAM', 'MLB'] : ['NCAAM'];
 
 const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true }) => {
   const [edges, setEdges] = useState([]);
@@ -1140,30 +1140,32 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Select sport"
-            className="inline-flex items-center gap-1 rounded-xl bg-slate-900 border border-slate-700 p-0.5 min-h-[36px]"
-          >
-            {LEAGUES.map((lg) => {
-              const active = leagueFilter === lg;
-              return (
-                <button
-                  key={lg}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setLeagueFilter(lg)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
-                  }`}
-                >
-                  {lg}
-                </button>
-              );
-            })}
-          </div>
+          {LEAGUES.length > 1 && (
+            <div
+              role="group"
+              aria-label="Select sport"
+              className="inline-flex items-center gap-1 rounded-xl bg-slate-900 border border-slate-700 p-0.5 min-h-[36px]"
+            >
+              {LEAGUES.map((lg) => {
+                const active = leagueFilter === lg;
+                return (
+                  <button
+                    key={lg}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setLeagueFilter(lg)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/70'
+                    }`}
+                  >
+                    {lg}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="flex items-center min-w-0 max-w-full rounded-xl bg-slate-900 border border-slate-700 p-0.5 min-h-[36px]">
             <button

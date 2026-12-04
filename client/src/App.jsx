@@ -184,7 +184,7 @@ function App() {
     const [manualBet, setManualBet] = useState({
         sportsbook: "DraftKings",
         account_id: "Main",
-        sport: "NFL",
+        sport: "NCAAM",
         market_type: "Straight",
         event_name: "",
         selection: "",
@@ -287,8 +287,8 @@ function App() {
     const handleSyncResults = async () => {
         setIsSyncing(true);
         try {
-            // Sync all active leagues
-            const leagues = ['NFL', 'NCAAM', 'NCAAF', 'EPL', 'MLB'];
+            // Sync active modeled league
+            const leagues = ['NCAAM'];
             for (const league of leagues) {
                 await api.post(`/api/jobs/ingest_results/${league}`);
             }
