@@ -10,7 +10,6 @@ import {
   Award,
   BarChart2,
   PlusCircle,
-  Sparkles,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -108,6 +107,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   const scheduleReqSeqRef = useRef(0);
   const detailsAbortRef = useRef(null);
   const detailsReqSeqRef = useRef(0);
+  const lastLiveRefreshRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -210,7 +210,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
 
     if (hydratedFromCache) setBoardKey(slateKey);
     setLoading(!hydratedFromCache);
-    setRefreshing(hydratedFromCache);
+    setRefreshing(hydratedFromCache || forceRefresh);
     setError(null);
     setDegradedMode(false);
     setDegradedAsOf(null);
@@ -610,11 +610,8 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   const handleRescoreSlate = async () => {
     if (rescoringSlate || leagueFilter !== 'NCAAM') return;
     setRescoringSlate(true);
-    setRescoreProgress('Re-scoring slate...');
-    setToast({
-      tone: 'warn',
-      text: `Re-scoring ${selectedDate} NCAAM slate with latest KenPom, Haslametrics & Torvik projections...`,
-    });
+    setRescoreProgress('Updating odds...');
+    setToast(null);
     try {
       let offset = 0;
       let done = false;
@@ -622,11 +619,13 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       let totalOk = 0;
       let eventsTotal = 0;
       if (selectedDate === getTodayEtStr()) {
-        setRescoreProgress('Refreshing live sportsbook odds...');
         const { data } = await api.post('/api/jobs/ingest_odds?scope=ncaam_today');
-        if (data.status !== 'success' || !data.counts?.NCAAM) throw new Error('Odds refresh did not complete.');
+        if (data?.status !== 'success' && data?.status !== 'skipped') {
+          throw new Error('Could not update live sportsbook odds.');
+        }
       }
       while (!done) {
+        setRescoreProgress(eventsTotal > 0 ? `Scoring ${Math.min(offset, eventsTotal)}/${eventsTotal}...` : 'Updating picks...');
         const res = await api.post('/api/jobs/build_daily_top_picks', null, {
           params: {
             date: selectedDate,
@@ -642,33 +641,53 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         const nextOffset = Number(d.next_offset ?? offset + Number(d.processed || 0));
         failedGames += Number(d.err || 0);
         done = Boolean(d.done);
-        if (!done && nextOffset <= offset) throw new Error("Scoring stopped before the full slate was evaluated.");
+        if (!done && nextOffset <= offset) throw new Error('Scoring stopped before all games were checked.');
         offset = nextOffset;
         if (eventsTotal > 0) {
-          setRescoreProgress(`Re-scoring ${Math.min(offset, eventsTotal)}/${eventsTotal}...`);
+          setRescoreProgress(`Scoring ${Math.min(offset, eventsTotal)}/${eventsTotal}...`);
         }
       }
       if (selectedDate === getTodayEtStr()) {
-        const { data } = await api.post('/api/jobs/lock_morning_slate');
-        if (data.status === 'skipped') throw new Error('Publication is already in progress.');
+        setRescoreProgress('Updating picks...');
+        await api.post('/api/jobs/lock_morning_slate');
       }
+      await fetchSchedule({ forceRefresh: true });
+      lastLiveRefreshRef.current = Date.now();
+      const updatedEt = new Date().toLocaleTimeString('en-US', {
+        timeZone: 'America/New_York',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
       setToast({
         tone: failedGames ? 'warn' : 'ok',
-        text: `Slate re-scored (${totalOk} games evaluated${failedGames ? `, ${failedGames} failed` : ''}). Refreshing Top Plays & Full Board...`,
+        text: `Updated at ${updatedEt} ET — ${totalOk} games checked with fresh odds${failedGames ? ` (${failedGames} skipped)` : ''}.`,
       });
-      await fetchSchedule({ forceRefresh: true });
     } catch (err) {
       if (err?.response?.status === 401 || err?.response?.status === 403) {
         setAuthPromptOpen(true);
       }
       setToast({
         tone: 'err',
-        text: `Re-score failed: ${err?.response?.data?.detail || err?.message || 'Could not re-score slate'}`,
+        text: `Refresh failed: ${err?.response?.data?.detail || err?.message || 'Could not update odds and picks.'}`,
       });
     } finally {
       setRescoringSlate(false);
       setRescoreProgress('');
     }
+  };
+
+  const handleSmartRefresh = async () => {
+    if (loading || refreshing || rescoringSlate) return;
+    if (leagueFilter === 'NCAAM' && selectedDate === getTodayEtStr()) {
+      if (Date.now() - lastLiveRefreshRef.current < 120_000) {
+        await fetchSchedule({ forceRefresh: true });
+        setToast({ tone: 'ok', text: 'Refreshed — odds and picks were just updated.' });
+        return;
+      }
+      await handleRescoreSlate();
+      return;
+    }
+    await fetchSchedule({ forceRefresh: true });
   };
 
   const handleOpenGameDetails = async (game) => {
@@ -1211,12 +1230,17 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
 
           <button
             type="button"
-            onClick={() => fetchSchedule({ forceRefresh: true })}
+            onClick={handleSmartRefresh}
             disabled={loading || refreshing || rescoringSlate}
+            title={
+              leagueFilter === 'NCAAM' && selectedDate === getTodayEtStr()
+                ? "Pull latest odds and update today's picks"
+                : 'Reload games and results'
+            }
             className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw size={13} className={loading || refreshing ? 'animate-spin' : ''} aria-hidden="true" />
-            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+            <RefreshCw size={13} className={loading || refreshing || rescoringSlate ? 'animate-spin' : ''} aria-hidden="true" />
+            <span>{rescoringSlate ? (rescoreProgress || 'Updating...') : refreshing ? 'Refreshing...' : 'Refresh'}</span>
           </button>
 
           <div>
@@ -1264,24 +1288,6 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               </div>
 
               <div className="grid grid-cols-1 gap-2">
-                {leagueFilter === 'NCAAM' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeToolsPopover();
-                      handleRescoreSlate();
-                    }}
-                    disabled={loading || rescoringSlate}
-                    className="w-full min-h-[36px] inline-flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-400/40 text-xs font-semibold text-indigo-100 cursor-pointer disabled:opacity-50"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Sparkles size={13} className={rescoringSlate ? 'animate-pulse' : ''} aria-hidden="true" />
-                      <span>{rescoringSlate ? (rescoreProgress || 'Updating picks...') : 'Recalculate Picks'}</span>
-                    </span>
-                    <span className="text-[11px] text-indigo-300/80 font-normal">Re-run model</span>
-                  </button>
-                )}
-
                 <button
                   type="button"
                   onClick={() => {
