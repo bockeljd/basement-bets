@@ -232,38 +232,38 @@ const TodayFullBoardTable = ({
             <tr className="border-b border-slate-800">
               <th
                 scope="col"
-                className="py-2.5 pl-3 pr-1.5 w-16"
+                className="py-2.5 pl-3 pr-2 w-16 whitespace-nowrap"
                 aria-sort={sortConfig.key === 'time' ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
-                <SortHeaderButton label="Time (ET)" column="time" sortConfig={sortConfig} onSort={handleSort} />
+                <SortHeaderButton label="Time" column="time" sortConfig={sortConfig} onSort={handleSort} />
               </th>
               <th
                 scope="col"
-                className="py-2.5 px-2 max-w-[200px]"
+                className="py-2.5 px-2.5"
                 aria-sort={sortConfig.key === 'team' ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
                 <SortHeaderButton label="Game" column="team" sortConfig={sortConfig} onSort={handleSort} />
               </th>
-              <th scope="col" className="py-2.5 px-2">
+              <th scope="col" className="py-2.5 px-2.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Book vs. Our Line
+                  Book vs. Model
                 </span>
               </th>
               <th
                 scope="col"
-                className="py-2.5 px-2 max-w-[220px]"
+                className="py-2.5 px-2.5"
                 aria-sort={sortConfig.key === 'edge' ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
                 <SortHeaderButton label="Pick / Lean" column="edge" sortConfig={sortConfig} onSort={handleSort} />
               </th>
               <th
                 scope="col"
-                className="py-2.5 px-2 text-right w-20"
+                className="py-2.5 px-2.5 text-right w-24 whitespace-nowrap"
                 aria-sort={sortConfig.key === 'conf' ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
                 <SortHeaderButton label="Edge" column="conf" sortConfig={sortConfig} onSort={handleSort} align="right" />
               </th>
-              <th scope="col" className="py-2.5 pl-1.5 pr-3 text-right w-28">
+              <th scope="col" className="py-2.5 pl-2 pr-3 text-right w-28 whitespace-nowrap">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Action</span>
               </th>
             </tr>
@@ -283,10 +283,13 @@ const TodayFullBoardTable = ({
             ) : (
               rows.map(({ game, meta, rec, recEv, conf, ctx, lean, isActionable, isFinal, liveInfo, projScore }) => {
                 const cleanReason = safeReasonText(meta?.reason);
+                const profile = matchupProfiles?.[game.id] || null;
+                const shortAway = profile?.away_torvik?.team_name || profile?.away_kenpom?.team_name || game.away_team;
+                const shortHome = profile?.home_torvik?.team_name || profile?.home_kenpom?.team_name || game.home_team;
                 const homeSpread = game.home_spread ?? game.spread_home;
                 const totalLine = game.total_line ?? game.total;
-                const bookFav = formatFavSpread(homeSpread, game.home_team, game.away_team);
-                const ourFav = formatFavSpread(ctx?.fair_spread_home, game.home_team, game.away_team);
+                const bookFav = formatFavSpread(homeSpread, shortHome, shortAway);
+                const ourFav = formatFavSpread(ctx?.fair_spread_home, shortHome, shortAway);
                 const hasFairLines = ctx?.fair_spread_home != null || ctx?.fair_total != null;
                 const matchupLabel = `${game.away_team || 'Away'} at ${game.home_team || 'Home'}`;
                 const sizeInfo = isActionable && rec ? getRecommendedBetSize(rec, bankroll) : null;
@@ -294,9 +297,9 @@ const TodayFullBoardTable = ({
                 const isBetLost = isActionable && rec && liveInfo.trendVerdict === 'LOST';
                 const isBetPush = isActionable && rec && liveInfo.trendVerdict === 'PUSH';
                 const isBetSettled = isBetWon || isBetLost || isBetPush;
-                const { awayRecord, homeRecord } = resolveMatchupRecords(game, matchupProfiles?.[game.id] || null, ctx);
-                const awayDisplay = formatTeamWithRecord(game.away_team, awayRecord);
-                const homeDisplay = formatTeamWithRecord(game.home_team, homeRecord);
+                const { awayRecord, homeRecord } = resolveMatchupRecords(game, profile, ctx);
+                const awayHasRec = formatTeamWithRecord(game.away_team, awayRecord) !== (game.away_team || '').trim();
+                const homeHasRec = formatTeamWithRecord(game.home_team, homeRecord) !== (game.home_team || '').trim();
                 const isLeanHit = !isActionable && Boolean(lean) && liveInfo.trendVerdict === 'WON';
                 const isLeanMiss = !isActionable && Boolean(lean) && liveInfo.trendVerdict === 'LOST';
                 const isLeanPush = !isActionable && Boolean(lean) && liveInfo.trendVerdict === 'PUSH';
@@ -322,7 +325,7 @@ const TodayFullBoardTable = ({
                     key={game.id}
                     className={`${rowHighlightCls} transition-colors`}
                   >
-                    <td data-label="Tip (ET)" className={`py-2.5 pl-3 pr-1.5 font-mono text-slate-300 whitespace-nowrap w-16 ${leftStripeCls}`}>
+                    <td data-label="Time" className={`py-3.5 pl-3 pr-2 align-top font-mono text-slate-300 whitespace-nowrap w-16 ${leftStripeCls}`}>
                       {isBetSettled && (
                         <div className="mb-1">
                           <span
@@ -363,31 +366,37 @@ const TodayFullBoardTable = ({
                       )}
                     </td>
 
-                    <th scope="row" data-primary="true" className="py-2.5 px-2 min-w-0 max-w-[230px] font-normal text-left">
+                    <th scope="row" data-primary="true" className="py-3.5 px-2.5 align-top min-w-[200px] font-normal text-left">
                       <button
                         type="button"
                         onClick={() => onOpenDetails(game)}
                         aria-label={`Details for ${matchupLabel}`}
                         className="w-full text-left cursor-pointer group rounded-lg p-1 -m-1 hover:bg-slate-800/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 transition-colors"
                       >
-                        <div className="flex flex-col gap-0.5 min-w-0">
-                          <div className="flex items-center justify-between gap-2 min-w-0">
-                            <span className="font-semibold text-slate-100 group-hover:text-indigo-300 transition-colors truncate">
-                              {awayDisplay}
+                        <div className="flex flex-col gap-1 min-w-0">
+                          <div className="flex items-start justify-between gap-2 min-w-0">
+                            <span className="font-semibold text-slate-100 group-hover:text-indigo-300 transition-colors leading-snug">
+                              {game.away_team}
+                              {awayHasRec && (
+                                <span className="text-slate-400 font-normal whitespace-nowrap"> ({awayRecord})</span>
+                              )}
                             </span>
                             {game.away_score != null && (
-                              <span className={`font-mono font-bold ${liveInfo.isLive ? 'text-amber-300' : 'text-slate-200'}`}>
+                              <span className={`font-mono font-bold shrink-0 ${liveInfo.isLive ? 'text-amber-300' : 'text-slate-200'}`}>
                                 {game.away_score}
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center justify-between gap-2 min-w-0 text-slate-300">
-                            <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="flex items-start justify-between gap-2 min-w-0 text-slate-300">
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                               <span className="text-[10px] uppercase tracking-wide text-slate-500">
                                 {game?.neutral_site ? 'vs' : '@'}
                               </span>
-                              <span className="font-semibold text-slate-200 group-hover:text-indigo-300 transition-colors truncate">
-                                {homeDisplay}
+                              <span className="font-semibold text-slate-200 group-hover:text-indigo-300 transition-colors leading-snug">
+                                {game.home_team}
+                                {homeHasRec && (
+                                  <span className="text-slate-400 font-normal whitespace-nowrap"> ({homeRecord})</span>
+                                )}
                               </span>
                               {Boolean(game?.neutral_site) && (
                                 <span
@@ -399,48 +408,48 @@ const TodayFullBoardTable = ({
                               )}
                             </div>
                             {game.home_score != null && (
-                              <span className={`font-mono font-bold ${liveInfo.isLive ? 'text-amber-300' : 'text-white'}`}>
+                              <span className={`font-mono font-bold shrink-0 ${liveInfo.isLive ? 'text-amber-300' : 'text-white'}`}>
                                 {game.home_score}
                               </span>
                             )}
                           </div>
                           {liveInfo.isLive && !isBetSettled && liveInfo.liveProjTotal != null && liveInfo.liveProjAwayScore != null && liveInfo.liveProjHomeScore != null ? (
-                            <span className="text-[10px] text-amber-300/95 font-medium truncate">
-                              {liveInfo.isFirstHalfBet ? '1H Pace' : 'Live Pace'}: {game.away_team} {liveInfo.liveProjAwayScore} – {game.home_team} {liveInfo.liveProjHomeScore} (~{Math.round(liveInfo.liveProjTotal)} pts)
+                            <span className="text-[11px] text-amber-300/95 font-medium leading-snug">
+                              {liveInfo.isFirstHalfBet ? '1H Pace' : 'Live Pace'}: {shortAway} {liveInfo.liveProjAwayScore} – {shortHome} {liveInfo.liveProjHomeScore} (~{Math.round(liveInfo.liveProjTotal)} pts)
                             </span>
                           ) : projScore ? (
-                            <span className="text-[10px] text-sky-300/90 truncate">
-                              Projected: {projScore.text}
+                            <span className="text-[11px] text-sky-300/90 leading-snug">
+                              Proj: {shortAway} {projScore.awayScore} – {shortHome} {projScore.homeScore}
                             </span>
                           ) : null}
                         </div>
                       </button>
                     </th>
 
-                    <td data-label="Lines" className="py-2.5 px-2 text-slate-300">
-                      <div className="flex flex-col gap-0.5 text-xs">
+                    <td data-label="Lines" className="py-3.5 px-2.5 align-top text-slate-300">
+                      <div className="flex flex-col gap-1 text-xs leading-snug">
                         <span>
                           <span className="text-slate-400">Book:</span>{' '}
                           <strong className="font-mono text-slate-100">{bookFav || 'No line'}</strong>
                           {totalLine != null && (
-                            <span className="font-mono text-slate-300"> · O/U {Number(totalLine).toFixed(1)}</span>
+                            <span className="font-mono text-slate-300 whitespace-nowrap"> · O/U {Number(totalLine).toFixed(1)}</span>
                           )}
                         </span>
                         {hasFairLines && (
                           <span className="text-indigo-300">
-                            Our Line: <span className="font-mono font-medium">{ourFav || '—'}</span>
+                            Model: <span className="font-mono font-medium">{ourFav || '—'}</span>
                             {ctx.fair_total != null && (
-                              <span className="font-mono"> · O/U {Number(ctx.fair_total).toFixed(1)}</span>
+                              <span className="font-mono whitespace-nowrap"> · O/U {Number(ctx.fair_total).toFixed(1)}</span>
                             )}
                           </span>
                         )}
                       </div>
                     </td>
 
-                    <td data-label="Pick / Lean" className="py-2.5 px-2 min-w-0 max-w-[240px]">
+                    <td data-label="Pick / Lean" className="py-3.5 px-2.5 align-top min-w-[200px]">
                       {isActionable && rec ? (
-                        <div className="flex flex-col gap-0.5 min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex flex-col gap-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                             <span className="shrink-0 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold uppercase">
                               {rec.bet_type || rec.market_type || 'BET'}
                             </span>
@@ -449,12 +458,20 @@ const TodayFullBoardTable = ({
                                 Higher risk
                               </span>
                             )}
-                            <span className="font-bold text-white truncate">
+                            <span className="font-bold text-white leading-snug">
                               {rec.selection || rec.pick}
                             </span>
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-400">
                             <span>{fmtOdds(rec.price)} · {rec.book || 'Consensus'}</span>
+                            {timing && timingStyle && (
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border font-sans text-[10px] font-semibold ${timingStyle.badgeCls}`}
+                              >
+                                <timingStyle.Icon size={10} aria-hidden="true" />
+                                <span>{timing.short_label}</span>
+                              </span>
+                            )}
                             {liveInfo.coverText && (
                               <span
                                 className={`font-sans font-bold ${
@@ -472,32 +489,19 @@ const TodayFullBoardTable = ({
                             )}
                           </div>
                           {(isBetSettled || liveInfo.isLive) && liveInfo.trendDetail && (
-                            <span className="text-[10px] text-slate-300 line-clamp-1">
+                            <span className="text-[11px] text-slate-300 leading-snug">
                               {liveInfo.trendDetail}
                             </span>
                           )}
-                          {timing && timingStyle && (
-                            <div className="mt-0.5 flex flex-col gap-0.5">
-                              <span
-                                className={`inline-flex items-center gap-1 w-fit px-1.5 py-0.5 rounded-full border text-[10px] font-semibold ${timingStyle.badgeCls}`}
-                              >
-                                <timingStyle.Icon size={10} aria-hidden="true" />
-                                <span>{timing.short_label}</span>
-                              </span>
-                              <span className="text-[10px] text-slate-300 line-clamp-1">
-                                {timing.reason}
-                              </span>
-                            </div>
-                          )}
                         </div>
                       ) : (
-                        <div className="flex flex-col gap-0.5 min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex flex-col gap-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                             <span className="shrink-0 inline-flex w-fit px-2 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-slate-400 text-[10px] font-bold uppercase">
                               Pass
                             </span>
                             {lean?.selection && (
-                              <span className="text-[11px] font-mono text-slate-200 truncate">
+                              <span className="text-[11px] font-mono text-slate-200 leading-snug">
                                 Lean: {lean.selection}
                                 {lean.edge_points != null ? ` (${fmtSigned(lean.edge_points, 1)} pts)` : ''}
                               </span>
@@ -505,7 +509,7 @@ const TodayFullBoardTable = ({
                           </div>
                           {(liveInfo.isLive || isLeanSettled) && leanCoverDisplay && (
                             <span
-                              className={`text-[11px] font-semibold truncate ${
+                              className={`text-[11px] font-semibold leading-snug ${
                                 liveInfo.coverTone === 'win'
                                   ? 'text-emerald-300'
                                   : liveInfo.coverTone === 'loss'
@@ -519,18 +523,18 @@ const TodayFullBoardTable = ({
                             </span>
                           )}
                           {(liveInfo.isLive || isLeanSettled) && liveInfo.trendDetail && (
-                            <span className="text-[10px] text-slate-300 line-clamp-1">
+                            <span className="text-[11px] text-slate-300 leading-snug">
                               {liveInfo.trendDetail}
                             </span>
                           )}
                           {!isActionable && cleanReason && (
-                            <span className="text-[11px] text-slate-400">{cleanReason}</span>
+                            <span className="text-[11px] text-slate-400 leading-snug">{cleanReason}</span>
                           )}
                         </div>
                       )}
                     </td>
 
-                    <td data-label="EV / Conf" className="py-2.5 px-2 text-right whitespace-nowrap w-24">
+                    <td data-label="Edge" className="py-3.5 px-2.5 align-top text-right whitespace-nowrap w-24">
                       {isActionable && rec ? (
                         <div className="flex flex-col items-end gap-1">
                           <span className="font-mono font-bold text-emerald-300">
@@ -571,7 +575,7 @@ const TodayFullBoardTable = ({
                       )}
                     </td>
 
-                    <td data-label="Action" className="py-2.5 pl-1.5 pr-3 text-right whitespace-nowrap w-28">
+                    <td data-label="Action" className="py-3.5 pl-2 pr-3 align-top text-right whitespace-nowrap w-28">
                       <div className="inline-flex items-center justify-end gap-1.5">
                         <button
                           type="button"
