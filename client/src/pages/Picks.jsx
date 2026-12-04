@@ -89,11 +89,8 @@ export default function Picks({ onAddBet }) {
   const [err, setErr] = useState(null);
   const [isGrading, setIsGrading] = useState(false);
   const [gradeMessage, setGradeMessage] = useState(null);
-  const [extrasOpen, setExtrasOpen] = useState(false);
   const [rawParlays, setRawParlays] = useState(null);
   const [parlayError, setParlayError] = useState(false);
-  const [extras, setExtras] = useState(null);
-  const [extrasError, setExtrasError] = useState(false);
   const [range, setRange] = useState('season'); // season | update | 7d
   const [historyTab, setHistoryTab] = useState('all'); // all | main | risk | parlays
   const [limit, setLimit] = useState(30);
@@ -217,24 +214,6 @@ export default function Picks({ onAddBet }) {
       active = false;
     };
   }, [updated, season]);
-
-  useEffect(() => {
-    if (!extrasOpen || !version) return;
-    let active = true;
-    setExtrasError(false);
-    setExtras(null);
-    api
-      .get('/api/ncaam/spread-disagreements')
-      .then(({ data }) => {
-        if (active) setExtras((data.lean_performance || []).filter((r) => matchesModelSeries(r.version, version) && r.model === 'season_blend'));
-      })
-      .catch(() => {
-        if (active) setExtrasError(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [extrasOpen, updated, season, version]);
 
   const seasonParlays = useMemo(
     () => (rawParlays ? computeParlayAnalytics(rawParlays, { selectedSeason: season }) : null),
@@ -814,28 +793,6 @@ export default function Picks({ onAddBet }) {
             </div>
             {ledger(resultsFirst)}
           </section>
-
-          <details className="ui-card p-5" onToggle={(e) => setExtrasOpen(e.currentTarget.open)}>
-            <summary className="cursor-pointer font-semibold text-sm">Basement Line practice picks</summary>
-            {extrasOpen &&
-              (extrasError ? (
-                <p role="alert" className="mt-2 text-sm">
-                  Couldn’t load practice results. Use Refresh to try again.
-                </p>
-              ) : !extras ? (
-                <p className="mt-2 text-sm">Loading results…</p>
-              ) : extras.length ? (
-                <div className="mt-2 space-y-1">
-                  {extras.map((r) => (
-                    <p key={r.book} className="text-sm">
-                      {r.book} · {r.wins} won · {r.losses} lost · {r.pushes} tied · {r.pending} waiting
-                    </p>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-2 text-sm text-slate-400">No practice picks recorded yet.</p>
-              ))}
-          </details>
         </>
       )}
     </main>
