@@ -88,6 +88,10 @@ jobs:
         if: ${{ !inputs.backfill_pending }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PICK_ALERT_WEBHOOK_URL: ${{ secrets.PICK_ALERT_WEBHOOK_URL }}
         run: python3 -c "import json; from src.services.ncaam_publisher import publish_slate; res = publish_slate(); print('[TOP6_PUBLISH]', json.dumps(res, default=str))"
 
       - name: Record both DK/FD spread sides for Today

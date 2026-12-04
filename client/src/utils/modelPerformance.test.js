@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeClvStats,
   computePerformanceDiagnostics,
   formatLineAndOdds,
   formatMarketLabel,
@@ -130,5 +131,33 @@ describe('modelPerformance helpers', () => {
     expect(matchesModelSeries('2.5.1-market-first', '3.0.5-dk-fd')).toBe(false);
     expect(matchesModelSeries('3.1.0-dk-fd', '3.0.5-dk-fd')).toBe(false);
     expect(matchesModelSeries(null, '3.0.5-dk-fd')).toBe(false);
+  });
+
+  it('computes closing line value (CLV) beat rate and average points', () => {
+    const clv = computeClvStats([
+      { market_type: 'SPREAD', clv_points: 1.5 },
+      { market_type: 'SPREAD', bet_line: -3.5, close_line: -5.0 },
+      { market_type: 'TOTAL', selection: 'OVER 140.5', bet_line: 140.5, close_line: 142.0 },
+      { market_type: 'TOTAL', selection: 'UNDER 150.5', bet_line: 150.5, close_line: 152.0 },
+      { market_type: 'SPREAD', bet_line: 4.5, close_line: 4.5 },
+      { market_type: 'MONEYLINE', bet_price: -120 },
+    ]);
+
+    expect(clv.tracked).toBe(5);
+    expect(clv.beat).toBe(3);
+    expect(clv.missed).toBe(1);
+    expect(clv.flat).toBe(1);
+    expect(clv.beatPct).toBeCloseTo(60, 1);
+    expect(clv.avgClv).toBeCloseTo(0.6, 2);
+
+    const empty = computeClvStats([]);
+    expect(empty).toEqual({
+      tracked: 0,
+      beat: 0,
+      missed: 0,
+      flat: 0,
+      beatPct: null,
+      avgClv: null,
+    });
   });
 });

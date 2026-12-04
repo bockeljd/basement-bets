@@ -14,7 +14,9 @@ import {
 } from 'recharts';
 import api from '../api/axios';
 import {
+  computeClvStats,
   computeRecordStats,
+  computeRowClvPoints,
   computeRowProfitUnits,
   formatLineAndOdds,
   formatMarketLabel,
@@ -311,6 +313,7 @@ export default function Picks({ onAddBet }) {
   const stats = useMemo(() => computeRecordStats(core), [core]);
   const fullSeasonMainStats = useMemo(() => computeRecordStats(allCore), [allCore]);
   const riskStats = useMemo(() => computeRecordStats(risk), [risk]);
+  const clvStats = useMemo(() => computeClvStats(core), [core]);
 
   const recentForm = useMemo(() => {
     const decided = core
@@ -351,7 +354,7 @@ export default function Picks({ onAddBet }) {
       };
     });
     const mGroups = [...markets]
-      .map(([name, rows]) => ({ name, ...computeRecordStats(rows) }))
+      .map(([name, rows]) => ({ name, ...computeRecordStats(rows), clv: computeClvStats(rows) }))
       .sort((a, b) => b.profitUnits - a.profitUnits);
     return { dailySeries: series, marketGroups: mGroups };
   }, [core]);
@@ -441,6 +444,7 @@ export default function Picks({ onAddBet }) {
           const outcome = normalizeOutcome(getRawOutcome(r));
           const isHigherRisk = performanceGroup(r) === 'smart';
           const dayStr = getPerformanceDay(r);
+          const clv = computeRowClvPoints(r);
           return (
             <li key={r.prediction_id || r.id || r.event_id} className="flex flex-wrap justify-between gap-3 py-3">
               <div className="min-w-0">
@@ -455,6 +459,15 @@ export default function Picks({ onAddBet }) {
                 <div className="text-sm text-slate-300">{formatMatchup(r)}</div>
                 <div className="text-xs text-slate-400">
                   {shortDate(dayStr)} {tipLabel(r)} · {r.book} · {formatLineAndOdds(r)}
+                  {clv !== null && (
+                    <span className={clv > 0 ? 'text-emerald-300' : clv < 0 ? 'text-amber-300' : 'text-slate-400'}>
+                      {clv > 0
+                        ? ` · Beat close +${clv.toFixed(1)}`
+                        : clv < 0
+                          ? ` · Missed close −${Math.abs(clv).toFixed(1)}`
+                          : ' · Matched close'}
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="text-right">
@@ -592,7 +605,7 @@ export default function Picks({ onAddBet }) {
               )}
             </div>
 
-            <div className="grid gap-5 grid-cols-2 sm:grid-cols-3">
+            <div className={`grid gap-5 grid-cols-2 ${clvStats.tracked > 0 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
               <div>
                 <p className="text-xs text-slate-400">Profit ($10/bet)</p>
                 <p className={`text-3xl font-bold ${moneyColor(stats.profitUnits)}`}>{dollars(stats.profitUnits)}</p>
@@ -608,6 +621,17 @@ export default function Picks({ onAddBet }) {
                   {stats.settled ? `${stats.roiPct.toFixed(1)}%` : '—'}
                 </p>
               </div>
+              {clvStats.tracked > 0 && (
+                <div title="How often our locked line was better than the final line before tip-off">
+                  <p className="text-xs text-slate-400">Beat Closing Line</p>
+                  <p className={`text-3xl font-bold ${clvStats.beatPct >= 50 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                    {`${clvStats.beatPct.toFixed(0)}%`}
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    {`Avg ${clvStats.avgClv >= 0 ? '+' : '−'}${Math.abs(clvStats.avgClv).toFixed(2)} pts · ${clvStats.tracked} tracked`}
+                  </p>
+                </div>
+              )}
             </div>
 
             <ResultsBar stats={stats} />
@@ -738,7 +762,17 @@ export default function Picks({ onAddBet }) {
                   <div key={g.name} className="space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                       <strong>{g.name}</strong>
-                      <div className="flex items-center gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-3 text-xs">
+                        {g.clv?.tracked > 0 && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                              g.clv.avgClv >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
+                            }`}
+                            title="How often our line beat the closing line for this bet type"
+                          >
+                            {`Beat close ${g.clv.beatPct.toFixed(0)}% (${g.clv.avgClv >= 0 ? '+' : '−'}${Math.abs(g.clv.avgClv).toFixed(1)} pts)`}
+                          </span>
+                        )}
                         <span className="text-slate-400">{recordLine(g)}</span>
                         <strong className={moneyColor(g.profitUnits)}>{dollars(g.profitUnits)}</strong>
                       </div>

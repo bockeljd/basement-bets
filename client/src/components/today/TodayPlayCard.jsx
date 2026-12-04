@@ -288,25 +288,29 @@ const TodayPlayCard = ({
 
           {!liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && isLocked && effLiveQuote && (
             <div
-              className={`flex items-start gap-1.5 text-xs leading-snug pt-0.5 ${
-                effLiveQuote.status === 'MOVED_PAST' || effLiveQuote.status === 'MOVED_SLIGHT'
-                  ? 'text-amber-300'
-                  : 'text-emerald-300'
+              className={`mt-1.5 rounded-lg border px-2.5 py-1.5 flex items-start gap-2 text-xs font-medium leading-snug ${
+                effLiveQuote.status === 'MOVED_PAST'
+                  ? 'bg-rose-500/15 border-rose-400/35 text-rose-200'
+                  : effLiveQuote.status === 'MOVED_SLIGHT'
+                    ? 'bg-amber-500/12 border-amber-400/30 text-amber-200'
+                    : effLiveQuote.status === 'BETTER'
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                      : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
               }`}
             >
               {effLiveQuote.status === 'MOVED_PAST' || effLiveQuote.status === 'MOVED_SLIGHT' ? (
-                <AlertTriangle size={13} className="shrink-0 mt-0.5" aria-hidden="true" />
+                <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
               ) : (
-                <CheckCircle2 size={13} className="shrink-0 mt-0.5" aria-hidden="true" />
+                <CheckCircle2 size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
               )}
               <span>
                 {effLiveQuote.status === 'MOVED_PAST'
-                  ? `Line moved to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book} — skip if you missed ${lockedLineDisplay || fmtOdds(rec?.price)}`
+                  ? `Line moved — skip if you missed ${lockedLineDisplay || fmtOdds(rec?.price)} (now ${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)} at ${effLiveQuote.book})`
                   : effLiveQuote.status === 'MOVED_SLIGHT'
-                    ? `Moved slightly to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book}`
+                    ? `Line shifted slightly to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)} at ${effLiveQuote.book}`
                     : effLiveQuote.status === 'BETTER'
-                      ? `Better line now: ${liveLineDisplay ? `${liveLineDisplay} ` : ''}(${fmtOdds(effLiveQuote.price)}) at ${effLiveQuote.book}`
-                      : `Still at ${effLiveQuote.book} (${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)})`}
+                      ? `Better line available now: ${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)} at ${effLiveQuote.book}`
+                      : `Still available at ${effLiveQuote.book} (${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)})`}
               </span>
             </div>
           )}

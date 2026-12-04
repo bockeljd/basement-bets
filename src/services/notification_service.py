@@ -1,0 +1,186 @@
+"""Non-blocking webhook alerts (Discord / Telegram / generic webhook) when NCAAM picks lock."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import urllib.request
+from typing import Any, Dict, List, Optional
+
+try:
+    from zoneinfo import ZoneInfo
+except Exception:  # pragma: no cover
+    ZoneInfo = None  # type: ignore
+
+DEFAULT_DASHBOARD_URL = "https://basement-bets.vercel.app"
+
+
+def _fmt_american_odds(price: Any) -> str:
+    try:
+        val = int(round(float(price)))
+    except (TypeError, ValueError):
+        return ""
+    if val == 0:
+        return ""
+    return f"+{val}" if val > 0 else str(val)
+
+
+def _fmt_tip_et(start_time: Any) -> str:
+    if not start_time:
+        return ""
+    parsed: Optional[dt.datetime] = None
+    if isinstance(start_time, dt.datetime):
+        parsed = start_time
+    elif isinstance(start_time, str):
+        raw = start_time.strip()
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            parsed = dt.datetime.fromisoformat(raw)
+        except ValueError:
+            return ""
+    if parsed is None:
+        return ""
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    if ZoneInfo is not None:
+        local = parsed.astimezone(ZoneInfo("America/New_York"))
+    else:  # pragma: no cover
+        local = parsed.astimezone(dt.timezone(dt.timedelta(hours=-5)))
+    return local.strftime("%-I:%M %p ET")
+
+
+def _fmt_pick_line(pick: Dict[str, Any]) -> str:
+    rank = pick.get("rank")
+    prefix = f"#{rank} " if rank else ""
+    selection = str(pick.get("selection") or "").strip() or "Pick"
+    market = str(pick.get("market_type") or "").upper()
+    line = pick.get("bet_line")
+    odds_str = _fmt_american_odds(pick.get("bet_price"))
+
+    # Append line if not already visible in selection
+    bet_str = selection
+    if line is not None and line != "":
+        try:
+            line_num = float(line)
+            line_disp = f"+{line_num:g}" if ("SPREAD" in market and line_num > 0) else f"{line_num:g}"
+            if line_disp not in selection and f"{line_num:g}" not in selection:
+                bet_str = f"{selection} {line_disp}"
+        except (TypeError, ValueError):
+            pass
+    if odds_str:
+        bet_str = f"{bet_str} ({odds_str})"
+
+    book = str(pick.get("book") or "").strip()
+    away = str(pick.get("away_team") or "").strip()
+    home = str(pick.get("home_team") or "").strip()
+    matchup = f"{away} @ {home}" if away and home else (away or home)
+    tip = _fmt_tip_et(pick.get("start_time"))
+
+    meta_parts = [p for p in (book, matchup, tip) if p]
+    meta = " · ".join(meta_parts)
+    return f"• {prefix}{bet_str}" + (f" — {meta}" if meta else "")
+
+
+def format_locked_picks_text(
+    picks: List[Dict[str, Any]],
+    dashboard_url: Optional[str] = None,
+) -> str:
+    """Format newly locked NCAAM picks into plain-English notification copy."""
+    if not picks:
+        return ""
+    noun = "Pick" if len(picks) == 1 else "Picks"
+    header = f"Basement Bets — {len(picks)} NCAAM {noun} Locked"
+    lines = [header] + [_fmt_pick_line(p) for p in picks]
+    url = (dashboard_url or os.getenv("DASHBOARD_URL") or DEFAULT_DASHBOARD_URL).strip()
+    if url:
+        lines.append(f"View slate: {url}")
+    return "\n".join(lines)
+
+
+def _post_json(url: str, payload: Dict[str, Any], *, timeout: float) -> None:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json", "User-Agent": "BasementBets-Notifier/1.0"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        resp.read()
+
+
+def notify_locked_picks(
+    picks: List[Dict[str, Any]],
+    *,
+    timeout: float = 5.0,
+) -> Dict[str, Any]:
+    """Dispatch non-blocking alerts for newly locked picks to configured webhooks."""
+    if not picks:
+        return {"sent": [], "errors": {}, "skipped": True}
+
+    discord_url = (os.getenv("DISCORD_WEBHOOK_URL") or "").strip()
+    tg_token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+    tg_chat_id = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+    generic_url = (os.getenv("PICK_ALERT_WEBHOOK_URL") or "").strip()
+
+    if not discord_url and not (tg_token and tg_chat_id) and not generic_url:
+        return {"sent": [], "errors": {}, "skipped": True}
+
+    message = format_locked_picks_text(picks)
+    sent: List[str] = []
+    errors: Dict[str, str] = {}
+
+    if discord_url:
+        try:
+            _post_json(discord_url, {"content": message}, timeout=timeout)
+            sent.append("discord")
+        except Exception as exc:
+            errors["discord"] = str(exc)
+
+    if tg_token and tg_chat_id:
+        try:
+            tg_url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
+            _post_json(
+                tg_url,
+                {"chat_id": tg_chat_id, "text": message, "disable_web_page_preview": True},
+                timeout=timeout,
+            )
+            sent.append("telegram")
+        except Exception as exc:
+            errors["telegram"] = str(exc)
+
+    if generic_url:
+        try:
+            _post_json(
+                generic_url,
+                {
+                    "event": "ncaam_picks_locked",
+                    "count": len(picks),
+                    "message": message,
+                    "picks": [
+                        {
+                            "rank": p.get("rank"),
+                            "event_id": p.get("event_id"),
+                            "selection": p.get("selection"),
+                            "market_type": p.get("market_type"),
+                            "bet_line": p.get("bet_line"),
+                            "bet_price": p.get("bet_price"),
+                            "book": p.get("book"),
+                            "home_team": p.get("home_team"),
+                            "away_team": p.get("away_team"),
+                            "start_time": p.get("start_time").isoformat()
+                            if isinstance(p.get("start_time"), dt.datetime)
+                            else p.get("start_time"),
+                        }
+                        for p in picks
+                    ],
+                },
+                timeout=timeout,
+            )
+            sent.append("webhook")
+        except Exception as exc:
+            errors["webhook"] = str(exc)
+
+    return {"sent": sent, "errors": errors, "skipped": False}

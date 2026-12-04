@@ -306,6 +306,8 @@ export default function PerformanceView({
         </div>
       </div>
 
+      <ActualsModelReconciliationCard />
+
       {recentDkFdBets.length > 0 && (
         <div className="bg-slate-900 border border-slate-800 p-5 rounded-xl">
           <div className="flex items-center justify-between gap-2 mb-3">

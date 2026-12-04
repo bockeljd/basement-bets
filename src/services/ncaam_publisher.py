@@ -167,6 +167,7 @@ def publish_slate(date_et=None):
         lock_immediate = str(os.getenv("NCAAM_LOCK_IMMEDIATE", "0")).strip().lower() not in ("0", "false", "no")
         lock_window_minutes = int(os.getenv("NCAAM_LOCK_WINDOW_MINUTES", "180"))
         pending = []
+        newly_locked = []
         candidates = rank_top6_items(candidates, limit=None if lock_immediate else len(free_ranks))
         for item in candidates:
             if not free_ranks:
@@ -220,6 +221,20 @@ def publish_slate(date_et=None):
                 free_ranks.pop(0)
                 seen.add(item["event_id"])
                 passes.pop(item["event_id"], None)
+                newly_locked.append({
+                    "rank": item.get("rank"),
+                    "event_id": item.get("event_id"),
+                    "selection": item.get("selection"),
+                    "market_type": item.get("market_type"),
+                    "bet_line": item.get("bet_line"),
+                    "bet_price": item.get("bet_price"),
+                    "book": item.get("book"),
+                    "home_team": item.get("home_team"),
+                    "away_team": item.get("away_team"),
+                    "start_time": row["start_time"],
+                    "edge": item.get("edge") or item.get("ev_per_unit") or item.get("ev"),
+                    "win_prob": item.get("win_prob"),
+                })
             else:
                 pending.append(item)
                 stale_holds[item["event_id"]] = "Waiting for a verified same-book pair before deadline"
@@ -232,6 +247,12 @@ def publish_slate(date_et=None):
         _exec(conn,"UPDATE recommended_slates SET rolling_board=%s WHERE id=%s",(Json(board),slate_id))
         items = _slate_items(conn, slate_id)
         conn.commit()
+        if newly_locked:
+            try:
+                from src.services.notification_service import notify_locked_picks
+                notify_locked_picks(newly_locked)
+            except Exception as exc:
+                print(f"[NCAAM_PUBLISHER] Warning: pick-lock notification failed: {exc}")
         status = "rolling" if board["open"] else ("locked" if items else "no_eligible_picks")
         return {"status": status,
                 "slate_id": slate_id, "items": items, **board}

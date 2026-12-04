@@ -9,12 +9,12 @@ on:
       odds_keep_days:
         description: 'Days of full intermediate odds_snapshots history to retain'
         required: false
-        default: '14'
+        default: '10'
         type: string
       ephemeral_keep_days:
         description: 'Days of ephemeral enrichment/props/traces to retain'
         required: false
-        default: '30'
+        default: '21'
         type: string
       compact:
         description: 'Run VACUUM FULL on pruned tables (one-time space reclamation)'
@@ -52,11 +52,15 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
-          ODDS_KEEP_DAYS: ${{ inputs.odds_keep_days || '14' }}
-          EPHEMERAL_KEEP_DAYS: ${{ inputs.ephemeral_keep_days || '30' }}
+          ODDS_KEEP_DAYS: ${{ inputs.odds_keep_days || '10' }}
+          EPHEMERAL_KEEP_DAYS: ${{ inputs.ephemeral_keep_days || '21' }}
           RUN_COMPACT: ${{ inputs.compact == true && '1' || '0' }}
           RUN_DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
+          if [ "${EVENT_NAME}" = "schedule" ] && [ "$(date -u +%u)" = "7" ]; then
+            RUN_COMPACT="1"
+          fi
           args=(
             --odds-keep-days "${ODDS_KEEP_DAYS}"
             --ephemeral-keep-days "${EPHEMERAL_KEEP_DAYS}"

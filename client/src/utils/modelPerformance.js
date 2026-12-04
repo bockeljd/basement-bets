@@ -897,3 +897,64 @@ export const computePerformanceDiagnostics = (rows = [], modelLearning = null) =
     allGamesCount: Number(modelLearning?.all_games_summary?.n_games || 0),
   };
 };
+
+export const computeRowClvPoints = (row) => {
+  if (!row) return null;
+  if (row.clv_points !== null && row.clv_points !== undefined && row.clv_points !== '') {
+    const direct = Number(row.clv_points);
+    if (Number.isFinite(direct)) return direct;
+  }
+  const rawClose = row.close_line;
+  const rawBet = row.bet_line ?? row.line;
+  if (
+    rawClose === null ||
+    rawClose === undefined ||
+    rawClose === '' ||
+    rawBet === null ||
+    rawBet === undefined ||
+    rawBet === ''
+  ) {
+    return null;
+  }
+  const cl = Number(rawClose);
+  const bl = Number(rawBet);
+  if (!Number.isFinite(cl) || !Number.isFinite(bl)) return null;
+
+  const mt = normalizeMarketType(row);
+  if (mt === 'SPREAD' || mt === 'SPREAD_1H') {
+    return Number((bl - cl).toFixed(2));
+  }
+  if (mt === 'TOTAL' || mt === 'TOTAL_1H') {
+    const selUp = String(row.selection || row.pick || row.side || '').toUpperCase();
+    if (selUp.includes('UNDER')) return Number((bl - cl).toFixed(2));
+    if (selUp.includes('OVER')) return Number((cl - bl).toFixed(2));
+  }
+  return null;
+};
+
+export const computeClvStats = (rows) => {
+  let tracked = 0;
+  let beat = 0;
+  let missed = 0;
+  let flat = 0;
+  let sum = 0;
+
+  for (const r of rows || []) {
+    const val = computeRowClvPoints(r);
+    if (val === null || !Number.isFinite(val)) continue;
+    tracked += 1;
+    sum += val;
+    if (val > 0) beat += 1;
+    else if (val < 0) missed += 1;
+    else flat += 1;
+  }
+
+  return {
+    tracked,
+    beat,
+    missed,
+    flat,
+    beatPct: tracked > 0 ? (beat / tracked) * 100 : null,
+    avgClv: tracked > 0 ? sum / tracked : null,
+  };
+};

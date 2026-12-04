@@ -54,9 +54,11 @@ def main():
     adapter = OddsAdapter()
     client = OddsFetcherService()
     
-    # Leagues to ingest (add MLB automatically during March-Nov season or explicit env override)
-    leagues = ['ncaab', 'nba']
+    # Ingest NCAAM by default; NBA/MLB only when explicitly enabled
+    leagues = ['ncaab']
     try:
+        if os.getenv('INGEST_NBA_ODDS', '').strip().lower() in ('1', 'true', 'yes'):
+            leagues.append('nba')
         mlb_override = os.getenv('INGEST_MLB_ODDS', '').strip().lower()
         in_mlb_window = datetime.datetime.now().month in (3, 4, 5, 6, 7, 8, 9, 10)
         if mlb_override in ('1', 'true', 'yes') or (mlb_override == '' and in_mlb_window):

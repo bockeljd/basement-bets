@@ -1348,7 +1348,7 @@ def test_odds_api_client_free_tier_budget_caps_and_adaptive_ttl(monkeypatch):
     assert r_cached["credits_spent"] == 0
     assert len(calls) == 1
 
-    # 4. 90m-old cache: quiet window (4h TTL) reuses cache; peak window (75m TTL) refreshes
+    # 4. 90m-old cache: quiet window (6h TTL) reuses cache; peak 3.5h lock window (45m TTL) refreshes
     cached_payload, _ = client._mem_cache[client.SHARP_CACHE_KEY]
     client._mem_cache[client.SHARP_CACHE_KEY] = (cached_payload, time.time() - 5400.0)
     monkeypatch.setattr(client, "_active_ncaam_tip_window", lambda horizon_hours=10: (3, 240.0))
@@ -1356,7 +1356,7 @@ def test_odds_api_client_free_tier_budget_caps_and_adaptive_ttl(monkeypatch):
     assert r_quiet["status"] == "cache_fresh"
     assert len(calls) == 1
 
-    monkeypatch.setattr(client, "_active_ncaam_tip_window", lambda horizon_hours=10: (3, 60.0))
+    monkeypatch.setattr(client, "_active_ncaam_tip_window", lambda horizon_hours=10: (3, 180.0))
     r_peak_refresh = client.fetch_ncaam_sharp_odds_budgeted()
     assert r_peak_refresh["status"] == "ok"
     assert r_peak_refresh["credits_spent"] == 2
