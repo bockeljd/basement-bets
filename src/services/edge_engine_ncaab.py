@@ -119,8 +119,19 @@ def _norm(s: str) -> str:
 
 
 def build_team_mapper(conn) -> callable:
-    src = _exec(conn, "SELECT DISTINCT team_text FROM bt_team_features_daily").fetchall()
-    source_names = [r[0] for r in src if r and r[0]]
+    source_set = set()
+    for sql in (
+        "SELECT DISTINCT team_text FROM bt_team_features_daily",
+        "SELECT DISTINCT team_text FROM bt_team_metrics_daily",
+    ):
+        try:
+            src = _exec(conn, sql).fetchall()
+            for r in src:
+                if r and r[0]:
+                    source_set.add(r[0])
+        except Exception:
+            pass
+    source_names = sorted(source_set)
     norm_to_source = {_norm(s): s for s in source_names if s}
     norm_sources = [(_norm(s), s) for s in source_names if s]
     norm_sources.sort(key=lambda t: len(t[0]), reverse=True)
@@ -136,16 +147,29 @@ def build_team_mapper(conn) -> callable:
 
     def map_name(name: str) -> str:
         n = _norm(name)
-        if n in norm_to_source:
-            return norm_to_source[n]
+        n_st = re.sub(r'\bstate\b', 'st', n)
+        candidates = [n] if n_st == n else [n, n_st]
+
+        for cand in candidates:
+            if cand in norm_to_source:
+                return norm_to_source[cand]
         for k, v in manual.items():
-            if k in n:
+            if any(k in cand for cand in candidates):
                 vv = _norm(v)
                 if vv in norm_to_source:
                     return norm_to_source[vv]
+        best_match = None
+        best_len = -1
         for ns, orig in norm_sources:
-            if ns and (n.startswith(ns) and (len(n) == len(ns) or n[len(ns)] == ' ')):
-                return orig
+            if not ns:
+                continue
+            for cand in candidates:
+                if cand.startswith(ns) and (len(cand) == len(ns) or cand[len(ns)] == ' '):
+                    if len(ns) > best_len:
+                        best_len = len(ns)
+                        best_match = orig
+        if best_match is not None:
+            return best_match
         return name
 
     return map_name

@@ -337,19 +337,28 @@ def _build_benchmarks_at_cutoff(
     cutoff: datetime,
     *,
     window_minutes: int = 90,
+    sharp_window_minutes: Optional[int] = None,
 ) -> Dict[Tuple[str, str], Dict[str, Any]]:
     """Build latest quotes per (book, market, side) within [cutoff-window, cutoff]."""
     cutoff_dt = _to_utc(cutoff)
     if cutoff_dt is None:
         return {}
-    earliest = cutoff_dt - timedelta(minutes=window_minutes)
+    retail_earliest = cutoff_dt - timedelta(minutes=window_minutes)
+    sharp_earliest = (
+        cutoff_dt - timedelta(minutes=max(int(sharp_window_minutes), int(window_minutes)))
+        if sharp_window_minutes is not None
+        else retail_earliest
+    )
     latest_by_bms: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for s in snaps:
         cap = _to_utc(s.get("captured_at"))
-        if cap is None or cap > cutoff_dt or cap < earliest:
+        if cap is None or cap > cutoff_dt:
             continue
         bk = _norm_book(s.get("book"))
         if not is_named_live_book(bk):
+            continue
+        earliest = sharp_earliest if is_sharp_book(bk) else retail_earliest
+        if cap < earliest:
             continue
         mkt = str(s.get("market_type") or "").upper()
         sd = str(s.get("side") or "").upper()

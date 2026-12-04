@@ -4601,41 +4601,101 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                 '_mapped_away': a_map
             })
 
+        import re as _re
+
+        def _valid_rec(*candidates):
+            for c in candidates:
+                s = str(c or '').strip()
+                if _re.match(r'^\d+-\d+$', s):
+                    return s
+            return None
+
         kenpom_map = {}
+        torvik_map = {}
+        net_record_map = {}
         if teams:
             from datetime import date as _date
             from src.utils.ncaam_season import season_start_date_for_game
             season_floor = str(season_start_date_for_game(_date.today()))
-            krow = _exec(conn, """
-                SELECT team_name, rank, conf AS conference, record,
-                       adj_em, adj_o, adj_d, adj_t, updated_at
-                FROM kenpom_team_ratings_daily
-                WHERE asof_date = (
-                    SELECT MAX(asof_date) FROM kenpom_team_ratings_daily WHERE asof_date >= %s
-                )
-                  AND team_name = ANY(%s)
-            """, (season_floor, list(teams),)).fetchall()
-            if not krow:
+            try:
                 krow = _exec(conn, """
-                    SELECT team_name, rank, conference, record,
+                    SELECT DISTINCT ON (team_name)
+                           team_name, rank, conf AS conference, record,
                            adj_em, adj_o, adj_d, adj_t, updated_at
-                    FROM kenpom_ratings
+                    FROM kenpom_team_ratings_daily
+                    WHERE asof_date >= %s
+                      AND team_name = ANY(%s)
+                    ORDER BY team_name, asof_date DESC
+                """, (season_floor, list(teams),)).fetchall()
+                for r in krow:
+                    kenpom_map[r['team_name']] = dict(r)
+            except Exception:
+                pass
+            missing_kp = [t for t in teams if t not in kenpom_map]
+            if missing_kp:
+                try:
+                    kfallback = _exec(conn, """
+                        SELECT team_name, rank, conference, record,
+                               adj_em, adj_o, adj_d, adj_t, updated_at
+                        FROM kenpom_ratings
+                        WHERE team_name = ANY(%s)
+                    """, (missing_kp,)).fetchall()
+                    for r in kfallback:
+                        kenpom_map[r['team_name']] = dict(r)
+                except Exception:
+                    pass
+
+            try:
+                trow = _exec(conn, """
+                    SELECT team_name, adj_o, adj_d, adj_net, barthag, rank
+                    FROM torvik_ratings
                     WHERE team_name = ANY(%s)
                 """, (list(teams),)).fetchall()
-            for r in krow:
-                kenpom_map[r['team_name']] = dict(r)
+                for r in trow:
+                    torvik_map[r['team_name']] = dict(r)
+            except Exception:
+                pass
 
-        torvik_map = {}
-        try:
-            trow = _exec(conn, """
-                SELECT team_name, adj_o, adj_d, adj_net, barthag, rank
-                FROM torvik_ratings
-                WHERE team_name = ANY(%s)
-            """, (list(teams),)).fetchall()
-            for r in trow:
-                torvik_map[r['team_name']] = dict(r)
-        except Exception:
-            pass
+            try:
+                bt_rows = _exec(conn, """
+                    SELECT DISTINCT ON (team_text)
+                           team_text AS team_name, record, adj_off, adj_def, adj_tempo, torvik_rank
+                    FROM bt_team_metrics_daily
+                    WHERE team_text = ANY(%s)
+                    ORDER BY team_text, date DESC
+                """, (list(teams),)).fetchall()
+                for r in bt_rows:
+                    d = dict(r)
+                    cur = torvik_map.setdefault(d['team_name'], {'team_name': d['team_name']})
+                    rec_val = _valid_rec(d.get('record'))
+                    if rec_val and not _valid_rec(cur.get('record')):
+                        cur['record'] = rec_val
+                    if cur.get('adj_o') is None and d.get('adj_off') is not None:
+                        cur['adj_o'] = d.get('adj_off')
+                    if cur.get('adj_d') is None and d.get('adj_def') is not None:
+                        cur['adj_d'] = d.get('adj_def')
+                    if cur.get('rank') is None and d.get('torvik_rank') is not None:
+                        cur['rank'] = d.get('torvik_rank')
+            except Exception:
+                pass
+
+            missing_rec_teams = [
+                t for t in teams
+                if not _valid_rec((kenpom_map.get(t) or {}).get('record'), (torvik_map.get(t) or {}).get('record'))
+            ]
+            if missing_rec_teams:
+                try:
+                    nrows = _exec(conn, """
+                        SELECT team_name, record
+                        FROM ncaam_net_rankings
+                        WHERE team_name = ANY(%s)
+                    """, (missing_rec_teams,)).fetchall()
+                    for r in nrows:
+                        rec_val = _valid_rec(r['record'])
+                        if rec_val:
+                            net_record_map[r['team_name']] = rec_val
+                except Exception:
+                    pass
 
         matchups = []
         for ev in mapped_events:
@@ -4658,16 +4718,22 @@ def _build_matchup_profiles_payload(date: str) -> dict:
             for k in list(ak.keys()):
                 if hasattr(ak[k], 'isoformat'):
                     ak[k] = str(ak[k])
+            home_torvik = dict(torvik_map.get(h_map) or {})
+            away_torvik = dict(torvik_map.get(a_map) or {})
+            home_rec = _valid_rec(hk.get('record'), home_torvik.get('record'), net_record_map.get(h_map))
+            away_rec = _valid_rec(ak.get('record'), away_torvik.get('record'), net_record_map.get(a_map))
             matchups.append({
                 'event_id': ev['id'],
                 'home_team': home,
                 'away_team': away,
                 'start_time': st,
                 'day_et': str(ev.get('day_et', '')),
+                'home_record': home_rec,
+                'away_record': away_rec,
                 'home_kenpom': hk,
                 'away_kenpom': ak,
-                'home_torvik': torvik_map.get(h_map, {}),
-                'away_torvik': torvik_map.get(a_map, {}),
+                'home_torvik': home_torvik,
+                'away_torvik': away_torvik,
             })
 
     return {'date': date, 'matchups': matchups}

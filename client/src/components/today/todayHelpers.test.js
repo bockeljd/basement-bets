@@ -782,6 +782,13 @@ describe('Today recommendations', () => {
       { team_stats: { away: { record: '3-3' }, home: { record: '5-1' } } }
     );
     expect(fromCtx).toEqual({ awayRecord: '3-3', homeRecord: '5-1' });
+
+    const fromTopOrTorvik = resolveMatchupRecords(
+      { away_record: '1-5', home_record: '2-4' },
+      { away_record: '7-1', home_kenpom: {}, home_torvik: { record: '5-3' } },
+      null
+    );
+    expect(fromTopOrTorvik).toEqual({ awayRecord: '7-1', homeRecord: '5-3' });
   });
 });
 

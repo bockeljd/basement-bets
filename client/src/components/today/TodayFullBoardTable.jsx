@@ -13,6 +13,8 @@ import {
   getRecommendedBetSize,
   getBetTimingGuidance,
   getOutcomeOutlineClasses,
+  formatTeamWithRecord,
+  resolveMatchupRecords,
 } from './todayHelpers';
 
 const formatFavSpread = (homeSpread, homeTeam, awayTeam) => {
@@ -62,6 +64,7 @@ const TodayFullBoardTable = ({
   leagueFilter = 'NCAAM',
   rowTopPicks = {},
   rowTopPicksByKey = {},
+  matchupProfiles = {},
   bankroll = null,
   initialStatusFilter = 'all',
   filterSignal = 0,
@@ -291,6 +294,9 @@ const TodayFullBoardTable = ({
                 const isBetLost = isActionable && rec && liveInfo.trendVerdict === 'LOST';
                 const isBetPush = isActionable && rec && liveInfo.trendVerdict === 'PUSH';
                 const isBetSettled = isBetWon || isBetLost || isBetPush;
+                const { awayRecord, homeRecord } = resolveMatchupRecords(game, matchupProfiles?.[game.id] || null, ctx);
+                const awayDisplay = formatTeamWithRecord(game.away_team, awayRecord);
+                const homeDisplay = formatTeamWithRecord(game.home_team, homeRecord);
                 const isLeanHit = !isActionable && Boolean(lean) && liveInfo.trendVerdict === 'WON';
                 const isLeanMiss = !isActionable && Boolean(lean) && liveInfo.trendVerdict === 'LOST';
                 const isLeanPush = !isActionable && Boolean(lean) && liveInfo.trendVerdict === 'PUSH';
@@ -367,7 +373,7 @@ const TodayFullBoardTable = ({
                         <div className="flex flex-col gap-0.5 min-w-0">
                           <div className="flex items-center justify-between gap-2 min-w-0">
                             <span className="font-semibold text-slate-100 group-hover:text-indigo-300 transition-colors truncate">
-                              {game.away_team}
+                              {awayDisplay}
                             </span>
                             {game.away_score != null && (
                               <span className={`font-mono font-bold ${liveInfo.isLive ? 'text-amber-300' : 'text-slate-200'}`}>
@@ -381,7 +387,7 @@ const TodayFullBoardTable = ({
                                 {game?.neutral_site ? 'vs' : '@'}
                               </span>
                               <span className="font-semibold text-slate-200 group-hover:text-indigo-300 transition-colors truncate">
-                                {game.home_team}
+                                {homeDisplay}
                               </span>
                               {Boolean(game?.neutral_site) && (
                                 <span

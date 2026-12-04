@@ -202,8 +202,20 @@ export const formatTeamWithRecord = (teamName, record) => {
 };
 
 export const resolveMatchupRecords = (game, matchupProfile = null, context = null) => ({
-  awayRecord: matchupProfile?.away_kenpom?.record || context?.team_stats?.away?.record || game?.away_record || null,
-  homeRecord: matchupProfile?.home_kenpom?.record || context?.team_stats?.home?.record || game?.home_record || null,
+  awayRecord:
+    matchupProfile?.away_record ||
+    matchupProfile?.away_kenpom?.record ||
+    matchupProfile?.away_torvik?.record ||
+    context?.team_stats?.away?.record ||
+    game?.away_record ||
+    null,
+  homeRecord:
+    matchupProfile?.home_record ||
+    matchupProfile?.home_kenpom?.record ||
+    matchupProfile?.home_torvik?.record ||
+    context?.team_stats?.home?.record ||
+    game?.home_record ||
+    null,
 });
 
 export const normalizeMovementTag = (tag) => {

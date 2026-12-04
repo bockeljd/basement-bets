@@ -4337,7 +4337,13 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
         candidates_eval: List[Dict[str, Any]] = []
         raw_snaps_td = snap.get('_raw_snaps') if isinstance(snap, dict) else None
-        raw_bench_map = _build_benchmarks_at_cutoff(raw_snaps_td, quote_time, window_minutes=90) if raw_snaps_td else {}
+        raw_bench_map = (
+            _build_benchmarks_at_cutoff(
+                raw_snaps_td, quote_time, window_minutes=90, sharp_window_minutes=360
+            )
+            if raw_snaps_td
+            else {}
+        )
 
         # --- Spread ---
         line_s = snap.get("spread_home")
@@ -5834,7 +5840,14 @@ class NCAAMMarketFirstModelV2(BaseModel):
             FROM odds_snapshots
             WHERE event_id = %s
               AND captured_at <= statement_timestamp()
-              AND (captured_at >= statement_timestamp() - interval '90 minutes' OR lower(book) IN ('open','action_open'))
+              AND (
+                    captured_at >= statement_timestamp() - interval '90 minutes'
+                    OR lower(book) IN ('open','action_open')
+                    OR (
+                        captured_at >= statement_timestamp() - interval '360 minutes'
+                        AND lower(book) IN ('pinnacle','circa','circa sports','lowvig','bookmaker','betonline','betonlineag')
+                    )
+              )
             ORDER BY captured_at DESC, id DESC
         """
         with get_db_connection() as conn:

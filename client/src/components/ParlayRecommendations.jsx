@@ -2,7 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import api from '../api/axios';
 import { loadCache } from '../utils/httpCache';
 import { Zap, Target, Home, TrendingUp, Percent, RefreshCw, PlusCircle, Lock, Clock, Eye } from 'lucide-react';
-import { formatTeamWithRecord, getRecommendedBetSize, getOutcomeOutlineClasses, getParlayTimingGuidance } from './today/todayHelpers';
+import {
+  formatTeamWithRecord,
+  resolveMatchupRecords,
+  getRecommendedBetSize,
+  getOutcomeOutlineClasses,
+  getParlayTimingGuidance,
+} from './today/todayHelpers';
 
 const fmtPct = (x) => {
   const n = Number(x);
@@ -134,9 +140,10 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
           const legTimingUi = legAct ? PARLAY_TIMING_STYLE[legAct] : null;
 
           const legProf = matchupProfiles?.[leg.event_id];
+          const { awayRecord: legAwayRec, homeRecord: legHomeRec } = resolveMatchupRecords(leg, legProf);
           const legMatchupDisplay =
             leg.away_team && leg.home_team
-              ? `${formatTeamWithRecord(leg.away_team, legProf?.away_kenpom?.record)} @ ${formatTeamWithRecord(leg.home_team, legProf?.home_kenpom?.record)}`
+              ? `${formatTeamWithRecord(leg.away_team, legAwayRec)} @ ${formatTeamWithRecord(leg.home_team, legHomeRec)}`
               : leg.matchup;
 
           return (

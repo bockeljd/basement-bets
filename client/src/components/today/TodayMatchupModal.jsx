@@ -28,6 +28,8 @@ import {
   getModelSignalData,
   getRecommendedBetSize,
   getOutcomeOutlineClasses,
+  formatTeamWithRecord,
+  resolveMatchupRecords,
 } from './todayHelpers';
 
 const TodayMatchupModal = ({
@@ -146,6 +148,9 @@ const TodayMatchupModal = ({
   const projectedScore = getProjectedScore(game, analysisResult, topRec);
   const visualData = buildVisualModelData(topRec, game, analysisResult);
   const effectiveContext = analysisResult?.context || cachedMeta?.context || null;
+  const { awayRecord, homeRecord } = resolveMatchupRecords(game, matchupProfile, effectiveContext);
+  const awayLabelWithRecord = formatTeamWithRecord(game?.away_team, awayRecord);
+  const homeLabelWithRecord = formatTeamWithRecord(game?.home_team, homeRecord);
   const isOfficialBet = Boolean(topRec || (cachedMeta?.isActionable && cachedMeta?.rec));
   const liveTargetPick = topRec || cachedMeta?.rec || effectiveContext?.closest_lean || null;
   const liveInfo = getLiveGameStatus(game, liveTargetPick, effectiveContext);
@@ -402,7 +407,7 @@ const TodayMatchupModal = ({
                 )}
               </div>
               <h2 id="matchup-dialog-title" className="mt-1 text-lg sm:text-xl font-bold text-white truncate">
-                {game.away_team} {Boolean(game?.neutral_site || analysisResult?.neutral_site) ? 'vs' : '@'} {game.home_team}
+                {awayLabelWithRecord} {Boolean(game?.neutral_site || analysisResult?.neutral_site) ? 'vs' : '@'} {homeLabelWithRecord}
               </h2>
               {Boolean(game?.neutral_site || analysisResult?.neutral_site || game?.venue || analysisResult?.venue) && (
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">

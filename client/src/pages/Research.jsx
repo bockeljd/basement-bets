@@ -1580,6 +1580,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               leagueFilter={leagueFilter}
               rowTopPicks={rowTopPicks}
               rowTopPicksByKey={rowTopPicksByKey}
+              matchupProfiles={matchupProfiles}
               bankroll={bankroll}
               initialStatusFilter={boardInitialFilter}
               filterSignal={boardFilterSignal}
