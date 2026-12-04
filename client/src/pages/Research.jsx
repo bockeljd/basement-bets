@@ -59,6 +59,26 @@ import '../styles/todayDashboard.css';
 const IS_MLB_SEASON = [2, 3, 4, 5, 6, 7, 8, 9].includes(new Date().getMonth());
 const LEAGUES = IS_MLB_SEASON ? ['NCAAM', 'MLB'] : ['NCAAM'];
 
+const lastRefreshFmt = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
+const formatLastRefreshEt = (isoOrDate) => {
+  if (!isoOrDate) return null;
+  const raw =
+    typeof isoOrDate === 'string' &&
+    /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(isoOrDate) &&
+    !/(Z|[+-]\d{2}:?\d{2})$/i.test(isoOrDate)
+      ? `${isoOrDate.replace(' ', 'T')}Z`
+      : isoOrDate;
+  const dt = new Date(raw);
+  return Number.isFinite(dt.getTime()) ? `${lastRefreshFmt.format(dt)} ET` : null;
+};
+
 const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true }) => {
   const [edges, setEdges] = useState([]);
   const [boardKey, setBoardKey] = useState(null);
@@ -1228,20 +1248,36 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleSmartRefresh}
-            disabled={loading || refreshing || rescoringSlate}
-            title={
-              leagueFilter === 'NCAAM' && selectedDate === getTodayEtStr()
-                ? "Pull latest odds and update today's picks"
-                : 'Reload games and results'
-            }
-            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw size={13} className={loading || refreshing || rescoringSlate ? 'animate-spin' : ''} aria-hidden="true" />
-            <span>{rescoringSlate ? (rescoreProgress || 'Updating...') : refreshing ? 'Refreshing...' : 'Refresh'}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {(() => {
+              const lastRefreshRaw =
+                publicationStatus?.day === selectedDate
+                  ? publicationStatus?.evaluation?.latest_computed_at ||
+                    publicationStatus?.updated_at ||
+                    publicationStatus?.locked_at
+                  : null;
+              const lastRefreshText = formatLastRefreshEt(lastRefreshRaw);
+              return lastRefreshText ? (
+                <span className="text-xs text-slate-400 whitespace-nowrap">
+                  Updated {lastRefreshText}
+                </span>
+              ) : null;
+            })()}
+            <button
+              type="button"
+              onClick={handleSmartRefresh}
+              disabled={loading || refreshing || rescoringSlate}
+              title={
+                leagueFilter === 'NCAAM' && selectedDate === getTodayEtStr()
+                  ? "Pull latest odds and update today's picks"
+                  : 'Reload games and results'
+              }
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw size={13} className={loading || refreshing || rescoringSlate ? 'animate-spin' : ''} aria-hidden="true" />
+              <span>{rescoringSlate ? (rescoreProgress || 'Updating...') : refreshing ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
+          </div>
 
           <div>
             <button

@@ -89,9 +89,6 @@ export default function SlatePublication({ day, initialData, onUpdate }) {
     slate?.evaluation && totalGamesChecked > 0
       ? `${linedEvaluated} of ${totalGamesChecked} games checked`
       : null,
-    slate?.evaluation?.latest_computed_at
-      ? `Updated ${fmtTimeEt(slate.evaluation.latest_computed_at)} ET`
-      : null,
     isStale ? 'Waiting for fresh odds' : null,
   ].filter(Boolean);
 
