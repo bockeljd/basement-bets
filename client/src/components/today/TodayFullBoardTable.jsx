@@ -244,21 +244,26 @@ const TodayFullBoardTable = ({
               >
                 <SortHeaderButton label="Game" column="team" sortConfig={sortConfig} onSort={handleSort} />
               </th>
-              <th scope="col" className="py-2.5 px-2.5">
+              <th scope="col" className="py-2.5 px-2.5 whitespace-nowrap">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Book vs. Model
+                  Spread
+                </span>
+              </th>
+              <th scope="col" className="py-2.5 px-2.5 text-right whitespace-nowrap">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Total
                 </span>
               </th>
               <th
                 scope="col"
-                className="py-2.5 px-2.5"
+                className="py-2.5 px-2.5 min-w-[200px]"
                 aria-sort={sortConfig.key === 'edge' ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
-                <SortHeaderButton label="Pick / Lean" column="edge" sortConfig={sortConfig} onSort={handleSort} />
+                <SortHeaderButton label="Pick" column="edge" sortConfig={sortConfig} onSort={handleSort} />
               </th>
               <th
                 scope="col"
-                className="py-2.5 px-2.5 text-right w-24 whitespace-nowrap"
+                className="py-2.5 px-2.5 text-right w-20 whitespace-nowrap"
                 aria-sort={sortConfig.key === 'conf' ? (sortConfig.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
               >
                 <SortHeaderButton label="Edge" column="conf" sortConfig={sortConfig} onSort={handleSort} align="right" />
@@ -272,7 +277,7 @@ const TodayFullBoardTable = ({
           <tbody className="divide-y divide-slate-800/75">
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-12 text-center text-slate-400">
+                <td colSpan={7} className="py-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <Filter size={26} className="opacity-30" aria-hidden="true" />
                     <p className="text-sm font-medium text-slate-300">No games match this filter.</p>
@@ -290,7 +295,6 @@ const TodayFullBoardTable = ({
                 const totalLine = game.total_line ?? game.total;
                 const bookFav = formatFavSpread(homeSpread, shortHome, shortAway);
                 const ourFav = formatFavSpread(ctx?.fair_spread_home, shortHome, shortAway);
-                const hasFairLines = ctx?.fair_spread_home != null || ctx?.fair_total != null;
                 const matchupLabel = `${game.away_team || 'Away'} at ${game.home_team || 'Home'}`;
                 const sizeInfo = isActionable && rec ? getRecommendedBetSize(rec, bankroll) : null;
                 const isBetWon = isActionable && rec && liveInfo.trendVerdict === 'WON';
@@ -366,7 +370,7 @@ const TodayFullBoardTable = ({
                       )}
                     </td>
 
-                    <th scope="row" data-primary="true" className="py-3.5 px-2.5 align-top min-w-[200px] font-normal text-left">
+                    <th scope="row" data-primary="true" className="py-3.5 px-2.5 align-top min-w-[210px] font-normal text-left">
                       <button
                         type="button"
                         onClick={() => onOpenDetails(game)}
@@ -388,25 +392,23 @@ const TodayFullBoardTable = ({
                             )}
                           </div>
                           <div className="flex items-start justify-between gap-2 min-w-0 text-slate-300">
-                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                              <span className="text-[10px] uppercase tracking-wide text-slate-500">
+                            <span className="font-semibold text-slate-200 group-hover:text-indigo-300 transition-colors leading-snug">
+                              <span className="text-[10px] font-normal uppercase tracking-wide text-slate-500 mr-1.5">
                                 {game?.neutral_site ? 'vs' : '@'}
                               </span>
-                              <span className="font-semibold text-slate-200 group-hover:text-indigo-300 transition-colors leading-snug">
-                                {game.home_team}
-                                {homeHasRec && (
-                                  <span className="text-slate-400 font-normal whitespace-nowrap"> ({homeRecord})</span>
-                                )}
-                              </span>
+                              {game.home_team}
+                              {homeHasRec && (
+                                <span className="text-slate-400 font-normal whitespace-nowrap"> ({homeRecord})</span>
+                              )}
                               {Boolean(game?.neutral_site) && (
                                 <span
-                                  className="shrink-0 px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-200 text-[9px] font-bold uppercase"
+                                  className="ml-1.5 inline-flex align-middle px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-200 text-[9px] font-bold uppercase"
                                   title={[game?.venue, game?.venue_city, game?.venue_state].filter(Boolean).join(', ') || 'Neutral Court'}
                                 >
                                   Neutral
                                 </span>
                               )}
-                            </div>
+                            </span>
                             {game.home_score != null && (
                               <span className={`font-mono font-bold shrink-0 ${liveInfo.isLive ? 'text-amber-300' : 'text-white'}`}>
                                 {game.home_score}
@@ -415,38 +417,48 @@ const TodayFullBoardTable = ({
                           </div>
                           {liveInfo.isLive && !isBetSettled && liveInfo.liveProjTotal != null && liveInfo.liveProjAwayScore != null && liveInfo.liveProjHomeScore != null ? (
                             <span className="text-[11px] text-amber-300/95 font-medium leading-snug">
-                              {liveInfo.isFirstHalfBet ? '1H Pace' : 'Live Pace'}: {shortAway} {liveInfo.liveProjAwayScore} – {shortHome} {liveInfo.liveProjHomeScore} (~{Math.round(liveInfo.liveProjTotal)} pts)
+                              {liveInfo.isFirstHalfBet ? '1H Pace' : 'Live Pace'}: {liveInfo.liveProjAwayScore}–{liveInfo.liveProjHomeScore} (~{Math.round(liveInfo.liveProjTotal)} pts)
                             </span>
                           ) : projScore ? (
-                            <span className="text-[11px] text-sky-300/90 leading-snug">
-                              Proj: {shortAway} {projScore.awayScore} – {shortHome} {projScore.homeScore}
+                            <span className="text-[11px] text-sky-300/90 font-mono leading-snug">
+                              Proj: {projScore.awayScore}–{projScore.homeScore}
                             </span>
                           ) : null}
                         </div>
                       </button>
                     </th>
 
-                    <td data-label="Lines" className="py-3.5 px-2.5 align-top text-slate-300">
+                    <td data-label="Spread" className="py-3.5 px-2.5 align-top whitespace-nowrap text-slate-300">
                       <div className="flex flex-col gap-1 text-xs leading-snug">
                         <span>
                           <span className="text-slate-400">Book:</span>{' '}
-                          <strong className="font-mono text-slate-100">{bookFav || 'No line'}</strong>
-                          {totalLine != null && (
-                            <span className="font-mono text-slate-300 whitespace-nowrap"> · O/U {Number(totalLine).toFixed(1)}</span>
-                          )}
+                          <strong className="font-mono text-slate-100">{bookFav || '—'}</strong>
                         </span>
-                        {hasFairLines && (
+                        {ctx?.fair_spread_home != null && (
                           <span className="text-indigo-300">
                             Model: <span className="font-mono font-medium">{ourFav || '—'}</span>
-                            {ctx.fair_total != null && (
-                              <span className="font-mono whitespace-nowrap"> · O/U {Number(ctx.fair_total).toFixed(1)}</span>
-                            )}
                           </span>
                         )}
                       </div>
                     </td>
 
-                    <td data-label="Pick / Lean" className="py-3.5 px-2.5 align-top min-w-[200px]">
+                    <td data-label="Total" className="py-3.5 px-2.5 align-top text-right whitespace-nowrap text-slate-300">
+                      <div className="flex flex-col items-end gap-1 text-xs leading-snug">
+                        <span>
+                          <span className="text-slate-400">Book:</span>{' '}
+                          <strong className="font-mono text-slate-100">
+                            {totalLine != null ? Number(totalLine).toFixed(1) : '—'}
+                          </strong>
+                        </span>
+                        {ctx?.fair_total != null && (
+                          <span className="text-indigo-300">
+                            Model: <span className="font-mono font-medium">{Number(ctx.fair_total).toFixed(1)}</span>
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    <td data-label="Pick" className="py-3.5 px-2.5 align-top min-w-[200px]">
                       {isActionable && rec ? (
                         <div className="flex flex-col gap-1 min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -534,25 +546,14 @@ const TodayFullBoardTable = ({
                       )}
                     </td>
 
-                    <td data-label="Edge" className="py-3.5 px-2.5 align-top text-right whitespace-nowrap w-24">
+                    <td data-label="Edge" className="py-3.5 px-2.5 align-top text-right whitespace-nowrap w-20">
                       {isActionable && rec ? (
                         <div className="flex flex-col items-end gap-1">
                           <span className="font-mono font-bold text-emerald-300">
                             {recEv !== null ? `+${(recEv * 100).toFixed(1)}%` : '—'}
                           </span>
-                          {recEv !== null && (
-                            <div className="w-16 h-1.5 rounded-full bg-slate-800 overflow-hidden" aria-hidden="true">
-                              <div
-                                className="h-full rounded-full bg-emerald-400"
-                                style={{ width: `${Math.min(100, Math.max(10, Math.abs(recEv * 100) * 10))}%` }}
-                              />
-                            </div>
-                          )}
-                          <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${conf.badgeCls}`}>
-                            {conf.label}
-                          </span>
                           {sizeInfo && (
-                            <span className="text-[10px] font-mono font-semibold text-indigo-200" title={sizeInfo.tierLabel}>
+                            <span className="text-[11px] font-mono font-semibold text-indigo-200" title={sizeInfo.tierLabel}>
                               Bet {sizeInfo.summary}
                             </span>
                           )}
@@ -562,12 +563,6 @@ const TodayFullBoardTable = ({
                           <span className="font-mono text-[11px] text-slate-300">
                             {fmtSigned(lean.ev_pct, 1)}%
                           </span>
-                          <div className="w-16 h-1 rounded-full bg-slate-800 overflow-hidden" aria-hidden="true">
-                            <div
-                              className={`h-full rounded-full ${Number(lean.ev_pct) > 0 ? 'bg-indigo-400/80' : 'bg-slate-600'}`}
-                              style={{ width: `${Math.min(100, Math.max(8, Math.abs(Number(lean.ev_pct) || 0) * 10))}%` }}
-                            />
-                          </div>
                           <span className="text-[10px] uppercase tracking-wide text-slate-500">Lean</span>
                         </div>
                       ) : (
