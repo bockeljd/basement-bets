@@ -1384,3 +1384,158 @@ def test_ncaam_slate_team_key_normalization_and_sql():
     transformed = SLATE_CTE.replace("?", "%s").replace("%%", "")
     assert transformed.count("%s") == 2
 
+
+def test_publication_timing_supports_three_leg_parlays():
+    from src.services.ncaam_parlay_service import publication_timing
+
+    tip = datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc)
+    starts = [tip + timedelta(hours=3), tip + timedelta(hours=1), tip]
+    assert publication_timing(tip - timedelta(minutes=30), starts) == "on_time"
+    assert publication_timing(tip - timedelta(minutes=29), starts) == "late_pregame"
+    assert publication_timing(tip - timedelta(minutes=60), [tip, tip + timedelta(hours=1), None]) == "unverified"
+
+
+def test_compute_ncaam_parlays_today_locks_all_three_daily_tiers(monkeypatch):
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
+    import src.database as db
+
+    now = datetime.now(timezone.utc)
+    today_et = now.astimezone(ZoneInfo("America/New_York")).date().isoformat()
+    tip_5h = (now + timedelta(minutes=300)).isoformat()
+
+    # 3 legs: Leg 1 & Leg 2 form ML2 (~+185), Leg 1/2/3 form ML3 (~+440),
+    # and we add a 4th leg so VALUE2 (+100..+500) also has a distinct non-ML2 pair!
+    ml_rows = [
+        {"event_id": "evt_t1", "model_version": "3.0.5-dk-fd", "market_type": "MONEYLINE", "pick": "Duke", "selection": "Duke ML", "outcome": "PENDING", "bet_line": None, "price": -145, "win_prob": 0.66, "ev_per_unit": 0.11, "away_team": "Wake", "home_team": "Duke", "start_time": tip_5h},
+        {"event_id": "evt_t2", "model_version": "3.0.5-dk-fd", "market_type": "MONEYLINE", "pick": "UConn", "selection": "UConn ML", "outcome": "PENDING", "bet_line": None, "price": -145, "win_prob": 0.65, "ev_per_unit": 0.10, "away_team": "Xavier", "home_team": "UConn", "start_time": tip_5h},
+        {"event_id": "evt_t3", "model_version": "3.0.5-dk-fd", "market_type": "MONEYLINE", "pick": "Kansas", "selection": "Kansas ML", "outcome": "PENDING", "bet_line": None, "price": -115, "win_prob": 0.59, "ev_per_unit": 0.10, "away_team": "Baylor", "home_team": "Kansas", "start_time": tip_5h},
+        {"event_id": "evt_t4", "model_version": "3.0.5-dk-fd", "market_type": "MONEYLINE", "pick": "Gonzaga", "selection": "Gonzaga ML", "outcome": "PENDING", "bet_line": None, "price": -110, "win_prob": 0.58, "ev_per_unit": 0.10, "away_team": "UCLA", "home_team": "Gonzaga", "start_time": tip_5h},
+    ]
+
+    inserted_kinds = []
+
+    class _CommitFakeConn(_FakeConn):
+        def commit(self):
+            pass
+
+        def cursor(self):
+            return _FakeCursor([])
+
+    def fake_exec(_conn, sql, params=None):
+        s = " ".join(sql.split()).lower()
+        if "with latest_preds as" in s:
+            return _FakeCursor(ml_rows)
+        if "select (now() at time zone 'america/new_york'" in s:
+            return _FakeCursor([(today_et,)])
+        if "from odds_snapshots" in s and "canon_book" in s:
+            return _FakeCursor([
+                {"event_id": "evt_t1", "market_type": "MONEYLINE", "side": "HOME", "captured_at": now, "canon_book": "DraftKings", "line_value": None, "price": -145},
+                {"event_id": "evt_t2", "market_type": "MONEYLINE", "side": "HOME", "captured_at": now, "canon_book": "DraftKings", "line_value": None, "price": -145},
+                {"event_id": "evt_t3", "market_type": "MONEYLINE", "side": "HOME", "captured_at": now, "canon_book": "DraftKings", "line_value": None, "price": -115},
+                {"event_id": "evt_t4", "market_type": "MONEYLINE", "side": "HOME", "captured_at": now, "canon_book": "DraftKings", "line_value": None, "price": -110},
+            ])
+        if "insert into recommended_parlays" in s:
+            if params and len(params) >= 4:
+                inserted_kinds.append(params[3])
+            return _FakeCursor([{"locked_at": now}])
+        return _FakeCursor([])
+
+    monkeypatch.setattr(db, "get_db_connection", lambda: _CommitFakeConn())
+    monkeypatch.setattr(db, "get_admin_db_connection", lambda: _CommitFakeConn())
+    monkeypatch.setattr(db, "_exec", fake_exec)
+
+    res = compute_ncaam_parlays_today(date=today_et, persist=True)
+    assert set(inserted_kinds) == {"ML2", "VALUE2", "ML3"}
+    assert res["official_daily_parlay"]["kind"] == "ML2"
+    assert res["official_value_parlay"]["kind"] == "VALUE2"
+    assert res["official_three_leg_parlay"]["kind"] == "ML3"
+    assert len(res["official_three_leg_parlay"]["legs"]) == 3
+    ml2_eids = {lg["event_id"] for lg in res["official_daily_parlay"]["legs"]}
+    val2_eids = {lg["event_id"] for lg in res["official_value_parlay"]["legs"]}
+    assert ml2_eids != val2_eids
+    assert len(res["locked_daily_parlays"]) == 3
+
+
+def test_parlay_performance_report_includes_and_grades_value2_and_ml3(monkeypatch):
+    import src.database as db
+
+    locked_at = datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc)
+    tip = datetime(2026, 12, 4, 20, 0, tzinfo=timezone.utc)
+
+    parlay_rows = [
+        {
+            "id": "p_ml3",
+            "kind": "ML3",
+            "date_et": "2026-12-04",
+            "american_odds": 520,
+            "p_win": 0.19,
+            "ev": 0.178,
+            "bucket": "three_leg",
+            "event_id_1": "e1",
+            "event_id_2": "e2",
+            "locked_at": locked_at,
+            "created_at": locked_at,
+            "parlay_json": json.dumps({
+                "american_odds": 520,
+                "legs": [
+                    {"event_id": "e1", "team_pick": "A -2.5", "market_type": "SPREAD", "side": "HOME", "market_line": -2.5, "price": -110, "model_version": "3.0.5-dk-fd", "outcome": "PENDING"},
+                    {"event_id": "e2", "team_pick": "B +4.5", "market_type": "SPREAD", "side": "AWAY", "market_line": 4.5, "price": -110, "model_version": "3.0.5-dk-fd", "outcome": "PENDING"},
+                    {"event_id": "e3", "team_pick": "C ML", "market_type": "MONEYLINE", "side": "HOME", "price": -130, "model_version": "3.0.5-dk-fd", "outcome": "PENDING"},
+                ],
+            }),
+        },
+        {
+            "id": "p_val2",
+            "kind": "VALUE2",
+            "date_et": "2026-12-04",
+            "american_odds": 264,
+            "p_win": 0.30,
+            "ev": 0.09,
+            "bucket": "payout_band",
+            "event_id_1": "e1",
+            "event_id_2": "e3",
+            "locked_at": locked_at,
+            "created_at": locked_at,
+            "parlay_json": json.dumps({
+                "american_odds": 264,
+                "legs": [
+                    {"event_id": "e1", "team_pick": "A -2.5", "market_type": "SPREAD", "side": "HOME", "market_line": -2.5, "price": -110, "model_version": "3.0.5-dk-fd", "outcome": "PENDING"},
+                    {"event_id": "e3", "team_pick": "C ML", "market_type": "MONEYLINE", "side": "HOME", "price": -110, "model_version": "3.0.5-dk-fd", "outcome": "PENDING"},
+                ],
+            }),
+        },
+    ]
+
+    game_rows = [
+        {"event_id": "e1", "away_team": "OppA", "home_team": "A", "start_time": tip, "away_score": 70, "home_score": 80, "home_score_1h": 40, "away_score_1h": 34, "final": True},
+        {"event_id": "e2", "away_team": "B", "home_team": "OppB", "start_time": tip + timedelta(hours=1), "away_score": 72, "home_score": 74, "home_score_1h": 35, "away_score_1h": 35, "final": True},
+        {"event_id": "e3", "away_team": "OppC", "home_team": "C", "start_time": tip + timedelta(hours=2), "away_score": 65, "home_score": 70, "home_score_1h": 32, "away_score_1h": 30, "final": True},
+    ]
+
+    def fake_exec(_conn, sql, params=None):
+        s = " ".join(sql.split()).lower()
+        if "from recommended_parlays" in s:
+            return _FakeCursor(parlay_rows)
+        if "from events e" in s and "left join game_results gr" in s:
+            return _FakeCursor(game_rows)
+        return _FakeCursor([])
+
+    monkeypatch.setattr(db, "get_db_connection", lambda: _FakeConn())
+    monkeypatch.setattr(db, "_exec", fake_exec)
+    monkeypatch.setattr(settings, "BASEMENT_PASSWORD", "test-secret")
+
+    client = TestClient(app)
+    resp = client.get(
+        "/api/ncaam/parlays/performance-report?days=400&season=2026-27",
+        headers={"X-BASEMENT-KEY": "test-secret"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["record"]["won"] == 2
+    by_id = {x["id"]: x for x in data["items"]}
+    assert by_id["p_ml3"]["kind"] == "ML3"
+    assert by_id["p_ml3"]["leg_count"] == 3
+    assert by_id["p_ml3"]["outcome"] == "WON"
+    assert by_id["p_val2"]["kind"] == "VALUE2"
+    assert by_id["p_val2"]["outcome"] == "WON"
+

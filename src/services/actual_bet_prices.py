@@ -57,7 +57,7 @@ def with_locked_prices(bets):
                    string_agg(l->>'team_pick',' + ' ORDER BY n) AS selection
             FROM jsonb_array_elements(p.parlay_json::jsonb->'legs') WITH ORDINALITY AS leg(l,n)
         ) legs
-        WHERE p.league='NCAAM' AND p.kind='ML2' AND (p.date_et=ANY(%s) OR p.id=ANY(%s))
+        WHERE p.league='NCAAM' AND p.kind IN ('ML2', 'VALUE2', 'ML3') AND (p.date_et=ANY(%s) OR p.id=ANY(%s))
           AND p.locked_at IS NOT NULL AND greatest(p.locked_at,p.created_at)<=least(a.start_time,b.start_time)-interval '30 minutes'
     """, (dates, ids, dates, ids)).fetchall()
     match_locked_prices(eligible, tickets)

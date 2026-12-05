@@ -134,7 +134,7 @@ def _parse_leg_start_utc(val: Any) -> Optional[datetime]:
 def publication_timing(locked_at, starts):
     locked = _parse_leg_start_utc(locked_at)
     tips = [_parse_leg_start_utc(value) for value in starts]
-    if locked is None or len(tips) != 2 or None in tips:
+    if locked is None or len(tips) < 2 or None in tips:
         return "unverified"
     lead = min(tips) - locked
     if lead <= timedelta(0):
@@ -1411,190 +1411,6 @@ def compute_ncaam_parlays_today(
         if not payout_band:
             payout_band = [c for c in sorted_by_win if c not in high_conf][:5]
 
-    official_daily_parlay = None
-    try:
-        if _strategy != "home_fav":
-            date_et_val = str(resolved_date_et or "")
-            if not date_et_val:
-                try:
-                    with get_db_connection() as conn:
-                        date_et_val = _exec(conn, "SELECT (NOW() AT TIME ZONE 'America/New_York')::date::text").fetchone()[0]
-                except Exception:
-                    date_et_val = datetime.now(timezone.utc).date().isoformat()
-
-            def _hydrate_locked_parlay(locked_row: dict) -> Optional[dict]:
-                if not locked_row or not locked_row.get("parlay_json"):
-                    return None
-                pj = locked_row["parlay_json"]
-                if isinstance(pj, str):
-                    pj = json.loads(pj)
-                if not isinstance(pj, dict):
-                    return None
-                if isinstance(pj.get("legs"), list) and len(pj["legs"]) == 2:
-                    pj["legs"] = [_strip_internal_leg_keys(lg) for lg in pj["legs"]]
-                    _grade_parlay_legs_from_results(pj["legs"])
-                    pj["outcome"] = _combine_two_leg_outcome(
-                        pj["legs"][0].get("outcome"),
-                        pj["legs"][1].get("outcome"),
-                    )
-                pj["id"] = locked_row.get("id")
-                pj["is_locked"] = True
-                pj["locked_at"] = str(locked_row.get("locked_at") or "")
-                pj["lock_reason"] = pj.get("lock_reason") or "pre_tip_cutoff"
-                pj["is_official_daily"] = True
-                if str(pj.get("outcome") or "PENDING").upper() in ("PENDING", "") and isinstance(pj.get("legs"), list):
-                    pj["bet_timing"] = combine_parlay_bet_timing(pj["legs"], now_utc=now_utc)
-                else:
-                    pj["bet_timing"] = None
-                return pj
-
-            existing_locked = None
-            try:
-                with get_db_connection() as conn:
-                    row_lk = _exec(
-                        conn,
-                        """
-                        SELECT parlay_json, locked_at, american_odds, p_win, ev, bucket, id
-                        FROM recommended_parlays
-                        WHERE league = 'NCAAM' AND date_et = %s AND kind = 'ML2'
-                          AND locked_at IS NOT NULL AND parlay_json IS NOT NULL
-                        ORDER BY locked_at ASC
-                        LIMIT 1
-                        """,
-                        (date_et_val,),
-                    ).fetchone()
-                    if row_lk:
-                        existing_locked = dict(row_lk)
-            except Exception:
-                existing_locked = None
-
-            if existing_locked and existing_locked.get("parlay_json"):
-                try:
-                    official_daily_parlay = _hydrate_locked_parlay(existing_locked)
-                except Exception:
-                    official_daily_parlay = None
-
-            if official_daily_parlay is None and (high_conf or payout_band):
-                def _combo_eligible_for_official(combo: dict) -> bool:
-                    legs = combo["legs"]
-                    return (
-                        is_today_et and combo.get("same_book")
-                        and float(combo.get("p_win") or 0.0) >= 0.28
-                        and int(combo.get("american_odds") or 999) <= 320
-                        and publication_timing(now_utc, [leg.get("start_time") for leg in legs]) == "on_time"
-                        and all(str(leg.get("model_version") or "").strip() and leg.get("quote_at")
-                                and not leg.get("is_lean_fallback") for leg in legs)
-                    )
-
-                chosen = next((c for pool in (high_conf, payout_band, sorted_by_win) for c in pool
-                               if _combo_eligible_for_official(c)), None)
-                if chosen is not None:
-                    earliest_tip = None
-                    for lg in (chosen.get("legs") or []):
-                        st_dt = _parse_leg_start_utc(lg.get("start_time"))
-                        if st_dt is not None and (earliest_tip is None or st_dt < earliest_tip):
-                            earliest_tip = st_dt
-
-                    timing_action = str(((chosen.get("bet_timing") or {}).get("action")) or "").upper()
-                    is_pre_tip = earliest_tip is not None and earliest_tip > now_utc
-                    near_cutoff = is_pre_tip and earliest_tip <= (now_utc + timedelta(minutes=35))
-                    timing_triggers_lock = is_pre_tip and timing_action == "BET_NOW"
-                    should_lock = bool(persist) or (is_today_et and (timing_triggers_lock or near_cutoff))
-                    lock_reason = (
-                        "manual_persist"
-                        if persist
-                        else (
-                            "bet_now"
-                            if timing_triggers_lock and not near_cutoff
-                            else ("pre_tip_cutoff" if near_cutoff else None)
-                        )
-                    )
-
-                    clean_chosen_legs = [_strip_internal_leg_keys(lg) for lg in (chosen.get("legs") or [])]
-                    official_daily_parlay = {
-                        **chosen,
-                        "price_source": "calculated_from_same_book_legs",
-                        "legs": clean_chosen_legs,
-                        "is_official_daily": True,
-                        "is_locked": bool(should_lock),
-                        "locked_at": (now_utc.isoformat() if should_lock else None),
-                        "locks_at": ((earliest_tip - timedelta(minutes=30)).isoformat() if earliest_tip else None),
-                        "lock_reason": lock_reason,
-                    }
-
-                    if should_lock:
-                        eids = sorted([
-                            str(clean_chosen_legs[0].get("event_id") or ""),
-                            str(clean_chosen_legs[1].get("event_id") or ""),
-                        ])
-                        pair_key = "|".join(eids)
-                        ukey = hashlib.sha256(("NCAAM|ML2|" + pair_key).encode()).hexdigest()
-                        bucket = "high_confidence" if chosen in high_conf else "payout_band"
-                        pid = hashlib.sha256((str(date_et_val) + "|" + ukey).encode()).hexdigest()
-
-                        with get_db_connection() as conn:
-                            _exec(conn, "SELECT pg_advisory_xact_lock(hashtext(%s))", ("NCAAM:ML2:" + date_et_val,))
-                            saved = _exec(conn, """
-                              INSERT INTO recommended_parlays (id, league, date_et, kind, bucket, american_odds, p_win, ev, event_id_1, event_id_2, parlay_json, locked_at)
-                              SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,stamp FROM (SELECT clock_timestamp() AS stamp) t
-                              WHERE stamp <= %s::timestamptz - interval '30 minutes'
-                                AND stamp <= %s::timestamptz + interval '90 minutes'
-                                AND 2 = (
-                                  SELECT count(*) FROM jsonb_array_elements(%s::jsonb) leg
-                                  JOIN events e ON e.id=leg->>'event_id'
-                                  JOIN LATERAL (
-                                    SELECT price,line_value,captured_at FROM odds_snapshots
-                                    WHERE event_id=e.id AND market_type=leg->>'market_type'
-                                      AND side=upper(leg->>'side') AND lower(book)=lower(leg->>'book')
-                                      AND captured_at BETWEEN stamp-interval '90 minutes' AND stamp
-                                    ORDER BY captured_at DESC,id DESC LIMIT 1
-                                  ) quote ON true
-                                  WHERE e.start_time >= stamp+interval '30 minutes'
-                                    AND quote.price=(leg->>'price')::numeric
-                                    AND quote.captured_at=(leg->>'quote_at')::timestamptz
-                                    AND (leg->>'market_type'='MONEYLINE' OR quote.line_value=(leg->>'market_line')::numeric)
-                                )
-                                AND NOT EXISTS (SELECT 1 FROM recommended_parlays
-                                  WHERE league='NCAAM' AND date_et=%s AND kind='ML2' AND locked_at IS NOT NULL)
-                              ON CONFLICT DO NOTHING RETURNING locked_at
-                            """, (
-                                pid, "NCAAM", str(date_et_val), "ML2", bucket,
-                                int(chosen.get("american_odds") or 0),
-                                float(chosen.get("p_win") or 0.0),
-                                float(chosen.get("ev") or 0.0),
-                                eids[0], eids[1],
-                                json.dumps(official_daily_parlay, default=str), earliest_tip,
-                                min(_parse_leg_start_utc(lg["quote_at"]) for lg in clean_chosen_legs),
-                                json.dumps(clean_chosen_legs, default=str), date_et_val,
-                            )).fetchone()
-                            if saved:
-                                official_daily_parlay["id"] = pid
-                                official_daily_parlay["locked_at"] = str(saved["locked_at"])
-                            else:
-                                raced_row = _exec(
-                                    conn,
-                                    """
-                                    SELECT parlay_json, locked_at, american_odds, p_win, ev, bucket, id
-                                    FROM recommended_parlays
-                                    WHERE league = 'NCAAM' AND date_et = %s AND kind = 'ML2'
-                                      AND locked_at IS NOT NULL AND parlay_json IS NOT NULL
-                                    ORDER BY locked_at ASC
-                                    LIMIT 1
-                                    """,
-                                    (date_et_val,),
-                                ).fetchone()
-                                official_daily_parlay = (
-                                    _hydrate_locked_parlay(dict(raced_row)) if raced_row else None
-                                )
-                            if hasattr(conn, "commit"):
-                                conn.commit()
-    except Exception as e:
-        official_daily_parlay = None
-        try:
-            print(f"[parlays] official daily lock/persist failed: {e}")
-        except Exception:
-            pass
-
     three_leg_high_payout = (
         build_three_leg_high_payout_parlays(
             norm_legs,
@@ -1605,6 +1421,278 @@ def compute_ncaam_parlays_today(
         if _strategy != "home_fav"
         else []
     )
+
+    official_daily_parlay = None
+    official_value_parlay = None
+    official_three_leg_parlay = None
+    try:
+        if _strategy != "home_fav":
+            date_et_val = str(resolved_date_et or "")
+            if not date_et_val:
+                try:
+                    with get_db_connection() as conn:
+                        date_et_val = _exec(conn, "SELECT (NOW() AT TIME ZONE 'America/New_York')::date::text").fetchone()[0]
+                except Exception:
+                    date_et_val = datetime.now(timezone.utc).date().isoformat()
+
+            def _hydrate_locked_parlay(locked_row: dict, kind: str = "ML2", parlay_tier: str = "official_2leg") -> Optional[dict]:
+                if not locked_row or not locked_row.get("parlay_json"):
+                    return None
+                pj = locked_row["parlay_json"]
+                if isinstance(pj, str):
+                    pj = json.loads(pj)
+                if not isinstance(pj, dict):
+                    return None
+                if isinstance(pj.get("legs"), list) and len(pj["legs"]) >= 2:
+                    pj["legs"] = [_strip_internal_leg_keys(lg) for lg in pj["legs"]]
+                    _grade_parlay_legs_from_results(pj["legs"])
+                    pj["outcome"] = combine_leg_outcomes([lg.get("outcome") for lg in pj["legs"]])
+                row_kind = str(locked_row.get("kind") or pj.get("kind") or kind).upper()
+                pj["id"] = locked_row.get("id")
+                pj["kind"] = row_kind
+                pj["parlay_tier"] = pj.get("parlay_tier") or parlay_tier
+                pj["leg_count"] = len(pj.get("legs") or [])
+                pj["is_locked"] = True
+                pj["locked_at"] = str(locked_row.get("locked_at") or "")
+                pj["lock_reason"] = pj.get("lock_reason") or "pre_tip_cutoff"
+                pj["is_official_daily"] = (row_kind == "ML2")
+                pj["is_tracked_daily"] = True
+                if str(pj.get("outcome") or "PENDING").upper() in ("PENDING", "") and isinstance(pj.get("legs"), list):
+                    pj["bet_timing"] = combine_parlay_bet_timing(pj["legs"], now_utc=now_utc)
+                else:
+                    pj["bet_timing"] = None
+                return pj
+
+            existing_locked_by_kind: Dict[str, dict] = {}
+            try:
+                with get_db_connection() as conn:
+                    rows_lk = _exec(
+                        conn,
+                        """
+                        SELECT parlay_json, locked_at, kind, american_odds, p_win, ev, bucket, id
+                        FROM recommended_parlays
+                        WHERE league = 'NCAAM' AND date_et = %s AND kind IN ('ML2', 'VALUE2', 'ML3')
+                          AND locked_at IS NOT NULL AND parlay_json IS NOT NULL
+                        ORDER BY locked_at ASC
+                        """,
+                        (date_et_val,),
+                    ).fetchall()
+                    for r_lk in (rows_lk or []):
+                        rd_lk = dict(r_lk)
+                        k_lk = str(rd_lk.get("kind") or "ML2").upper()
+                        if k_lk not in existing_locked_by_kind:
+                            existing_locked_by_kind[k_lk] = rd_lk
+            except Exception:
+                existing_locked_by_kind = {}
+
+            def _lock_or_hydrate_daily_parlay(
+                kind: str,
+                parlay_tier: str,
+                default_bucket: Optional[str],
+                candidate_pools: Sequence[Sequence[dict]],
+                *,
+                required_legs: int,
+                min_p_win: float,
+                min_odds: int,
+                max_odds: int,
+                exclude_pair_keys: Optional[set] = None,
+            ) -> Optional[dict]:
+                existing_row = existing_locked_by_kind.get(kind)
+                if existing_row and existing_row.get("parlay_json"):
+                    try:
+                        hydrated = _hydrate_locked_parlay(existing_row, kind=kind, parlay_tier=parlay_tier)
+                        if hydrated is not None:
+                            return hydrated
+                    except Exception:
+                        pass
+
+                def _combo_eligible(combo: dict) -> bool:
+                    legs = combo.get("legs") or []
+                    return (
+                        is_today_et
+                        and bool(combo.get("same_book"))
+                        and len(legs) == int(required_legs)
+                        and float(combo.get("p_win") or 0.0) >= float(min_p_win)
+                        and int(min_odds) <= int(combo.get("american_odds") or 9999) <= int(max_odds)
+                        and (not exclude_pair_keys or _combo_pair_key(combo) not in exclude_pair_keys)
+                        and publication_timing(now_utc, [leg.get("start_time") for leg in legs]) == "on_time"
+                        and all(
+                            str(leg.get("model_version") or "").strip()
+                            and leg.get("quote_at")
+                            and not leg.get("is_lean_fallback")
+                            for leg in legs
+                        )
+                    )
+
+                chosen = next(
+                    (c for pool in candidate_pools for c in (pool or []) if _combo_eligible(c)),
+                    None,
+                )
+                if chosen is None:
+                    return None
+
+                earliest_tip = None
+                for lg in (chosen.get("legs") or []):
+                    st_dt = _parse_leg_start_utc(lg.get("start_time"))
+                    if st_dt is not None and (earliest_tip is None or st_dt < earliest_tip):
+                        earliest_tip = st_dt
+
+                timing_action = str(((chosen.get("bet_timing") or {}).get("action")) or "").upper()
+                is_pre_tip = earliest_tip is not None and earliest_tip > now_utc
+                near_cutoff = is_pre_tip and earliest_tip <= (now_utc + timedelta(minutes=35))
+                timing_triggers_lock = is_pre_tip and timing_action == "BET_NOW"
+                should_lock = bool(persist) or (is_today_et and (timing_triggers_lock or near_cutoff))
+                lock_reason = (
+                    "manual_persist"
+                    if persist
+                    else (
+                        "bet_now"
+                        if timing_triggers_lock and not near_cutoff
+                        else ("pre_tip_cutoff" if near_cutoff else None)
+                    )
+                )
+
+                clean_chosen_legs = [_strip_internal_leg_keys(lg) for lg in (chosen.get("legs") or [])]
+                tracked_parlay = {
+                    **chosen,
+                    "kind": kind,
+                    "parlay_tier": parlay_tier,
+                    "leg_count": len(clean_chosen_legs),
+                    "price_source": "calculated_from_same_book_legs",
+                    "legs": clean_chosen_legs,
+                    "is_official_daily": (kind == "ML2"),
+                    "is_tracked_daily": True,
+                    "is_locked": bool(should_lock),
+                    "locked_at": (now_utc.isoformat() if should_lock else None),
+                    "locks_at": ((earliest_tip - timedelta(minutes=30)).isoformat() if earliest_tip else None),
+                    "lock_reason": lock_reason,
+                }
+
+                if not should_lock:
+                    return tracked_parlay
+
+                eids = sorted(str(lg.get("event_id") or "") for lg in clean_chosen_legs)
+                pair_key = "|".join(eids)
+                ukey = hashlib.sha256((f"NCAAM|{kind}|" + pair_key).encode()).hexdigest()
+                bucket = default_bucket or ("high_confidence" if chosen in high_conf else "payout_band")
+                pid = hashlib.sha256((str(date_et_val) + "|" + ukey).encode()).hexdigest()
+
+                with get_db_connection() as conn:
+                    _exec(conn, "SELECT pg_advisory_xact_lock(hashtext(%s))", (f"NCAAM:{kind}:{date_et_val}",))
+                    saved = _exec(conn, """
+                      INSERT INTO recommended_parlays (id, league, date_et, kind, bucket, american_odds, p_win, ev, event_id_1, event_id_2, parlay_json, locked_at)
+                      SELECT %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,stamp FROM (SELECT clock_timestamp() AS stamp) t
+                      WHERE stamp <= %s::timestamptz - interval '30 minutes'
+                        AND stamp <= %s::timestamptz + interval '90 minutes'
+                        AND %s = (
+                          SELECT count(*) FROM jsonb_array_elements(%s::jsonb) leg
+                          JOIN events e ON e.id=leg->>'event_id'
+                          JOIN LATERAL (
+                            SELECT price,line_value,captured_at FROM odds_snapshots
+                            WHERE event_id=e.id AND market_type=leg->>'market_type'
+                              AND side=upper(leg->>'side') AND lower(book)=lower(leg->>'book')
+                              AND captured_at BETWEEN stamp-interval '90 minutes' AND stamp
+                            ORDER BY captured_at DESC,id DESC LIMIT 1
+                          ) quote ON true
+                          WHERE e.start_time >= stamp+interval '30 minutes'
+                            AND quote.price=(leg->>'price')::numeric
+                            AND quote.captured_at=(leg->>'quote_at')::timestamptz
+                            AND (leg->>'market_type'='MONEYLINE' OR quote.line_value=(leg->>'market_line')::numeric)
+                        )
+                        AND NOT EXISTS (SELECT 1 FROM recommended_parlays
+                          WHERE league='NCAAM' AND date_et=%s AND kind=%s AND locked_at IS NOT NULL)
+                      ON CONFLICT DO NOTHING RETURNING locked_at
+                    """, (
+                        pid, "NCAAM", str(date_et_val), kind, bucket,
+                        int(chosen.get("american_odds") or 0),
+                        float(chosen.get("p_win") or 0.0),
+                        float(chosen.get("ev") or 0.0),
+                        eids[0], eids[1],
+                        json.dumps(tracked_parlay, default=str), earliest_tip,
+                        min(_parse_leg_start_utc(lg["quote_at"]) for lg in clean_chosen_legs),
+                        len(clean_chosen_legs),
+                        json.dumps(clean_chosen_legs, default=str), date_et_val, kind,
+                    )).fetchone()
+                    if saved:
+                        tracked_parlay["id"] = pid
+                        tracked_parlay["locked_at"] = str(saved["locked_at"])
+                    else:
+                        raced_row = _exec(
+                            conn,
+                            """
+                            SELECT parlay_json, locked_at, kind, american_odds, p_win, ev, bucket, id
+                            FROM recommended_parlays
+                            WHERE league = 'NCAAM' AND date_et = %s AND kind = %s
+                              AND locked_at IS NOT NULL AND parlay_json IS NOT NULL
+                            ORDER BY locked_at ASC
+                            LIMIT 1
+                            """,
+                            (date_et_val, kind),
+                        ).fetchone()
+                        tracked_parlay = (
+                            _hydrate_locked_parlay(dict(raced_row), kind=kind, parlay_tier=parlay_tier)
+                            if raced_row
+                            else None
+                        )
+                    if hasattr(conn, "commit"):
+                        conn.commit()
+                return tracked_parlay
+
+            official_daily_parlay = _lock_or_hydrate_daily_parlay(
+                "ML2",
+                "official_2leg",
+                None,
+                (high_conf, payout_band, sorted_by_win),
+                required_legs=2,
+                min_p_win=0.28,
+                min_odds=-120,
+                max_odds=320,
+            )
+            used_pair_keys = {_combo_pair_key(official_daily_parlay)} if official_daily_parlay else set()
+            official_value_parlay = _lock_or_hydrate_daily_parlay(
+                "VALUE2",
+                "value_2leg",
+                "payout_band",
+                (payout_band, sorted_plus_money),
+                required_legs=2,
+                min_p_win=0.20,
+                min_odds=100,
+                max_odds=500,
+                exclude_pair_keys=used_pair_keys,
+            )
+            official_three_leg_parlay = _lock_or_hydrate_daily_parlay(
+                "ML3",
+                "high_payout_3leg",
+                "three_leg",
+                (three_leg_high_payout,),
+                required_legs=3,
+                min_p_win=0.08,
+                min_odds=300,
+                max_odds=1000,
+            )
+
+            def _merge_tracked_front(pool_list: List[dict], tracked: Optional[dict]) -> List[dict]:
+                if not tracked:
+                    return pool_list
+                t_key = _combo_pair_key(tracked)
+                return [tracked, *[c for c in pool_list if _combo_pair_key(c) != t_key]]
+
+            if official_value_parlay:
+                payout_band = _merge_tracked_front(payout_band, official_value_parlay)[:5]
+            if official_three_leg_parlay:
+                three_leg_high_payout = _merge_tracked_front(three_leg_high_payout, official_three_leg_parlay)[:3]
+    except Exception as e:
+        official_daily_parlay = None
+        official_value_parlay = None
+        official_three_leg_parlay = None
+        try:
+            print(f"[parlays] official daily lock/persist failed: {e}")
+        except Exception:
+            pass
+
+    locked_daily_parlays = [
+        p for p in (official_daily_parlay, official_value_parlay, official_three_leg_parlay) if p
+    ]
 
     return {
         "status": "success",
@@ -1618,6 +1706,9 @@ def compute_ncaam_parlays_today(
             "odds_hi": int(parlay_odds_hi),
         },
         "official_daily_parlay": official_daily_parlay,
+        "official_value_parlay": official_value_parlay,
+        "official_three_leg_parlay": official_three_leg_parlay,
+        "locked_daily_parlays": locked_daily_parlays,
         "high_confidence": high_conf,
         "payout_band": payout_band,
         "three_leg_high_payout": three_leg_high_payout,

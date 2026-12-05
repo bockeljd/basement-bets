@@ -75,6 +75,25 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
 
   return (
     <div className={`relative overflow-hidden p-4 rounded-xl shadow-lg flex flex-col gap-3 transition-colors ${surface.cardCls}`}>
+      {c?.is_tracked_daily && !c?.is_official_daily && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {c.is_locked ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
+              <Lock size={10} aria-hidden="true" />
+              <span>
+                LOCKED{c.locked_at ? ` · ${fmtTime(c.locked_at)} ET` : ''} · Tracked Pick
+              </span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10px] font-bold">
+              <Clock size={10} aria-hidden="true" />
+              <span>
+                Tracked Pick · Locks {c.locks_at ? `at ${fmtTime(c.locks_at)} ET` : '30m before tip'}
+              </span>
+            </span>
+          )}
+        </div>
+      )}
       {/* Header row */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/60 pb-3">
         <div className="flex items-baseline gap-2 flex-wrap">
@@ -491,8 +510,7 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
 
           <div className="space-y-3">
             <p className="text-[11px] text-slate-400">
-              Live pre-tip columns update from current retail sportsbook prices — follow each card&apos;s{' '}
-              <span className="font-semibold text-slate-200">When to Bet</span> badge before placing.
+              The top pick in each tracked tier (Official 2-Leg, Best Payout Value 2-Leg, and 3-Leg High-Payout) locks 30 min before tip and is graded in Model Performance.
             </p>
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             <ParlayColumn

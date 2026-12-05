@@ -464,13 +464,20 @@ export default function Picks({ onAddBet }) {
           if (r._isParlay) {
             const partial = r.outcome === 'WON (PARTIAL)';
             const result = partial ? 'WON' : normalizeOutcome(r.outcome);
+            const legCount = Number(r.leg_count || (r.legs || []).length || 2);
+            const tierBadge =
+              legCount >= 3 || String(r.kind || '').toUpperCase() === 'ML3'
+                ? '3-Leg Parlay'
+                : String(r.kind || '').toUpperCase() === 'VALUE2'
+                  ? 'Value 2-Leg'
+                  : '2-Leg Parlay';
             return (
               <li key={`parlay-${r.id}`} className="flex flex-wrap justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold">{(r.legs || []).map((l) => l.team_pick).join(' + ')}</span>
                     <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
-                      Parlay
+                      {tierBadge}
                     </span>
                   </div>
                   <div className="text-xs text-slate-400">
@@ -674,7 +681,7 @@ export default function Picks({ onAddBet }) {
             <div className="grid gap-3 sm:grid-cols-3">
               {[
                 { label: 'Main Picks', sub: 'Core single bets', data: stats },
-                { label: 'Parlays', sub: '2-leg daily combos', data: activeParlays },
+                { label: 'Parlays', sub: 'Locked 2-leg & 3-leg combos', data: activeParlays },
                 { label: 'Higher-Risk', sub: 'Longer-odds plays', data: riskStats },
               ].map(({ label, sub, data }) => (
                 <div key={label} className="ui-card p-4 space-y-2">
@@ -710,6 +717,11 @@ export default function Picks({ onAddBet }) {
                         </span>
                       </div>
                     </div>
+                  )}
+                  {label === 'Parlays' && (data?.twoLeg?.total > 0 || data?.threeLeg?.total > 0) && (
+                    <p className="text-[11px] text-slate-400">
+                      {`2-Leg: ${data.twoLeg?.wins ?? 0}–${data.twoLeg?.losses ?? 0} · 3-Leg: ${data.threeLeg?.wins ?? 0}–${data.threeLeg?.losses ?? 0}`}
+                    </p>
                   )}
                   {data?.pending > 0 && (
                     <p className="text-[11px] text-sky-300">{data.pending} pending tonight</p>

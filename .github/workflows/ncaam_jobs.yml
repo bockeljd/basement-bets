@@ -117,22 +117,18 @@ jobs:
           import json
           from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
           res = compute_ncaam_parlays_today(persist=False)
-          odp = res.get("official_daily_parlay") or {}
-          print(
-              "[PARLAY_SYNC]",
-              json.dumps(
-                  {
-                      "date_et": res.get("date_et"),
-                      "has_parlay": bool(odp),
-                      "is_locked": odp.get("is_locked"),
-                      "locks_at": odp.get("locks_at"),
-                      "lock_reason": odp.get("lock_reason"),
-                      "timing_action": (odp.get("bet_timing") or {}).get("action"),
-                      "odds": odp.get("american_odds"),
-                  },
-                  default=str,
-              ),
-          )
+          tracked = [
+              {
+                  "kind": p.get("kind"),
+                  "is_locked": p.get("is_locked"),
+                  "locks_at": p.get("locks_at"),
+                  "lock_reason": p.get("lock_reason"),
+                  "timing_action": (p.get("bet_timing") or {}).get("action"),
+                  "odds": p.get("american_odds"),
+              }
+              for p in (res.get("locked_daily_parlays") or [])
+          ]
+          print("[PARLAY_SYNC]", json.dumps({"date_et": res.get("date_et"), "tracked": tracked}, default=str))
           PY
 
       - name: Verify Daily Top Picks & Live Top 6 (today ET)

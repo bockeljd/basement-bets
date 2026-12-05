@@ -225,3 +225,49 @@ it('counts a current ticket only when both locked legs match the current model s
   expect(computeParlayAnalytics({items}, {modelVersion:'3.0.5-dk-fd'})).toMatchObject({total:1, wins:1, profitUnits:2});
   expect(computeParlayAnalytics({items})).toMatchObject({total:4, profitUnits:8});
 });
+
+it('includes 3-leg current-model parlays and exposes 2-leg vs 3-leg breakdown', () => {
+  const items = [
+    {
+      id: 'p2',
+      kind: 'ML2',
+      outcome: 'WON',
+      roi_per_unit: 2.5,
+      date_et: '2026-12-03',
+      bucket: 'high_confidence',
+      legs: [{ model_version: '3.0.5-dk-fd' }, { model_version: '3.0.4-dk-fd' }],
+    },
+    {
+      id: 'p3_ok',
+      kind: 'ML3',
+      outcome: 'WON',
+      roi_per_unit: 5.2,
+      date_et: '2026-12-04',
+      bucket: 'three_leg',
+      legs: [
+        { model_version: '3.0.5-dk-fd' },
+        { model_version: '3.0.5-dk-fd' },
+        { model_version: '3.0.1' },
+      ],
+    },
+    {
+      id: 'p3_old_leg',
+      kind: 'ML3',
+      outcome: 'LOST',
+      roi_per_unit: -1,
+      date_et: '2026-12-04',
+      bucket: 'three_leg',
+      legs: [
+        { model_version: '3.0.5-dk-fd' },
+        { model_version: '3.0.5-dk-fd' },
+        { model_version: '2.9.0' },
+      ],
+    },
+  ];
+  const res = computeParlayAnalytics({ items }, { modelVersion: '3.0.5-dk-fd' });
+  expect(res.total).toBe(2);
+  expect(res.wins).toBe(2);
+  expect(res.profitUnits).toBeCloseTo(7.7, 2);
+  expect(res.twoLeg).toMatchObject({ total: 1, wins: 1, profitUnits: 2.5 });
+  expect(res.threeLeg).toMatchObject({ total: 1, wins: 1, profitUnits: 5.2 });
+});

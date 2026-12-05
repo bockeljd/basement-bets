@@ -82,7 +82,7 @@ export const computeParlayAnalytics = (
 
   const items = rawItems.filter((item) => {
     if (!item) return false;
-    if (modelVersion && !(item.legs?.length === 2 &&
+    if (modelVersion && !((item.legs?.length || 0) >= 2 &&
       item.legs.every(leg => matchesModelSeries(leg?.model_version, modelVersion)))) return false;
     if (selectedSeason && selectedSeason !== 'ALL' && item.season && item.season !== selectedSeason) {
       return false;
@@ -94,9 +94,12 @@ export const computeParlayAnalytics = (
   });
 
   const overall = createBucketStats('all', 'Official Daily Parlays');
+  const twoLegStats = createBucketStats('two_leg', '2-Leg Parlays');
+  const threeLegStats = createBucketStats('three_leg', '3-Leg High-Payout');
   const bucketMap = {
     high_confidence: createBucketStats('high_confidence', 'High Confidence'),
     payout_band: createBucketStats('payout_band', 'Value Payout Band'),
+    three_leg: createBucketStats('three_leg', '3-Leg High-Payout'),
   };
   const oddsBandMap = {
     under200: createBucketStats('under200', '< +200'),
@@ -124,11 +127,20 @@ export const computeParlayAnalytics = (
     const normOut = normalizeParlayOutcome(item.outcome);
     const isSettled = normOut === 'WON' || normOut === 'LOST' || normOut === 'PUSH';
     accumulateParlayItem(overall, item, normOut);
+    const legLen = Number(item.leg_count || item.legs?.length || 0);
+    if (legLen >= 3 || String(item.kind || '').toUpperCase() === 'ML3') {
+      accumulateParlayItem(threeLegStats, item, normOut);
+    } else {
+      accumulateParlayItem(twoLegStats, item, normOut);
+    }
 
     const bKey = String(item.bucket || '').trim().toLowerCase();
-    if (bKey === 'high_confidence') {
+    const itemKind = String(item.kind || '').trim().toUpperCase();
+    if (bKey === 'three_leg' || itemKind === 'ML3' || legLen >= 3) {
+      accumulateParlayItem(bucketMap.three_leg, item, normOut);
+    } else if (bKey === 'high_confidence') {
       accumulateParlayItem(bucketMap.high_confidence, item, normOut);
-    } else if (bKey === 'payout_band') {
+    } else if (bKey === 'payout_band' || itemKind === 'VALUE2') {
       accumulateParlayItem(bucketMap.payout_band, item, normOut);
     }
 
@@ -370,9 +382,12 @@ export const computeParlayAnalytics = (
     legWinRate: legDecided > 0 ? (legWins / legDecided) * 100 : 0,
     legMarkets,
     mlVsSpreadAudit,
+    twoLeg: finalizeParlayBucket(twoLegStats),
+    threeLeg: finalizeParlayBucket(threeLegStats),
     buckets: [
       finalizeParlayBucket(bucketMap.high_confidence),
       finalizeParlayBucket(bucketMap.payout_band),
+      finalizeParlayBucket(bucketMap.three_leg),
     ],
     oddsBands: [
       finalizeParlayBucket(oddsBandMap.under200),

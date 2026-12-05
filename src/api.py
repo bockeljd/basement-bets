@@ -6353,6 +6353,7 @@ async def ncaam_parlay_performance_report(
                 """
                 SELECT
                   p.id,
+                  p.kind,
                   p.date_et,
                   p.american_odds,
                   p.p_win,
@@ -6365,7 +6366,7 @@ async def ncaam_parlay_performance_report(
                   p.created_at
                 FROM recommended_parlays p
                 WHERE p.league = 'NCAAM'
-                  AND p.kind = 'ML2'
+                  AND p.kind IN ('ML2', 'VALUE2', 'ML3')
                   AND (
                     p.date_et >= (NOW() AT TIME ZONE 'America/New_York' - (%(d)s || ' days')::interval)::date::text
                     OR p.created_at >= NOW() - (%(d)s || ' days')::interval
@@ -6580,13 +6581,19 @@ async def ncaam_parlay_performance_report(
         if hasattr(lk_raw, "isoformat"):
             lk_raw = lk_raw.isoformat().replace("+00:00", "Z")
 
-        ids = [d.get("event_id_1"), d.get("event_id_2")]
+        ids = (
+            [str(lg.get("event_id")) for lg in raw_legs if isinstance(lg, dict) and lg.get("event_id")]
+            if raw_legs
+            else [d.get("event_id_1"), d.get("event_id_2")]
+        )
         stamps = [d.get("locked_at"), d.get("created_at")]
         timing = publication_timing(max(filter(None, stamps)) if d.get("locked_at") else None,
                                     [gr_map.get(str(eid), {}).get("start_time") for eid in ids])
         items.append({
             "publication_timing": timing,
             "id": d.get("id"),
+            "kind": d.get("kind") or "ML2",
+            "leg_count": len(graded_legs),
             "date_et": date_et_val,
             "season": row_season,
             "bucket": d.get("bucket") or ("high_confidence" if graded_legs else None),
@@ -6625,7 +6632,7 @@ async def ncaam_parlay_performance_report(
     return {
         "generated_at": datetime.utcnow().isoformat() + "Z",
         "league": "NCAAM",
-        "kind": "ML2",
+        "kind": "ALL",
         "days": int(days),
         "season": season_filter,
         "record": {
