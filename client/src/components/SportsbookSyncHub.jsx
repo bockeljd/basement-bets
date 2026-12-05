@@ -16,6 +16,10 @@ import {
   buildDraftKingsBookmarklet,
   buildFanDuelBookmarklet,
 } from '../utils/sportsbookBookmarklets';
+import {
+  formatSyncDateLabel,
+  getAccountLastSync,
+} from '../utils/syncAccountStatus';
 
 /**
  * Unified 3-Layer Sportsbook Sync Hub:
@@ -23,7 +27,7 @@ import {
  *  2) CSV Statement Uploader / Paste (Bets, Deposits, Withdrawals, Closing Balance)
  *  3) FanDuel Token / Mac Background Sync Queue + live status
  */
-export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'bookmarklet' }) {
+export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'bookmarklet', financials = null, bets = [] }) {
   const formTitleId = useId();
   const csvBookGroupId = useId();
   const csvFileId = useId();
@@ -65,6 +69,24 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
   const [syncJobs, setSyncJobs] = useState([]);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [queuingProvider, setQueuingProvider] = useState(null);
+  const [clearingStale, setClearingStale] = useState(false);
+
+  const accountLabel = accountId === 'User2' ? 'Secondary' : 'Primary';
+
+  const accountStatusCards = useMemo(() => {
+    const bd = Array.isArray(financials?.breakdown) ? financials.breakdown : [];
+    return [
+      { provider: 'DraftKings', accId: 'Main', label: 'Primary' },
+      { provider: 'DraftKings', accId: 'User2', label: 'Secondary' },
+      { provider: 'FanDuel', accId: 'Main', label: 'Primary' },
+      { provider: 'FanDuel', accId: 'User2', label: 'Secondary' },
+    ].map(({ provider, accId, label }) => {
+      const row = bd.find((r) => r.provider === provider && String(r.account_id || '') === accId) || null;
+      const cash = Number((row?.ledger_in_play ?? row?.in_play) || 0);
+      const lastSync = formatSyncDateLabel(getAccountLastSync(provider, accId, row, bets));
+      return { provider, accId, label, cash, lastSync, hasSnapshot: Boolean(row?.captured_at || row?.last_sync_at) };
+    });
+  }, [financials, bets]);
 
   const fetchSyncStatus = async () => {
     setJobsLoading(true);
@@ -199,7 +221,29 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
     }
   };
 
+  const handleClearStaleJobs = async () => {
+    setClearingStale(true);
+    setStatusBanner(null);
+    try {
+      const res = await api.post('/api/sync/clear-stale', null, { params: { older_than_minutes: 0 } });
+      const count = Number(res.data?.cancelled || 0);
+      setStatusBanner({
+        tone: 'ok',
+        text: count > 0 ? `Cleared ${count} stuck queued job${count === 1 ? '' : 's'}.` : 'No stuck queued jobs to clear.',
+      });
+      await fetchSyncStatus();
+    } catch (err) {
+      setStatusBanner({
+        tone: 'err',
+        text: err.response?.data?.detail || 'Could not clear stuck jobs.',
+      });
+    } finally {
+      setClearingStale(false);
+    }
+  };
+
   const latestNeedsAuth = syncJobs.find((j) => ['NEEDS_LOGIN', 'NEEDS_AUTH'].includes(String(j.status || '').toUpperCase()));
+  const hasQueuedJobs = syncJobs.some((j) => String(j.status || '').toUpperCase() === 'QUEUED');
 
   return (
     <section aria-labelledby={formTitleId} className="space-y-4">
@@ -244,6 +288,39 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
             </label>
           ))}
         </fieldset>
+      </div>
+
+      {/* 4-Card Account Sync Status Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        {accountStatusCards.map((c) => {
+          const isSelected = accountId === c.accId;
+          const isDk = c.provider === 'DraftKings';
+          return (
+            <button
+              key={`${c.provider}-${c.accId}`}
+              type="button"
+              onClick={() => setAccountId(c.accId)}
+              className={`text-left rounded-xl border p-2.5 transition cursor-pointer ${
+                isSelected
+                  ? isDk
+                    ? 'bg-emerald-950/35 border-emerald-500/50'
+                    : 'bg-blue-950/35 border-blue-500/50'
+                  : 'bg-slate-950/50 border-slate-800 hover:border-slate-700'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
+                <span className={isDk ? 'text-emerald-300' : 'text-blue-300'}>{c.provider}</span>
+                <span className="text-slate-300">{c.label}</span>
+              </div>
+              <div className="mt-1 text-sm font-mono font-black text-white">
+                {c.hasSnapshot ? `$${c.cash.toFixed(2)}` : '—'}
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-400 truncate" title={c.lastSync}>
+                Synced: {c.lastSync}
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       {/* Method Selector */}
@@ -296,9 +373,12 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
       {/* TAB 1: 1-Click Chrome Bookmarklets */}
       {activeMethod === 'bookmarklet' && (
         <div className="bg-slate-800/40 border border-slate-700/80 rounded-xl p-4 space-y-4">
+          <div className="rounded-lg border border-indigo-500/30 bg-indigo-950/30 px-3 py-2 text-xs text-indigo-100">
+            <strong>Using two computers?</strong> On Computer 1, select <strong>Primary</strong> above and drag these two bookmarks. On Computer 2, select <strong>Secondary</strong> and drag those two bookmarks. Each computer only syncs its own account.
+          </div>
           <div className="text-xs text-slate-300 space-y-1">
             <p className="font-semibold text-white">
-              Fastest zero-password method (same 1-click method as KenPom):
+              Fastest zero-password method ({accountLabel} account selected):
             </p>
             <ol className="list-decimal list-inside space-y-1 text-slate-400">
               <li>
@@ -308,12 +388,15 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
               <li>Log into DraftKings or FanDuel in Chrome and open <strong>My Bets</strong> (or <strong>Financial Center / Transaction History</strong> for deposits &amp; withdrawals).</li>
               <li>Click the bookmark once &mdash; your bets, deposits/withdrawals &amp; current wallet balance sync back here automatically.</li>
             </ol>
+            <p className="text-[11px] text-slate-400 pt-1">
+              Tip: Click the bookmarklet on <strong>Transaction History / Financial Center</strong> (or upload a monthly CSV under <strong>CSV Statement</strong>) to sync deposits &amp; withdrawals and keep Bankroll cash balances exact.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="p-3.5 rounded-xl bg-slate-900/75 border border-blue-500/35 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-bold text-blue-300">FanDuel (Open + Settled + Balance)</div>
+                <div className="text-xs font-bold text-blue-300">FanDuel · {accountLabel} (Open + Settled + Balance)</div>
                 <a
                   href="https://sportsbook.fanduel.com/my-bets"
                   target="_blank"
@@ -331,11 +414,11 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-grab active:cursor-grabbing"
                 >
                   <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Sync FanDuel</span>
+                  <span>Sync FanDuel ({accountLabel})</span>
                 </a>
                 <button
                   type="button"
-                  onClick={() => copyText(fdBookmarklet, 'FanDuel bookmarklet URL copied. Paste it as a new Chrome bookmark URL.')}
+                  onClick={() => copyText(fdBookmarklet, `FanDuel (${accountLabel}) bookmarklet URL copied. Paste it as a Chrome bookmark URL on that computer.`)}
                   className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs border border-slate-700 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
@@ -346,7 +429,7 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
 
             <div className="p-3.5 rounded-xl bg-slate-900/75 border border-emerald-500/35 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-bold text-emerald-300">DraftKings (Open + Settled + Balance)</div>
+                <div className="text-xs font-bold text-emerald-300">DraftKings · {accountLabel} (Open + Settled + Balance)</div>
                 <a
                   href="https://sportsbook.draftkings.com/mybets"
                   target="_blank"
@@ -364,11 +447,11 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-grab active:cursor-grabbing"
                 >
                   <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Sync DraftKings</span>
+                  <span>Sync DraftKings ({accountLabel})</span>
                 </a>
                 <button
                   type="button"
-                  onClick={() => copyText(dkBookmarklet, 'DraftKings bookmarklet URL copied. Paste it as a new Chrome bookmark URL.')}
+                  onClick={() => copyText(dkBookmarklet, `DraftKings (${accountLabel}) bookmarklet URL copied. Paste it as a Chrome bookmark URL on that computer.`)}
                   className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs border border-slate-700 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
@@ -542,16 +625,16 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
           <div className="rounded-lg border border-slate-700 bg-slate-950/60 p-3 space-y-1.5">
             <div className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
               <Terminal className="w-3.5 h-3.5 text-sky-400" />
-              <span>One-time Mac Background Auto-Sync Setup:</span>
+              <span>One-time Mac Background Auto-Sync Setup ({accountLabel} computer):</span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded px-2.5 py-2">
-              <code className="text-[11px] font-mono text-sky-300">./venv/bin/python scripts/install_mac_sync_agent.py install</code>
+              <code className="text-[11px] font-mono text-sky-300">{`./venv/bin/python scripts/install_mac_sync_agent.py install --account ${accountId}`}</code>
               <button
                 type="button"
                 onClick={() =>
                   copyText(
-                    './venv/bin/python scripts/install_mac_sync_agent.py install',
-                    'LaunchAgent install command copied. Run once in Terminal inside Basement Bets.'
+                    `./venv/bin/python scripts/install_mac_sync_agent.py install --account ${accountId}`,
+                    `LaunchAgent install command copied for ${accountLabel} (${accountId}). Run once in Terminal inside Basement Bets.`
                   )
                 }
                 className="text-xs px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
@@ -563,12 +646,24 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
 
           {syncJobs.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-[11px] uppercase tracking-wider font-bold text-slate-400">Recent Worker Jobs</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] uppercase tracking-wider font-bold text-slate-400">Recent Worker Jobs</div>
+                {hasQueuedJobs && (
+                  <button
+                    type="button"
+                    onClick={handleClearStaleJobs}
+                    disabled={clearingStale}
+                    className="text-[11px] font-semibold px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-200 disabled:opacity-50 cursor-pointer"
+                  >
+                    {clearingStale ? 'Clearing…' : 'Clear Stuck Jobs'}
+                  </button>
+                )}
+              </div>
               <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
                 {syncJobs.slice(0, 6).map((j) => (
                   <div key={j.id} className="flex items-center justify-between text-xs bg-slate-900/70 border border-slate-800 rounded px-2.5 py-1.5">
                     <span className="font-semibold text-slate-200">
-                      #{j.id} • {String(j.provider || '').toUpperCase()}
+                      #{j.id} • {String(j.provider || '').toUpperCase()} ({j.account_id === 'User2' ? 'Secondary' : 'Primary'})
                     </span>
                     <span className="text-slate-400 truncate max-w-[160px]" title={j.error || ''}>
                       {j.meta?.bets_saved != null ? `Saved ${j.meta.bets_saved}` : j.error || ''}

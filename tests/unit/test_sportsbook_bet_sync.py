@@ -764,3 +764,49 @@ def test_draftkings_per_account_profiles_and_launchd_plist(monkeypatch, tmp_path
     except RuntimeError as e:
         assert "stop_after_launch" in str(e)
     assert launched == [user2_ovr]
+
+
+def test_account_scoped_claim_clear_stale_and_launchd_account(monkeypatch):
+    from src.sync_jobs import claim_next_job
+
+    captured = {}
+
+    def _fake_exec(conn, sql, params=None):
+        captured["sql"] = sql
+        captured["params"] = params
+        cur = MagicMock()
+        cur.fetchone.return_value = None
+        return cur
+
+    mock_conn = MagicMock()
+    with patch("src.sync_jobs.ensure_sync_jobs_table"), \
+         patch("src.sync_jobs.get_db_connection") as mock_ctx, \
+         patch("src.sync_jobs._exec", side_effect=_fake_exec):
+        mock_ctx.return_value.__enter__ = lambda s: mock_conn
+        mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
+        res = claim_next_job("mac-b:123", provider="draftkings", account_id="User2")
+
+    assert res is None
+    assert "payload_json->>'account_id'" in captured["sql"]
+    assert "User2" in captured["params"]
+
+    plist_u2 = build_launchd_plist(
+        repo_dir=Path("/tmp/repo"),
+        python_bin=Path("/tmp/repo/venv/bin/python"),
+        log_path=Path("/tmp/sync.log"),
+        dk_profile_path=Path("/tmp/dk_main"),
+        account_id="User2",
+    )
+    assert plist_u2["EnvironmentVariables"]["SYNC_ACCOUNT_ID"] == "User2"
+    assert plist_u2["ProgramArguments"][-2:] == ["--account", "User2"]
+
+    monkeypatch.setattr(settings, "BASEMENT_PASSWORD", "test-secret")
+    client = TestClient(app)
+    with patch("src.sync_jobs.clear_stale_queued_jobs", return_value=4) as mock_clear:
+        resp = client.post(
+            "/api/sync/clear-stale?older_than_minutes=60",
+            headers={"X-BASEMENT-KEY": "test-secret"},
+        )
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "cancelled": 4}
+    mock_clear.assert_called_once()

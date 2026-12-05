@@ -153,9 +153,9 @@ def _run_dk_ingest_job(job: dict) -> dict:
     return result
 
 
-def process_one(provider: Optional[str] = None) -> bool:
+def process_one(provider: Optional[str] = None, account_id: Optional[str] = None) -> bool:
     wid = _worker_id()
-    job = claim_next_job(worker_id=wid, provider=provider)
+    job = claim_next_job(worker_id=wid, provider=provider, account_id=account_id)
     if not job:
         return False
 
@@ -209,6 +209,7 @@ def main():
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--loop", action="store_true")
     ap.add_argument("--provider", default=None, help="draftkings|fanduel")
+    ap.add_argument("--account", default=os.getenv("SYNC_ACCOUNT_ID"), help="Main|User2")
     ap.add_argument("--sleep", type=float, default=10.0)
     args = ap.parse_args()
 
@@ -216,11 +217,11 @@ def main():
         args.loop = True
 
     if args.once:
-        process_one(provider=args.provider)
+        process_one(provider=args.provider, account_id=args.account)
         return
 
     while True:
-        did = process_one(provider=args.provider)
+        did = process_one(provider=args.provider, account_id=args.account)
         if not did:
             time.sleep(args.sleep)
 

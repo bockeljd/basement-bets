@@ -7634,6 +7634,18 @@ async def sync_status():
     from src.sync_jobs import get_latest_jobs, DEFAULT_USER_ID
     return {"jobs": get_latest_jobs(user_id=DEFAULT_USER_ID, limit=10)}
 
+
+@app.post("/api/sync/clear-stale")
+async def clear_stale_sync_jobs(
+    older_than_minutes: int = 60,
+    user: dict = Depends(get_current_user),
+):
+    from src.sync_jobs import clear_stale_queued_jobs, DEFAULT_USER_ID
+
+    user_id = str((user or {}).get("sub") or DEFAULT_USER_ID)
+    cancelled = clear_stale_queued_jobs(user_id=user_id, older_than_minutes=older_than_minutes)
+    return {"status": "ok", "cancelled": int(cancelled)}
+
 @app.post("/api/sync/draftkings")
 def sync_draftkings(payload: dict):
     """Deprecated legacy endpoint.

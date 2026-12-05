@@ -481,11 +481,12 @@ function App() {
                 const res = await api.post('/api/sync/browser-payload', payloadObj);
                 sessionStorage.removeItem('pending_sb_import');
                 const d = res.data || {};
+                const accLabel = d.account_id === 'User2' ? 'Secondary' : 'Primary';
                 const txnPart = d.transactions_saved > 0 ? ` • ${d.transactions_saved} deposits/withdrawals saved` : '';
                 const balPart = d.balance_snapshot_saved ? ' • wallet balance saved' : '';
                 setSbImportBanner({
                     tone: 'ok',
-                    text: `${d.provider || 'Sportsbook'} synced: ${d.bets_saved ?? 0} bets saved (${d.bets_inserted ?? 0} new, ${d.bets_updated ?? 0} updated)${txnPart}${balPart}.`,
+                    text: `${d.provider || 'Sportsbook'} (${accLabel}) synced: ${d.bets_saved ?? 0} bets saved (${d.bets_inserted ?? 0} new, ${d.bets_updated ?? 0} updated)${txnPart}${balPart}.`,
                 });
                 setPage('actuals');
                 setActualsTab('transactions');
@@ -905,6 +906,8 @@ function App() {
                             {actualsTab === 'sync' ? (
                                 <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg">
                                     <SportsbookSyncHub
+                                        financials={financials}
+                                        bets={bets}
                                         onSyncComplete={() => {
                                             window.location.reload();
                                         }}

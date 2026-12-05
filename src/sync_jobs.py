@@ -102,15 +102,40 @@ def create_sync_job(provider: str, user_id: str = DEFAULT_USER_ID, meta: Optiona
         return row
 
 
-def claim_next_job(worker_id: str, provider: Optional[str] = None) -> Optional[dict]:
-    """Atomically claim the next queued job."""
+def _normalize_sync_account(account_id: Optional[str]) -> Optional[str]:
+    if account_id is None:
+        return None
+    raw = str(account_id).strip().lower()
+    if not raw:
+        return None
+    if raw in ("primary", "main", "1"):
+        return "Main"
+    if raw in ("secondary", "user2", "2"):
+        return "User2"
+    return str(account_id).strip()
+
+
+_ACCOUNT_EXPR = """COALESCE(
+  NULLIF(payload_json->>'account_id', ''),
+  CASE WHEN meta IS NOT NULL AND TRIM(meta::text) LIKE '{%%' THEN NULLIF(meta::jsonb->>'account_id', '') ELSE NULL END,
+  'Main'
+)"""
+
+
+def claim_next_job(worker_id: str, provider: Optional[str] = None, account_id: Optional[str] = None) -> Optional[dict]:
+    """Atomically claim the next queued job, optionally scoped by provider and account."""
     ensure_sync_jobs_table()
+    norm_acc = _normalize_sync_account(account_id)
     with get_db_connection() as conn:
-        params = ["QUEUED"]
+        params: list[Any] = ["QUEUED"]
         prov_clause = ""
         if provider:
             prov_clause = " AND provider = %s "
             params.append(provider)
+        acc_clause = ""
+        if norm_acc:
+            acc_clause = f" AND {_ACCOUNT_EXPR} = %s "
+            params.append(norm_acc)
 
         # FOR UPDATE SKIP LOCKED prevents multiple workers claiming same row.
         cur = _exec(
@@ -121,6 +146,7 @@ def claim_next_job(worker_id: str, provider: Optional[str] = None) -> Optional[d
               FROM sync_jobs
               WHERE status = %s
               {prov_clause}
+              {acc_clause}
               ORDER BY requested_at ASC
               LIMIT 1
               FOR UPDATE SKIP LOCKED
@@ -167,13 +193,38 @@ def mark_job_error(job_id: int, error: str) -> None:
         conn.commit()
 
 
-def get_latest_jobs(user_id: str = DEFAULT_USER_ID, limit: int = 5) -> list[dict]:
+def clear_stale_queued_jobs(user_id: str = DEFAULT_USER_ID, older_than_minutes: int = 60) -> int:
+    """Cancel old QUEUED sync jobs that were never claimed by a local worker."""
     ensure_sync_jobs_table()
+    mins = max(0, int(older_than_minutes or 0))
     with get_db_connection() as conn:
         cur = _exec(
             conn,
             """
-            SELECT id, provider, status, requested_at, started_at, finished_at, worker_id, error, meta
+            UPDATE sync_jobs
+            SET status = 'CANCELLED',
+                finished_at = %s,
+                error = 'Cleared stale queued job'
+            WHERE user_id = %s
+              AND status = 'QUEUED'
+              AND requested_at < NOW() - (%s || ' minutes')::interval
+            RETURNING id
+            """,
+            (_now_utc(), user_id, mins),
+        )
+        rows = cur.fetchall() if cur else []
+        conn.commit()
+        return len(rows)
+
+
+def get_latest_jobs(user_id: str = DEFAULT_USER_ID, limit: int = 10) -> list[dict]:
+    ensure_sync_jobs_table()
+    with get_db_connection() as conn:
+        cur = _exec(
+            conn,
+            f"""
+            SELECT id, provider, status, requested_at, started_at, finished_at, worker_id, error, meta,
+                   {_ACCOUNT_EXPR} AS account_id
             FROM sync_jobs
             WHERE user_id=%s
             ORDER BY requested_at DESC

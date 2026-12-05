@@ -24,8 +24,14 @@ def build_launchd_plist(
     dk_profile_path: Path,
     sleep_seconds: int = 30,
     dk_profile_path_user2: Optional[Path] = None,
+    account_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     user2_profile = dk_profile_path_user2 or dk_profile_path.parent / f"{dk_profile_path.name}_user2"
+    norm_account = None
+    if account_id:
+        raw_acc = str(account_id).strip().lower()
+        norm_account = "User2" if raw_acc in ("user2", "secondary", "2") else "Main"
+
     env_vars: Dict[str, str] = {
         "PYTHONUNBUFFERED": "1",
         "DK_HEADLESS": "1",
@@ -34,20 +40,26 @@ def build_launchd_plist(
         "DK_PROFILE_PATH_MAIN": str(dk_profile_path),
         "DK_PROFILE_PATH_USER2": str(user2_profile),
     }
+    if norm_account:
+        env_vars["SYNC_ACCOUNT_ID"] = norm_account
     for key in ("DATABASE_URL", "NEON_DATABASE_URL", "BASEMENT_PASSWORD"):
         val = os.getenv(key)
         if val:
             env_vars[key] = val
 
+    program_args = [
+        str(python_bin),
+        str(repo_dir / "scripts" / "sync_worker.py"),
+        "--loop",
+        "--sleep",
+        str(int(sleep_seconds)),
+    ]
+    if norm_account:
+        program_args.extend(["--account", norm_account])
+
     return {
         "Label": LAUNCHD_LABEL,
-        "ProgramArguments": [
-            str(python_bin),
-            str(repo_dir / "scripts" / "sync_worker.py"),
-            "--loop",
-            "--sleep",
-            str(int(sleep_seconds)),
-        ],
+        "ProgramArguments": program_args,
         "WorkingDirectory": str(repo_dir),
         "RunAtLoad": True,
         "KeepAlive": True,
@@ -57,7 +69,7 @@ def build_launchd_plist(
     }
 
 
-def install_agent(sleep_seconds: int = 30, load_now: bool = True) -> Path:
+def install_agent(sleep_seconds: int = 30, load_now: bool = True, account_id: Optional[str] = None) -> Path:
     repo_dir = Path(__file__).resolve().parent.parent
     python_bin = repo_dir / "venv" / "bin" / "python"
     if not python_bin.exists():
@@ -81,6 +93,7 @@ def install_agent(sleep_seconds: int = 30, load_now: bool = True) -> Path:
         dk_profile_path=dk_profile_path,
         sleep_seconds=sleep_seconds,
         dk_profile_path_user2=dk_profile_path_user2,
+        account_id=account_id,
     )
     with plist_path.open("wb") as fh:
         plistlib.dump(plist_obj, fh)
@@ -105,11 +118,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Manage Basement Bets Mac LaunchAgent for DK/FD sync worker.")
     parser.add_argument("action", choices=("install", "uninstall", "status"), default="install", nargs="?")
     parser.add_argument("--sleep", type=int, default=30, help="Worker poll interval in seconds.")
+    parser.add_argument("--account", choices=("Main", "User2"), default=None, help="Restrict worker to Main or User2 jobs.")
     parser.add_argument("--no-load", action="store_true", help="Write plist without running launchctl load.")
     args = parser.parse_args()
 
     if args.action == "install":
-        plist_path = install_agent(sleep_seconds=args.sleep, load_now=not args.no_load)
+        plist_path = install_agent(sleep_seconds=args.sleep, load_now=not args.no_load, account_id=args.account)
         print(f"[MacSyncAgent] Installed LaunchAgent: {plist_path}")
         print(f"[MacSyncAgent] Primary DK profile: {Path.home() / '.basementbets' / 'dk_chrome_profile_main'}")
         print(f"[MacSyncAgent] Secondary DK profile: {Path.home() / '.basementbets' / 'dk_chrome_profile_user2'}")
