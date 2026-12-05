@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Basement Bets Auto-Sync",
+  "version": "1.0.0",
+  "description": "Automatically syncs DraftKings and FanDuel open/settled bets, transactions, and wallet balances to Basement Bets.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://*.draftkings.com/*",
+    "https://*.fanduel.com/*",
+    "https://basement-bets.vercel.app/*"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.draftkings.com/*",
+        "https://*.fanduel.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

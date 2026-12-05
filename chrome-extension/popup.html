@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Basement Bets Auto-Sync</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="wrap">
+      <header class="head">
+        <div>
+          <h1>Basement Bets Auto-Sync</h1>
+          <p class="sub">Syncs DraftKings &amp; FanDuel from this Chrome browser</p>
+        </div>
+      </header>
+
+      <section class="field">
+        <span class="label">Account on This Computer</span>
+        <div class="seg" role="group" aria-label="Account selection">
+          <button type="button" id="acc-main" class="seg-btn active" data-acc="Main">Primary</button>
+          <button type="button" id="acc-user2" class="seg-btn" data-acc="User2">Secondary</button>
+        </div>
+      </section>
+
+      <section class="field">
+        <label class="label" for="basement-key">Basement Bets Password</label>
+        <input id="basement-key" type="password" placeholder="Enter your site password" autocomplete="off" />
+      </section>
+
+      <section class="field">
+        <label class="label" for="api-origin">App URL</label>
+        <input id="api-origin" type="url" placeholder="https://basement-bets.vercel.app" />
+      </section>
+
+      <label class="check-row">
+        <input id="auto-sync" type="checkbox" checked />
+        <span>Automatically sync when visiting DraftKings or FanDuel</span>
+      </label>
+
+      <div class="actions">
+        <button type="button" id="save-btn" class="btn-secondary">Save Settings</button>
+        <button type="button" id="sync-now-btn" class="btn-primary">Sync Open Tab Now</button>
+      </div>
+
+      <p id="status-msg" class="msg" role="status" aria-live="polite"></p>
+
+      <section class="status-grid" aria-label="Last sync status">
+        <div class="card">
+          <div class="card-title dk">DraftKings</div>
+          <div id="dk-status" class="card-body">Not synced yet</div>
+        </div>
+        <div class="card">
+          <div class="card-title fd">FanDuel</div>
+          <div id="fd-status" class="card-body">Not synced yet</div>
+        </div>
+      </section>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
