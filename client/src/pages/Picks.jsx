@@ -56,25 +56,54 @@ function recordLine(stats) {
 }
 
 const moneyColor = (value) => (value > 0 ? 'text-emerald-300' : value < 0 ? 'text-rose-300' : 'text-slate-200');
-const outcomes = [
-  ['wins', 'Won', 'bg-emerald-400'],
-  ['losses', 'Lost', 'bg-rose-400'],
-  ['pushes', 'Tied', 'bg-slate-400'],
-  ['pending', 'Waiting', 'bg-sky-400'],
-  ['voids', 'Void', 'bg-amber-400'],
-];
 const gradeLabel = { WON: 'Won', LOST: 'Lost', PUSH: 'Tied', VOID: 'Void' };
 const gradeColor = { WON: 'text-emerald-300', LOST: 'text-rose-300', PUSH: 'text-slate-300', VOID: 'text-amber-300' };
 const formDotColor = { WON: 'bg-emerald-400', LOST: 'bg-rose-400', PUSH: 'bg-slate-400' };
 
-function ResultsBar({ stats }) {
-  const total = stats?.total || 0;
+function ProfitChartTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null;
+  const pt = payload[0]?.payload;
+  if (!pt) return null;
   return (
-    <div className="flex h-2.5 overflow-hidden rounded-full bg-slate-800" aria-hidden="true">
-      {total > 0 &&
-        outcomes.map(([k, , color]) =>
-          stats[k] > 0 ? <span key={k} className={color} style={{ width: `${(100 * stats[k]) / total}%` }} /> : null
-        )}
+    <div className="rounded-lg border border-slate-700 bg-slate-950/95 px-3 py-2 text-xs shadow-lg">
+      <p className="font-semibold text-white">{shortDate(pt.day)}</p>
+      <p className={`mt-1 font-mono font-bold ${pt.cumDollars >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+        Total: {formatSignedDollars(pt.cumDollars)}
+      </p>
+      <p className="text-slate-300">
+        Day: {formatSignedDollars(pt.dayDollars)} ({pt.recordText})
+      </p>
+    </div>
+  );
+}
+
+function DailyChartTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null;
+  const pt = payload[0]?.payload;
+  if (!pt) return null;
+  return (
+    <div className="rounded-lg border border-slate-700 bg-slate-950/95 px-3 py-2 text-xs shadow-lg">
+      <p className="font-semibold text-white">{shortDate(pt.day)}</p>
+      <p className={`mt-1 font-mono font-bold ${pt.dayDollars >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+        {pt.dayDollars >= 0 ? 'Won ' : 'Lost '}
+        {formatSignedDollars(Math.abs(pt.dayDollars))}
+      </p>
+      <p className="text-slate-300">Record: {pt.recordText}</p>
+    </div>
+  );
+}
+
+function BetTypeTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null;
+  const pt = payload[0]?.payload;
+  if (!pt) return null;
+  return (
+    <div className="rounded-lg border border-slate-700 bg-slate-950/95 px-3 py-2 text-xs shadow-lg">
+      <p className="font-semibold text-white">{pt.name}</p>
+      <p className={`mt-1 font-mono font-bold ${pt.profitDollars >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+        Profit: {formatSignedDollars(pt.profitDollars)}
+      </p>
+      <p className="text-slate-300">Record: {pt.recordText}</p>
     </div>
   );
 }
@@ -317,18 +346,29 @@ export default function Picks({ onAddBet }) {
       if (!markets.has(market)) markets.set(market, []);
       markets.get(market).push(r);
       const day = getPerformanceDay(r);
-      if (day && ['WON', 'LOST', 'PUSH'].includes(normalizeOutcome(getRawOutcome(r)))) {
-        daily.set(day, (daily.get(day) || 0) + computeRowProfitUnits(r));
+      const out = normalizeOutcome(getRawOutcome(r));
+      if (day && ['WON', 'LOST', 'PUSH'].includes(out)) {
+        const bucket = daily.get(day) || { units: 0, wins: 0, losses: 0, pushes: 0 };
+        bucket.units += computeRowProfitUnits(r);
+        if (out === 'WON') bucket.wins += 1;
+        else if (out === 'LOST') bucket.losses += 1;
+        else if (out === 'PUSH') bucket.pushes += 1;
+        daily.set(day, bucket);
       }
     }
     let cumUnits = 0;
     const series = [...daily.keys()].sort().map((day) => {
-      const dayUnits = daily.get(day) || 0;
-      cumUnits += dayUnits;
+      const bucket = daily.get(day) || { units: 0, wins: 0, losses: 0, pushes: 0 };
+      cumUnits += bucket.units;
+      const recordText = `${bucket.wins}–${bucket.losses}${bucket.pushes > 0 ? `–${bucket.pushes}` : ''}`;
       return {
         day,
         label: shortDate(day),
-        dayDollars: Number((dayUnits * 10).toFixed(2)),
+        wins: bucket.wins,
+        losses: bucket.losses,
+        pushes: bucket.pushes,
+        recordText,
+        dayDollars: Number((bucket.units * 10).toFixed(2)),
         cumDollars: Number((cumUnits * 10).toFixed(2)),
       };
     });
@@ -359,6 +399,16 @@ export default function Picks({ onAddBet }) {
       },
     ];
   }, [marketGroups, activeParlays]);
+
+  const betTypeChartData = useMemo(
+    () =>
+      marketRowsWithParlays.map((g) => ({
+        ...g,
+        profitDollars: Number(((g.profitUnits || 0) * 10).toFixed(2)),
+        recordText: recordLine(g),
+      })),
+    [marketRowsWithParlays]
+  );
 
   const allRecommended = useMemo(() => {
     const straightRows = [...core, ...risk].map((r) => ({ ...r, _isParlay: false }));
@@ -561,10 +611,15 @@ export default function Picks({ onAddBet }) {
 
           {/* Main Scoreboard Hero */}
           <section className="ui-card p-5 space-y-4" aria-labelledby="results-title">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="results-title" className="text-lg font-semibold">
-                Main Picks · $10 per bet
-              </h2>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 id="results-title" className="text-lg font-semibold">
+                  Main Picks
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Simulated results if you bet $10 on every locked main pick.
+                </p>
+              </div>
               {recentForm.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                   <span>Last {last10Stats.settled}: {last10Stats.wins}–{last10Stats.losses}{last10Stats.pushes > 0 ? `–${last10Stats.pushes}` : ''}</span>
@@ -586,8 +641,9 @@ export default function Picks({ onAddBet }) {
 
             <div className={`grid gap-5 grid-cols-2 ${clvStats.tracked > 0 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
               <div>
-                <p className="text-xs text-slate-400">Profit ($10/bet)</p>
+                <p className="text-xs text-slate-400">Total Profit</p>
                 <p className={`text-3xl font-bold ${moneyColor(stats.profitUnits)}`}>{dollars(stats.profitUnits)}</p>
+                <p className="text-xs text-slate-400">At $10 per bet</p>
               </div>
               <div>
                 <p className="text-xs text-slate-400">Win Rate</p>
@@ -599,6 +655,7 @@ export default function Picks({ onAddBet }) {
                 <p className={`text-3xl font-bold ${moneyColor(stats.profitUnits)}`}>
                   {stats.settled ? `${stats.roiPct.toFixed(1)}%` : '—'}
                 </p>
+                <p className="text-xs text-slate-400">{stats.settled} finished</p>
               </div>
               {clvStats.tracked > 0 && (
                 <div title="How often our locked line was better than the final line before tip-off">
@@ -612,31 +669,21 @@ export default function Picks({ onAddBet }) {
                 </div>
               )}
             </div>
-
-            <ResultsBar stats={stats} />
-
-            <div className="flex flex-wrap gap-4 text-xs text-slate-300">
-              {outcomes
-                .filter(([k]) => stats[k] || k === 'wins' || k === 'losses')
-                .map(([k, label, color]) => (
-                  <span key={k}>
-                    <i className={`inline-block h-2 w-2 mr-1.5 rounded-full ${color}`} />
-                    {stats[k]} {label.toLowerCase()}
-                  </span>
-                ))}
-            </div>
           </section>
 
           {/* 3 Summary Cards */}
           <section className="grid gap-3 sm:grid-cols-3" aria-label="Summary by pick type">
             {[
-              { label: 'Main Picks', data: stats },
-              { label: 'Higher-Risk', data: riskStats },
-              { label: 'Parlays', data: activeParlays },
-            ].map(({ label, data }) => (
-              <div key={label} className="ui-card p-4 space-y-2.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-sm font-semibold text-slate-200">{label}</span>
+              { label: 'Main Picks', sub: 'Core daily best bets', data: stats },
+              { label: 'Higher-Risk', sub: 'Longer-odds plays', data: riskStats },
+              { label: 'Parlays', sub: '2-leg daily combos', data: activeParlays },
+            ].map(({ label, sub, data }) => (
+              <div key={label} className="ui-card p-4 space-y-1.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-sm font-semibold text-slate-100">{label}</span>
+                    <p className="text-xs text-slate-400">{sub}</p>
+                  </div>
                   {data ? (
                     <strong className={`text-lg font-bold ${moneyColor(data.profitUnits)}`}>{dollars(data.profitUnits)}</strong>
                   ) : (
@@ -644,21 +691,41 @@ export default function Picks({ onAddBet }) {
                   )}
                 </div>
                 {data && (
-                  <>
-                    <ResultsBar stats={data} />
-                    <p className="text-xs text-slate-400">{recordLine(data)}</p>
-                  </>
+                  <p className="text-xs text-slate-300 pt-1">
+                    {recordLine(data)}
+                    {data.decided > 0 ? ` · ${((100 * data.wins) / data.decided).toFixed(0)}% won` : ''}
+                  </p>
                 )}
               </div>
             ))}
           </section>
 
-          {/* Two Charts: Profit Over Time & Daily Results */}
+          {/* Two Charts: Running Profit Over Time & Daily Profit and Loss */}
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="ui-card p-5">
-              <h2 className="text-base font-semibold">Profit Over Time</h2>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold">Running Profit Over Time</h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    How much you’d be up or down over time betting $10 on each main pick.
+                  </p>
+                </div>
+                {dailySeries.length > 0 && (
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      endDollars > 0
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : endDollars < 0
+                          ? 'bg-rose-500/15 text-rose-300'
+                          : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {endDollars > 0 ? `Up ${formatSignedDollars(endDollars)}` : endDollars < 0 ? `Down ${formatSignedDollars(Math.abs(endDollars))}` : 'Even $0.00'}
+                  </span>
+                )}
+              </div>
               {dailySeries.length > 0 ? (
-                <div className="mt-4 h-48" aria-label="Running profit from finished main picks at $10 per bet">
+                <div className="mt-4 h-52" aria-label="Running profit from finished main picks at $10 per bet">
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={dailySeries} margin={{ top: 14, right: 12, left: 0, bottom: 0 }}>
                       <defs>
@@ -669,7 +736,7 @@ export default function Picks({ onAddBet }) {
                       </defs>
                       <CartesianGrid vertical={false} stroke="#334155" />
                       <XAxis dataKey="day" tickFormatter={shortDate} stroke="#94a3b8" fontSize={11} />
-                      <YAxis width={48} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
+                      <YAxis width={52} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
                       <ReferenceLine y={0} stroke="#64748b" />
                       {updateMarkerDay && (
                         <ReferenceLine
@@ -679,12 +746,8 @@ export default function Picks({ onAddBet }) {
                           label={{ value: 'Model Updated', position: 'insideTopRight', fill: '#a5b4fc', fontSize: 11 }}
                         />
                       )}
-                      <Tooltip
-                        contentStyle={{ background: '#0f172a', borderColor: '#475569', borderRadius: '0.5rem' }}
-                        labelFormatter={shortDate}
-                        formatter={(v) => [formatSignedDollars(Number(v)), 'Total profit']}
-                      />
-                      <Area type="monotone" dataKey="cumDollars" stroke={chartStroke} strokeWidth={2.5} fill="url(#profitAreaGrad)" dot={{ r: 2.5 }} />
+                      <Tooltip content={<ProfitChartTooltip />} />
+                      <Area type="monotone" dataKey="cumDollars" stroke={chartStroke} strokeWidth={2.5} fill="url(#profitAreaGrad)" dot={{ r: 3 }} />
                     </AreaChart>
                   </ResponsiveContainer>
                 </div>
@@ -694,14 +757,19 @@ export default function Picks({ onAddBet }) {
             </section>
 
             <section className="ui-card p-5">
-              <h2 className="text-base font-semibold">Daily Results</h2>
+              <div>
+                <h2 className="text-base font-semibold">Daily Profit &amp; Loss</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Each bar shows one day’s net profit (green) or loss (red) at $10 per bet.
+                </p>
+              </div>
               {dailySeries.length > 0 ? (
-                <div className="mt-4 h-48" aria-label="Daily profit and loss at $10 per bet">
+                <div className="mt-4 h-52" aria-label="Daily profit and loss at $10 per bet">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={dailySeries} margin={{ top: 14, right: 12, left: 0, bottom: 0 }}>
                       <CartesianGrid vertical={false} stroke="#334155" />
                       <XAxis dataKey="day" tickFormatter={shortDate} stroke="#94a3b8" fontSize={11} />
-                      <YAxis width={48} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
+                      <YAxis width={52} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
                       <ReferenceLine y={0} stroke="#64748b" />
                       {updateMarkerDay && (
                         <ReferenceLine
@@ -711,11 +779,7 @@ export default function Picks({ onAddBet }) {
                           label={{ value: 'Model Updated', position: 'insideTopRight', fill: '#a5b4fc', fontSize: 11 }}
                         />
                       )}
-                      <Tooltip
-                        contentStyle={{ background: '#0f172a', borderColor: '#475569', borderRadius: '0.5rem' }}
-                        labelFormatter={shortDate}
-                        formatter={(v) => [formatSignedDollars(Number(v)), 'Day result']}
-                      />
+                      <Tooltip content={<DailyChartTooltip />} />
                       <Bar dataKey="dayDollars" radius={[4, 4, 0, 0]}>
                         {dailySeries.map((entry) => (
                           <Cell key={entry.day} fill={entry.dayDollars >= 0 ? '#34d399' : '#fb7185'} />
@@ -730,33 +794,62 @@ export default function Picks({ onAddBet }) {
             </section>
           </div>
 
-          {/* Results by Bet Type */}
-          {marketRowsWithParlays.length > 0 && (
-            <section className="ui-card p-5 space-y-3" aria-labelledby="bet-types-heading">
-              <h2 id="bet-types-heading" className="text-base font-semibold">
-                Results by Bet Type
-              </h2>
-              <div className="space-y-3">
-                {marketRowsWithParlays.map((g) => (
-                  <div key={g.name} className="space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                      <strong>{g.name}</strong>
-                      <div className="flex flex-wrap items-center gap-3 text-xs">
-                        {g.clv?.tracked > 0 && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                              g.clv.avgClv >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
-                            }`}
-                            title="How often our line beat the closing line for this bet type"
-                          >
-                            {`Beat close ${g.clv.beatPct.toFixed(0)}% (${g.clv.avgClv >= 0 ? '+' : '−'}${Math.abs(g.clv.avgClv).toFixed(1)} pts)`}
-                          </span>
-                        )}
-                        <span className="text-slate-400">{recordLine(g)}</span>
-                        <strong className={moneyColor(g.profitUnits)}>{dollars(g.profitUnits)}</strong>
-                      </div>
+          {/* Profit by Bet Type */}
+          {betTypeChartData.length > 0 && (
+            <section className="ui-card p-5 space-y-4" aria-labelledby="bet-types-heading">
+              <div>
+                <h2 id="bet-types-heading" className="text-base font-semibold">
+                  Profit by Bet Type
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Which types of bets are making money (green) or losing money (red) at $10 per bet.
+                </p>
+              </div>
+
+              <div style={{ height: Math.max(140, betTypeChartData.length * 46) }} aria-label="Profit breakdown by bet type in dollars">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={betTypeChartData}
+                    layout="vertical"
+                    margin={{ top: 4, right: 20, left: 8, bottom: 4 }}
+                  >
+                    <CartesianGrid horizontal={false} stroke="#334155" />
+                    <XAxis type="number" tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
+                    <YAxis type="category" dataKey="name" width={105} stroke="#cbd5e1" fontSize={12} />
+                    <ReferenceLine x={0} stroke="#64748b" />
+                    <Tooltip content={<BetTypeTooltip />} cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }} />
+                    <Bar dataKey="profitDollars" barSize={20} radius={[4, 4, 4, 4]}>
+                      {betTypeChartData.map((entry) => (
+                        <Cell key={entry.name} fill={entry.profitDollars >= 0 ? '#34d399' : '#fb7185'} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div className="divide-y divide-slate-800/70 border-t border-slate-800 pt-2">
+                {betTypeChartData.map((g) => (
+                  <div key={g.name} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+                    <span className="font-semibold text-slate-200">{g.name}</span>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {g.clv?.tracked > 0 && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            g.clv.avgClv >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
+                          }`}
+                          title="How often our line beat the closing line for this bet type"
+                        >
+                          {`Beat close ${g.clv.beatPct.toFixed(0)}% (${g.clv.avgClv >= 0 ? '+' : '−'}${Math.abs(g.clv.avgClv).toFixed(1)} pts)`}
+                        </span>
+                      )}
+                      <span className="text-slate-400">
+                        {recordLine(g)}
+                        {g.decided > 0 ? ` · ${((100 * g.wins) / g.decided).toFixed(0)}% won` : ''}
+                      </span>
+                      <strong className={`min-w-[60px] text-right font-mono ${moneyColor(g.profitUnits)}`}>
+                        {dollars(g.profitUnits)}
+                      </strong>
                     </div>
-                    <ResultsBar stats={g} />
                   </div>
                 ))}
               </div>

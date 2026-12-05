@@ -610,6 +610,7 @@ def reclaim_space(
                 for tbl in existing_tables
                 if tbl == "odds_snapshots" or post_vac["table_bytes"].get(tbl, 0) > threshold_bytes
             ]
+            compact_targets.sort(key=lambda tbl: post_vac["table_bytes"].get(tbl, 0))
             for tbl in compact_targets:
                 safe_tbl = _validate_ident(tbl)
                 try:
@@ -694,6 +695,10 @@ def run_retention(
     tables_pruned = [tbl for tbl, cnt in ephemeral_res.items() if cnt > 0]
     if odds_res.get("deleted", 0) > 0 or dropped_indexes:
         tables_pruned.insert(0, "odds_snapshots")
+    if compact or before_stats["db_mb"] > float(auto_compact_mb):
+        for big_tbl in ("action_game_enrichment", "odds_snapshots"):
+            if big_tbl not in tables_pruned:
+                tables_pruned.append(big_tbl)
 
     reclaim_res = reclaim_space(
         tables_pruned=tables_pruned,
