@@ -1066,7 +1066,7 @@ async def get_actuals_model_reconciliation(
     """Compare actual placed DK/FD bets against model recommendations and theoretical ROI."""
     try:
         from src.sync_jobs import DEFAULT_USER_ID
-        from src.database import fetch_model_history
+        from src.database import fetch_recommended_history_canonical
         from src.services.bet_sync_service import compute_actuals_model_reconciliation
 
         user_id = str((user or {}).get("sub") or DEFAULT_USER_ID)
@@ -1077,12 +1077,10 @@ async def get_actuals_model_reconciliation(
         else:
             from src.database import fetch_all_bets
             bets = fetch_all_bets(user_id=user_id) or []
-        preds = fetch_model_history(
+        preds = fetch_recommended_history_canonical(
             limit=1200,
-            league=league,
+            league=(league or "NCAAM"),
             user_id=user_id,
-            recommended_only=True,
-            dedupe=True,
             lookback_days=lookback_days,
         ) or []
         return compute_actuals_model_reconciliation(bets, preds)
@@ -4584,7 +4582,7 @@ def _build_matchup_profiles_payload(date: str) -> dict:
               AND e.start_time < ((%s::date + 1)::timestamp AT TIME ZONE 'America/New_York') + INTERVAL '1 day'
               AND DATE(e.start_time AT TIME ZONE 'America/New_York') = %s::date
             ORDER BY e.start_time
-            LIMIT 100
+            LIMIT 250
         """, (date, date, date)).fetchall()
 
         map_team = build_team_mapper(conn)

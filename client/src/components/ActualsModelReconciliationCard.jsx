@@ -19,7 +19,7 @@ const fmtCurrency = (val) =>
   }).format(Number(val || 0));
 
 export default function ActualsModelReconciliationCard() {
-  const cachedInit = loadCache('/api/actuals/model-reconciliation', { lookback_days: 120 })?.payload || null;
+  const cachedInit = loadCache('/api/actuals/model-reconciliation', { lookback_days: 120, league: 'NCAAM' })?.payload || null;
   const [data, setData] = useState(cachedInit);
   const [loading, setLoading] = useState(!cachedInit);
   const [error, setError] = useState(null);
@@ -29,7 +29,7 @@ export default function ActualsModelReconciliationCard() {
     setError(null);
     try {
       const res = await api.get('/api/actuals/model-reconciliation', {
-        params: { lookback_days: 120 },
+        params: { lookback_days: 120, league: 'NCAAM' },
       });
       setData(res.data || null);
     } catch (err) {

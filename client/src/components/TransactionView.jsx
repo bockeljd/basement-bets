@@ -60,9 +60,15 @@ export const formatSyncDateLabel = (ts) => {
 
 function BetPrices({bet}) {
     const odds = value => value == null || value === '' ? '—' : Number(value) > 0 ? '+' + value : String(value);
-    return <div className="text-xs"><div>Taken {odds(bet.odds)}</div>
-        <div className="text-slate-400">{bet.locked_odds != null
-            ? 'Locked '+odds(bet.locked_odds)+' · '+bet.locked_book : 'No verified lock'}</div></div>;
+    const lockLabel = bet.locked_odds != null
+        ? 'Locked ' + odds(bet.locked_odds) + ' · ' + bet.locked_book
+        : 'No verified lock';
+    return (
+        <div className="text-xs leading-tight max-w-full overflow-hidden">
+            <div className="whitespace-nowrap">Taken {odds(bet.odds)}</div>
+            <div className="text-slate-400 truncate" title={lockLabel}>{lockLabel}</div>
+        </div>
+    );
 }
 
 export const getAccountLastSync = (provName, accId, accRow, allBets = []) => {
@@ -157,16 +163,17 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
 
     const SkeletonRow = () => (
         <tr className="animate-pulse border-b border-gray-800/20">
-            <td className="px-3 py-4 w-[40px]"><div className="h-4 bg-gray-800/50 rounded w-4" /></td>
-            <td className="px-3 py-4 w-[84px]"><div className="h-2 bg-gray-800/50 rounded w-16" /></td>
-            <td className="px-3 py-4 w-[80px]"><div className="h-4 bg-gray-800/50 rounded w-14" /></td>
-            <td className="px-3 py-4 w-[64px]"><div className="h-4 bg-gray-800/50 rounded w-10" /></td>
-            <td className="px-3 py-4 w-[70px]"><div className="h-4 bg-gray-800/50 rounded w-12" /></td>
-            <td className="px-3 py-4 w-[200px]"><div className="h-4 bg-gray-800/50 rounded w-40" /></td>
-            <td className="px-3 py-4 w-[60px] text-right"><div className="h-4 bg-gray-800/50 rounded w-8 ml-auto" /></td>
-            <td className="px-3 py-4 w-[70px] text-right"><div className="h-4 bg-gray-800/50 rounded w-12 ml-auto" /></td>
-            <td className="px-3 py-4 w-[64px] text-center"><div className="h-5 bg-gray-800/50 rounded w-16 mx-auto" /></td>
-            <td className="px-3 py-4 w-[76px] text-right"><div className="h-4 bg-gray-800/50 rounded w-14 ml-auto" /></td>
+            <td className="px-3 py-4 w-[88px]"><div className="h-4 bg-gray-800/50 rounded w-16" /></td>
+            <td className="px-3 py-4 w-[104px]"><div className="h-4 bg-gray-800/50 rounded w-20" /></td>
+            <td className="px-3 py-4 w-[92px]"><div className="h-4 bg-gray-800/50 rounded w-16" /></td>
+            <td className="px-3 py-4 w-[68px]"><div className="h-4 bg-gray-800/50 rounded w-10" /></td>
+            <td className="px-3 py-4 w-[76px]"><div className="h-4 bg-gray-800/50 rounded w-12" /></td>
+            <td className="px-3 py-4 w-[170px]"><div className="h-4 bg-gray-800/50 rounded w-32" /></td>
+            <td className="px-3 py-4 w-[190px]"><div className="h-4 bg-gray-800/50 rounded w-36" /></td>
+            <td className="px-3 py-4 w-[136px] text-right"><div className="h-4 bg-gray-800/50 rounded w-24 ml-auto" /></td>
+            <td className="px-3 py-4 w-[80px] text-right"><div className="h-4 bg-gray-800/50 rounded w-12 ml-auto" /></td>
+            <td className="px-3 py-4 w-[92px] text-center"><div className="h-5 bg-gray-800/50 rounded w-16 mx-auto" /></td>
+            <td className="px-3 py-4 w-[84px] text-right"><div className="h-4 bg-gray-800/50 rounded w-14 ml-auto" /></td>
         </tr>
     );
 
@@ -1109,21 +1116,21 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
 
                 {/* Desktop/tablet: table */}
                 <div className="hidden sm:block scrollbar-refined overflow-x-auto">
-                    <table className="w-full text-left text-xs table-fixed border-separate border-spacing-0">
+                    <table className="w-full min-w-[1040px] text-left text-xs table-fixed border-separate border-spacing-0">
                         <thead className="bg-gray-800 text-gray-400 font-medium uppercase text-xs tracking-wider">
                             {/* Header Labels */}
                             <tr className="bg-gray-900/20 backdrop-blur-sm">
-                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[84px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('date')}>Date{getSortIcon('date')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[80px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('provider')}>Book{getSortIcon('provider')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 select-none w-[72px] text-gray-500 font-black uppercase tracking-tighter">Acct</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[64px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('sport')}>Sport{getSortIcon('sport')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[70px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('bet_type')}>Type{getSortIcon('bet_type')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 select-none w-[180px] text-gray-500 font-black uppercase tracking-tighter">Event</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[200px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('selection')}>Selection{getSortIcon('selection')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[60px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('odds')}>Price{getSortIcon('odds')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[70px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('wager')}>Wager{getSortIcon('wager')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 text-center cursor-pointer hover:bg-gray-800/50 select-none w-[64px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('status')}>Status{getSortIcon('status')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[76px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('profit')}>P/L{getSortIcon('profit')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[88px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('date')}>Date{getSortIcon('date')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[104px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('provider')}>Book{getSortIcon('provider')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 select-none w-[92px] text-gray-500 font-black uppercase tracking-tighter">Acct</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[68px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('sport')}>Sport{getSortIcon('sport')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[76px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('bet_type')}>Type{getSortIcon('bet_type')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 select-none w-[170px] text-gray-500 font-black uppercase tracking-tighter">Event</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[190px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('selection')}>Selection{getSortIcon('selection')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[136px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('odds')}>Price{getSortIcon('odds')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[80px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('wager')}>Wager{getSortIcon('wager')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 text-center cursor-pointer hover:bg-gray-800/50 select-none w-[92px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('status')}>Status{getSortIcon('status')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[84px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('profit')}>P/L{getSortIcon('profit')}</th>
                             </tr>
                             {/* Filter Row */}
                             <tr className="bg-gray-850">
@@ -1244,16 +1251,16 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                         >
                                             {formatDateMDY(bet.sort_date || bet.date)}
                                         </td>
-                                        <td className="px-3 py-3">
-                                            <span className={`text-[10px] px-2 py-0.5 rounded font-black tracking-tighter uppercase border transition-colors duration-200 ${bet.provider === 'DraftKings' ? "bg-green-500/10 text-green-400 border-green-500/20" :
+                                        <td className="px-3 py-3 whitespace-nowrap">
+                                            <span className={`inline-block whitespace-nowrap text-[10px] px-2 py-0.5 rounded font-black tracking-tighter uppercase border transition-colors duration-200 ${bet.provider === 'DraftKings' ? "bg-green-500/10 text-green-400 border-green-500/20" :
                                                 bet.provider === 'FanDuel' ? "bg-blue-500/10 text-blue-400 border-blue-500/20" :
                                                     "bg-gray-800/40 text-gray-400 border-gray-700/50"
                                                 }`}>
                                                 {bet.provider}
                                             </span>
                                         </td>
-                                        <td className="px-3 py-3">
-                                            <span className="text-[10px] px-2 py-0.5 rounded font-black tracking-tighter uppercase border border-slate-700/50 bg-slate-800/30 text-slate-300">
+                                        <td className="px-3 py-3 whitespace-nowrap">
+                                            <span className="inline-block whitespace-nowrap text-[10px] px-2 py-0.5 rounded font-black tracking-tighter uppercase border border-slate-700/50 bg-slate-800/30 text-slate-300">
                                                 {(bet.account_id === 'User2' || String(bet.account_id || '').toLowerCase() === 'secondary') ? 'Secondary' : 'Primary'}
                                             </span>
                                         </td>
@@ -1284,14 +1291,14 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                             {bet.is_live && <span className="ml-2 text-[9px] bg-red-900/50 text-red-300 px-1 rounded border border-red-800">LIVE</span>}
                                             {bet.is_bonus && <span className="ml-2 text-[9px] bg-yellow-900/50 text-yellow-300 px-1 rounded border border-yellow-800">BONUS</span>}
                                         </td>
-                                        <td className="px-3 py-3 text-right font-mono text-gray-400 text-[11px] whitespace-nowrap">
+                                        <td className="px-3 py-3 text-right font-mono text-gray-400 text-[11px] overflow-hidden">
                                             {!isTxn ? <BetPrices bet={bet}/> : '—'}
                                         </td>
                                         <td className={`px-3 py-3 text-right font-medium text-[11px] whitespace-nowrap ${isTxn ? 'text-gray-400' : 'text-gray-300'}`}>
                                             {formatCurrency(bet.wager)}
                                         </td>
-                                        <td className="px-3 py-3 text-center">
-                                            <span className={`px-2 py-1 rounded text-[10px] font-black tracking-widest border transition-all duration-300 ${isTxn ? (isDeposit ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-gray-500/10 text-gray-400 border-gray-500/20') :
+                                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                                            <span className={`inline-block whitespace-nowrap px-2 py-1 rounded text-[10px] font-black tracking-widest border transition-all duration-300 ${isTxn ? (isDeposit ? 'bg-green-500/10 text-green-400 border-green-500/20' : 'bg-gray-500/10 text-gray-400 border-gray-500/20') :
                                                 ['WON', 'WIN'].includes(bet.status) ? 'bg-green-500/10 text-green-400 border-green-500/20 shadow-[0_0_15px_rgba(34,197,94,0.1)]' :
                                                     ['LOST', 'LOSE'].includes(bet.status) ? 'bg-red-500/10 text-red-400 border-red-500/20' :
                                                         bet.status === 'PUSH' ? 'bg-gray-500/10 text-gray-400 border-gray-500/20' :

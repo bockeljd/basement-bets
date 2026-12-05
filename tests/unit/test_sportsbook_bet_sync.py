@@ -269,6 +269,90 @@ def test_actuals_model_reconciliation_metrics():
     assert s["avg_price_edge_vs_model_pct"] > 0  # -102 beats -110 implied probability
 
 
+def test_actuals_reconciliation_dk_fd_only_ticket_id_day_et_and_spread_guard():
+    bets = [
+        {
+            "id": 10,
+            "date": "2026-12-03",
+            "provider": "Caesars",
+            "sport": "NCAAM",
+            "bet_type": "Spread",
+            "selection": "Ohio State -4.5",
+            "description": "Ohio State @ Rutgers",
+            "odds": -110,
+            "wager": 25.0,
+            "profit": 22.73,
+            "status": "WON",
+        },
+        {
+            "id": 11,
+            "date": "2026-12-03",
+            "provider": "DK",
+            "sport": "NCAAM",
+            "bet_type": "Spread",
+            "selection": "Ohio State Buckeyes -4.5",
+            "description": "Quick log",
+            "model_ticket_id": "ticket_123",
+            "odds": -108,
+            "wager": 25.0,
+            "profit": 23.15,
+            "status": "WON",
+        },
+        {
+            "id": 12,
+            "date": "2026-11-17",
+            "provider": "DraftKings",
+            "sport": "NCAAM",
+            "bet_type": "Spread",
+            "selection": "XAVIER -6.5",
+            "description": "",
+            "odds": -110,
+            "wager": 20.0,
+            "profit": -20.0,
+            "status": "LOST",
+        },
+    ]
+    predictions = [
+        {
+            "prediction_id": "ticket_123",
+            "day_et": "2026-12-03",
+            "sport": "NCAAM",
+            "away_team": "Ohio State Buckeyes",
+            "home_team": "Rutgers Scarlet Knights",
+            "market_type": "SPREAD",
+            "pick": "AWAY",
+            "selection": "Ohio State Buckeyes -4.5",
+            "bet_line": -4.5,
+            "bet_price": -110,
+            "ev_per_unit": 0.05,
+            "outcome": "WON",
+        },
+        {
+            "prediction_id": "ticket_cleveland_st",
+            "day_et": "2026-11-17",
+            "sport": "NCAAM",
+            "away_team": "Cleveland State Vikings",
+            "home_team": "Xavier Musketeers",
+            "market_type": "SPREAD",
+            "pick": "AWAY",
+            "selection": "Cleveland State Vikings +32.5",
+            "bet_line": 32.5,
+            "bet_price": -110,
+            "ev_per_unit": 0.04,
+            "outcome": "LOST",
+        },
+    ]
+
+    rec = compute_actuals_model_reconciliation(bets, predictions)
+    # Caesars excluded; Xavier -6.5 must NOT falsely match Cleveland State +32.5;
+    # DK ticket_123 matches via model_ticket_id and canonical day_et.
+    assert rec["summary"]["total_actual_bets"] == 2
+    assert rec["summary"]["matched_to_model"] == 1
+    assert rec["summary"]["aligned_count"] == 1
+    assert rec["matches"][0]["bet_id"] == 11
+    assert rec["matches"][0]["date"] == "2026-12-03"
+
+
 def test_api_sync_token_csv_browser_and_reconciliation_routes(monkeypatch):
     monkeypatch.setattr(settings, "BASEMENT_PASSWORD", "test-secret")
     headers = {"X-BASEMENT-KEY": "test-secret"}
@@ -361,7 +445,7 @@ def test_api_sync_token_csv_browser_and_reconciliation_routes(monkeypatch):
 
     # 4. Verify /api/actuals/model-reconciliation
     with patch("src.database.fetch_all_bets", return_value=[]), \
-         patch("src.database.fetch_model_history", return_value=[]):
+         patch("src.database.fetch_recommended_history_canonical", return_value=[]):
         r4 = client.get("/api/actuals/model-reconciliation", headers=headers)
     assert r4.status_code == 200
     assert r4.json()["summary"]["total_actual_bets"] == 0

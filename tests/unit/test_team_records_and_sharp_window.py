@@ -12,7 +12,7 @@ class _FakeCur:
         if "bt_team_features_daily" in sql:
             self._rows = [("Tennessee",), ("Tennessee St.",), ("Kansas St.",), ("Brown",)]
         elif "bt_team_metrics_daily" in sql:
-            self._rows = [("Tennessee St.",), ("New Haven",)]
+            self._rows = [("Tennessee St.",), ("New Haven",), ("LSU",), ("New Orleans",)]
         else:
             self._rows = []
 
@@ -32,6 +32,9 @@ def test_build_team_mapper_handles_state_abbreviation_and_longest_prefix():
     assert mapper("Kansas State Wildcats") == "Kansas St."
     assert mapper("Brown Bears") == "Brown"
     assert mapper("New Haven Chargers") == "New Haven"
+    assert mapper("LSU New Orleans Privateers") == "New Orleans"
+    assert mapper("New Orleans Privateers") == "New Orleans"
+    assert mapper("LSU Tigers") == "LSU"
 
 
 def test_build_benchmarks_at_cutoff_respects_sharp_window_minutes():

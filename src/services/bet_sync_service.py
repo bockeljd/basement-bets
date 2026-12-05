@@ -896,6 +896,42 @@ def _canonical_market_family(bet_type: Any, selection: str) -> str:
     return "OTHER"
 
 
+def _is_dk_or_fd_bet(b: Dict[str, Any]) -> bool:
+    raw = str(b.get("provider") or b.get("sportsbook") or "").strip().lower()
+    if not raw:
+        return False
+    norm = normalize_sync_provider(raw, fallback=raw).lower()
+    return norm in ("draftkings", "fanduel") or raw in ("dk", "fd") or "draftkings" in raw or "fanduel" in raw
+
+
+def _extract_spread_line(text: Any) -> Optional[float]:
+    s = str(text or "").strip()
+    if not s:
+        return None
+    m = re.search(r"([+-]\d+(?:\.\d+)?)\s*$", s)
+    if not m:
+        m = re.search(r"(?:^|\s)([+-]\d+(?:\.\d+)?)(?=\s|$)", s)
+    if not m:
+        return None
+    try:
+        val = float(m.group(1))
+        return val if abs(val) < 60.0 else None
+    except Exception:
+        return None
+
+
+def _extract_model_spread_line(pred: Dict[str, Any]) -> Optional[float]:
+    raw_line = pred.get("bet_line")
+    if raw_line is not None and raw_line != "":
+        try:
+            val = float(raw_line)
+            if math.isfinite(val) and abs(val) < 60.0:
+                return val
+        except Exception:
+            pass
+    return _extract_spread_line(pred.get("selection"))
+
+
 def _bet_aligns_with_model(
     bet_market: str,
     bet_selection: str,
@@ -908,11 +944,11 @@ def _bet_aligns_with_model(
 ) -> Optional[bool]:
     """Return True if bet aligns with model pick, False if faded/opposite side, None if unclear."""
     bm = bet_market.upper()
-    mm = str(model_market or "").upper()
+    mm = _canonical_market_family(model_market, model_selection)
     if mm == "SPREAD" and bm == "ML":
         # Treat ML bet on the same team as aligned side unless contradicted
         pass
-    elif bm != "OTHER" and mm and bm != mm:
+    elif bm != "OTHER" and mm != "OTHER" and bm != mm:
         return None
 
     sel_low = f"{bet_selection} {bet_desc}".lower()
@@ -957,21 +993,27 @@ def compute_actuals_model_reconciliation(
     limit: int = 35,
 ) -> Dict[str, Any]:
     """
-    Reconcile actual placed sportsbook bets against model_predictions rows.
+    Reconcile actual placed DK/FD sportsbook bets against canonical model recommendations.
     Pure Python so both live DB API and unit tests execute the exact same math.
     """
     settled_or_pending_bets = [
         b for b in (bets or [])
-        if str(b.get("category") or "Bet").lower() != "transaction"
+        if str(b.get("category") or "Bet").lower() != "transaction" and _is_dk_or_fd_bet(b)
     ]
 
-    # Index predictions by parsed date so each bet only scans the +/- 1 day window.
+    # Index predictions by ticket ID and parsed date so each bet only scans the matching window.
     from collections import defaultdict
     from datetime import timedelta
 
+    preds_by_ticket_id: Dict[str, Dict[str, Any]] = {}
     preds_by_date: Dict[datetime.date, List[Tuple[str, str, set[str], set[str], Dict[str, Any]]]] = defaultdict(list)
     for p in predictions or []:
-        ev_date = str(p.get("date_et") or p.get("start_time") or "")[:10]
+        for tid_key in ("prediction_id", "id"):
+            tid_val = p.get(tid_key)
+            if tid_val is not None and str(tid_val).strip():
+                preds_by_ticket_id.setdefault(str(tid_val).strip(), p)
+
+        ev_date = str(p.get("day_et") or p.get("date_et") or p.get("start_time") or "")[:10]
         if not ev_date:
             continue
         try:
@@ -984,7 +1026,7 @@ def compute_actuals_model_reconciliation(
         a_toks = _tokenize_team_words(away)
         if h_toks or a_toks:
             p_sport = str(p.get("sport") or p.get("league") or "").upper()
-            p_mkt = str(p.get("market_type") or "").upper()
+            p_mkt = _canonical_market_family(p.get("market_type"), str(p.get("selection") or ""))
             preds_by_date[p_dt].append((p_sport, p_mkt, h_toks, a_toks, p))
 
     aligned_rows: List[Dict[str, Any]] = []
@@ -1000,27 +1042,48 @@ def compute_actuals_model_reconciliation(
         b_tokens = _tokenize_team_words(f"{b_ev_txt} {b_desc} {b_sel}")
         b_mkt = _canonical_market_family(b.get("bet_type"), b_sel)
 
-        if not b_date or not b_tokens or b_mkt == "OTHER" or "parlay" in str(b.get("bet_type") or "").lower():
+        if not b_date or b_mkt == "OTHER" or "parlay" in str(b.get("bet_type") or "").lower():
             continue
 
-        # Date window +/- 1 day handles UTC midnight rollover vs sportsbook ET dates
-        try:
-            b_dt = datetime.strptime(b_date, "%Y-%m-%d").date()
-        except Exception:
-            continue
+        ticket_id = str(b.get("model_ticket_id") or "").strip()
+        best_pred = preds_by_ticket_id.get(ticket_id) if ticket_id else None
 
-        best_pred = None
-        best_score = 0
-        for delta_days in (-1, 0, 1):
-            for p_sport, p_mkt, h_toks, a_toks, p in preds_by_date.get(b_dt + timedelta(days=delta_days), ()):
-                if b_sport and p_sport and b_sport not in (p_sport, "OTHER", "UNKNOWN") and p_sport != b_sport:
-                    continue
+        if best_pred is None:
+            if not b_tokens:
+                continue
+            # Date window +/- 1 day handles UTC midnight rollover vs sportsbook ET dates
+            try:
+                b_dt = datetime.strptime(b_date, "%Y-%m-%d").date()
+            except Exception:
+                continue
 
-                overlap_h = len(b_tokens & h_toks)
-                overlap_a = len(b_tokens & a_toks)
-                if (overlap_h > 0 and overlap_a > 0) or (overlap_h + overlap_a >= 2) or (
-                    (overlap_h > 0 or overlap_a > 0) and b_mkt == p_mkt
-                ):
+            has_explicit_matchup = bool(re.search(r"(\s@\s|\svs\.?\s)", f"{b_ev_txt} {b_desc}", re.IGNORECASE))
+            bet_line = _extract_spread_line(b_sel) if b_mkt == "SPREAD" else None
+            deltas = (-1, 0, 1) if has_explicit_matchup else (0,)
+
+            best_score = 0
+            for delta_days in deltas:
+                for p_sport, p_mkt, h_toks, a_toks, p in preds_by_date.get(b_dt + timedelta(days=delta_days), ()):
+                    if b_sport and p_sport and b_sport not in (p_sport, "OTHER", "UNKNOWN") and p_sport != b_sport:
+                        continue
+
+                    overlap_h = len(b_tokens & h_toks)
+                    overlap_a = len(b_tokens & a_toks)
+                    if has_explicit_matchup:
+                        if h_toks and a_toks:
+                            matched_teams = overlap_h > 0 and overlap_a > 0
+                        else:
+                            matched_teams = overlap_h > 0 or overlap_a > 0
+                        if not matched_teams:
+                            continue
+                    else:
+                        if b_mkt != p_mkt or (overlap_h == 0 and overlap_a == 0):
+                            continue
+                        if b_mkt == "SPREAD" and bet_line is not None:
+                            model_line = _extract_model_spread_line(p)
+                            if model_line is not None and abs(abs(bet_line) - abs(model_line)) > 8.0:
+                                continue
+
                     score = overlap_h * 2 + overlap_a * 2 + (3 if b_mkt == p_mkt else 0)
                     if score > best_score:
                         best_score = score

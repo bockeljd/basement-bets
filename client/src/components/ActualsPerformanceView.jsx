@@ -16,10 +16,12 @@ export default function PerformanceView({
   const [segmentWindow, setSegmentWindow] = useState('30d'); // 30d | 90d | all
 
   const parseBetDate = (b) => {
-    const s = b?.settled_at || b?.placed_at || b?.sort_date || b?.date || b?.created_at;
+    const s = b?.date_et || b?.settled_at || b?.placed_at || b?.sort_date || b?.date || b?.created_at;
     if (!s) return null;
     let iso = String(s).trim().replace(' ', 'T');
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(iso)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+      iso = `${iso}T12:00:00Z`;
+    } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(iso)) {
       iso = `${iso}Z`;
     }
     const d = new Date(iso);
@@ -126,7 +128,7 @@ export default function PerformanceView({
         wager,
         profit,
         roi: wager > 0 ? (profit / wager) * 100 : 0,
-        latestDateStr: latestDate ? latestDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—',
+        latestDateStr: latestDate ? latestDate.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }) : '—',
       };
     });
   }, [dkFdBets, settledBets]);
@@ -344,7 +346,7 @@ export default function PerformanceView({
                   return (
                     <tr key={b.id || idx} className="hover:bg-slate-800/30">
                       <td className="py-2 pr-3 font-mono text-slate-400 whitespace-nowrap">
-                        {dt ? dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—'}
+                        {dt ? dt.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }) : '—'}
                       </td>
                       <td className="py-2 pr-3 whitespace-nowrap">
                         <span

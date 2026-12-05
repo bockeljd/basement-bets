@@ -111,8 +111,8 @@ def main():
                     n_player = cur.fetchone()[0]
 
                     n = int(n_team or 0) + int(n_hca or 0) + int(n_ref or 0) + int(n_player or 0)
-                    # OK if data is from today ET or yesterday ET (since this runs daily).
-                    status = 'ok' if (max_dt >= (today - datetime.timedelta(days=1)) and n_team and n_team > 0) else 'stale'
+                    # OK only if data is fresh (today/yesterday ET) AND covers a full D1 slate (>= 300 teams).
+                    status = 'ok' if (max_dt >= (today - datetime.timedelta(days=1)) and n_team and n_team >= 300) else 'stale'
                     notes = (
                         '{'
                         f'"asof_date":"{max_dt}",'

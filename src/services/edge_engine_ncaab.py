@@ -143,6 +143,8 @@ def build_team_mapper(conn) -> callable:
         'uconn huskies': 'Connecticut',
         'ole miss rebels': 'Ole Miss',
         'kent state golden flashes': 'Kent St.',
+        'lsu new orleans privateers': 'New Orleans',
+        'new orleans privateers': 'New Orleans',
     }
 
     def map_name(name: str) -> str:
