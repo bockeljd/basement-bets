@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  Line,
+  LineChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -60,18 +60,18 @@ const gradeLabel = { WON: 'Won', LOST: 'Lost', PUSH: 'Tied', VOID: 'Void' };
 const gradeColor = { WON: 'text-emerald-300', LOST: 'text-rose-300', PUSH: 'text-slate-300', VOID: 'text-amber-300' };
 const formDotColor = { WON: 'bg-emerald-400', LOST: 'bg-rose-400', PUSH: 'bg-slate-400' };
 
-function ProfitChartTooltip({ active, payload }) {
+function CompareProfitTooltip({ active, payload }) {
   if (!active || !payload?.length) return null;
   const pt = payload[0]?.payload;
   if (!pt) return null;
   return (
-    <div className="rounded-lg border border-slate-700 bg-slate-950/95 px-3 py-2 text-xs shadow-lg">
+    <div className="rounded-lg border border-slate-700 bg-slate-950/95 px-3 py-2 text-xs shadow-lg space-y-1">
       <p className="font-semibold text-white">{shortDate(pt.day)}</p>
-      <p className={`mt-1 font-mono font-bold ${pt.cumDollars >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
-        Total: {formatSignedDollars(pt.cumDollars)}
+      <p className="font-mono font-bold text-emerald-300">
+        Main Picks: {formatSignedDollars(pt.mainDollars)}
       </p>
-      <p className="text-slate-300">
-        Day: {formatSignedDollars(pt.dayDollars)} ({pt.recordText})
+      <p className="font-mono font-bold text-violet-300">
+        Parlays: {formatSignedDollars(pt.parlayDollars)}
       </p>
     </div>
   );
@@ -120,7 +120,7 @@ export default function Picks({ onAddBet }) {
   const [gradeMessage, setGradeMessage] = useState(null);
   const [rawParlays, setRawParlays] = useState(null);
   const [parlayError, setParlayError] = useState(false);
-  const [range, setRange] = useState('season'); // season | update | 7d
+  const [showEarlier, setShowEarlier] = useState(false);
   const [historyTab, setHistoryTab] = useState('all'); // all | main | risk | parlays
   const [limit, setLimit] = useState(30);
   const historyRequest = useRef(0);
@@ -252,16 +252,6 @@ export default function Picks({ onAddBet }) {
     () => (rawParlays && version ? computeParlayAnalytics(rawParlays, { selectedSeason: season, modelVersion: version }) : null),
     [rawParlays, season, version]
   );
-  const weekParlays = useMemo(
-    () => (rawParlays ? computeParlayAnalytics(rawParlays, { selectedSeason: season, windowFilter: '7' }) : null),
-    [rawParlays, season]
-  );
-
-  const todayEtStr = toEtDay(new Date()) || new Date().toISOString().slice(0, 10);
-  const dt7 = new Date(`${todayEtStr}T12:00:00Z`);
-  dt7.setUTCDate(dt7.getUTCDate() - 6);
-  const cutoff7d = dt7.toISOString().slice(0, 10);
-
   const updateStartDay = useMemo(() => {
     if (!version) return '2026-12-01';
     const matchingDays = history
@@ -273,7 +263,7 @@ export default function Picks({ onAddBet }) {
   }, [history, version]);
 
   const allCore = useMemo(() => history.filter((r) => performanceGroup(r) === 'core'), [history]);
-  const updateCore = useMemo(
+  const core = useMemo(
     () =>
       allCore.filter(
         (r) =>
@@ -284,20 +274,14 @@ export default function Picks({ onAddBet }) {
       ),
     [allCore, version]
   );
-  const core = useMemo(() => {
-    if (range === 'update') return updateCore;
-    if (range === '7d') return allCore.filter((r) => (getPerformanceDay(r) || '') >= cutoff7d);
-    return allCore;
-  }, [range, allCore, updateCore, cutoff7d]);
 
   const allRisk = useMemo(() => history.filter((r) => performanceGroup(r) === 'smart'), [history]);
-  const risk = useMemo(() => {
-    if (range === 'update') return allRisk.filter((r) => version && matchesModelSeries(r.locked_model_version, version));
-    if (range === '7d') return allRisk.filter((r) => (getPerformanceDay(r) || '') >= cutoff7d);
-    return allRisk;
-  }, [range, allRisk, version, cutoff7d]);
+  const risk = useMemo(
+    () => allRisk.filter((r) => version && matchesModelSeries(r.locked_model_version, version)),
+    [allRisk, version]
+  );
 
-  const activeParlays = range === 'update' ? updateParlays : range === '7d' ? weekParlays : seasonParlays;
+  const activeParlays = updateParlays;
 
   useEffect(() => {
     if (loading || isGrading || !updated) return;
@@ -378,9 +362,38 @@ export default function Picks({ onAddBet }) {
     return { dailySeries: series, marketGroups: mGroups };
   }, [core]);
 
-  const updateMarkerDay = range === 'season' ? dailySeries.find((d) => d.day >= updateStartDay)?.day || null : null;
-  const endDollars = dailySeries.at(-1)?.cumDollars ?? 0;
-  const chartStroke = endDollars < 0 ? '#fb7185' : '#34d399';
+  const seasonCompareSeries = useMemo(() => {
+    const mainByDay = new Map();
+    for (const r of allCore) {
+      const day = getPerformanceDay(r);
+      const out = normalizeOutcome(getRawOutcome(r));
+      if (day && ['WON', 'LOST', 'PUSH'].includes(out)) {
+        mainByDay.set(day, (mainByDay.get(day) || 0) + computeRowProfitUnits(r));
+      }
+    }
+    const parlayByDay = new Map();
+    for (const item of seasonParlays?.items || []) {
+      const day = item?.date_et ? String(item.date_et).slice(0, 10) : null;
+      const out = item?.outcome === 'WON (PARTIAL)' ? 'WON' : normalizeOutcome(item?.outcome);
+      if (day && ['WON', 'LOST', 'PUSH'].includes(out) && item?.roi_per_unit != null) {
+        parlayByDay.set(day, (parlayByDay.get(day) || 0) + Number(item.roi_per_unit || 0));
+      }
+    }
+    const allDays = [...new Set([...mainByDay.keys(), ...parlayByDay.keys()])].sort();
+    let cumMain = 0;
+    let cumParlay = 0;
+    return allDays.map((day) => {
+      cumMain += mainByDay.get(day) || 0;
+      cumParlay += parlayByDay.get(day) || 0;
+      return {
+        day,
+        mainDollars: Number((cumMain * 10).toFixed(2)),
+        parlayDollars: Number((cumParlay * 10).toFixed(2)),
+      };
+    });
+  }, [allCore, seasonParlays]);
+
+  const updateMarkerDay = seasonCompareSeries.find((d) => d.day >= updateStartDay)?.day || null;
 
   const marketRowsWithParlays = useMemo(() => {
     if (!activeParlays || !activeParlays.total) return marketGroups;
@@ -410,9 +423,13 @@ export default function Picks({ onAddBet }) {
     [marketRowsWithParlays]
   );
 
+  const historyCore = showEarlier ? allCore : core;
+  const historyRisk = showEarlier ? allRisk : risk;
+  const historyParlays = showEarlier ? seasonParlays : activeParlays;
+
   const allRecommended = useMemo(() => {
-    const straightRows = [...core, ...risk].map((r) => ({ ...r, _isParlay: false }));
-    const parlayRows = (activeParlays?.items || []).map((t) => ({
+    const straightRows = [...historyCore, ...historyRisk].map((r) => ({ ...r, _isParlay: false }));
+    const parlayRows = (historyParlays?.items || []).map((t) => ({
       ...t,
       _isParlay: true,
       day_et: t.date_et,
@@ -428,7 +445,7 @@ export default function Picks({ onAddBet }) {
       const outB = b._isParlay ? b.outcome !== 'PENDING' : Boolean(normalizeOutcome(getRawOutcome(b)));
       return Number(outB) - Number(outA);
     });
-  }, [core, risk, activeParlays]);
+  }, [historyCore, historyRisk, historyParlays]);
 
   const resultsFirst = useMemo(() => {
     if (historyTab === 'main') return allRecommended.filter((r) => !r._isParlay && performanceGroup(r) === 'core');
@@ -538,17 +555,11 @@ export default function Picks({ onAddBet }) {
     );
   }
 
-  const timeframeTabs = [
-    { id: 'season', label: 'Full Season' },
-    { id: 'update', label: 'Since Last Update' },
-    { id: '7d', label: 'Last 7 Days' },
-  ];
-
   const historyTabs = [
     { id: 'all', label: `All (${allRecommended.length})` },
-    { id: 'main', label: `Main (${core.length})` },
-    ...(risk.length > 0 ? [{ id: 'risk', label: `Higher-Risk (${risk.length})` }] : []),
-    ...(activeParlays?.total > 0 ? [{ id: 'parlays', label: `Parlays (${activeParlays.total})` }] : []),
+    { id: 'main', label: `Main (${historyCore.length})` },
+    ...(historyRisk.length > 0 ? [{ id: 'risk', label: `Higher-Risk (${historyRisk.length})` }] : []),
+    ...(historyParlays?.total > 0 ? [{ id: 'parlays', label: `Parlays (${historyParlays.total})` }] : []),
   ];
 
   return (
@@ -581,43 +592,15 @@ export default function Picks({ onAddBet }) {
         !err && <p role="status">Loading performance…</p>
       ) : (
         <>
-          {/* Timeframe Toggle */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div role="group" aria-label="Timeframe" className="inline-flex rounded-xl border border-slate-800 bg-slate-900/90 p-1 gap-1">
-              {timeframeTabs.map((tab) => {
-                const active = range === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setRange(tab.id);
-                      setLimit(30);
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                      active ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-            {range === 'season' && fullSeasonMainStats.settled > 0 && (
-              <span className="text-xs text-slate-400">Dashed line on charts shows when the model was updated</span>
-            )}
-          </div>
-
-          {/* Main Scoreboard Hero */}
+          {/* Current Model Hero */}
           <section className="ui-card p-5 space-y-4" aria-labelledby="results-title">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 id="results-title" className="text-lg font-semibold">
-                  Main Picks
+                  Current Model · Main Picks
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Simulated results if you bet $10 on every locked main pick.
+                  Live since {shortDate(updateStartDay)} · Simulated results at $10 per bet.
                 </p>
               </div>
               {recentForm.length > 0 && (
@@ -669,71 +652,98 @@ export default function Picks({ onAddBet }) {
                 </div>
               )}
             </div>
+
+            {fullSeasonMainStats.settled > stats.settled && (
+              <p className="border-t border-slate-800/80 pt-3 text-xs text-slate-400">
+                Full season (including earlier model versions): {fullSeasonMainStats.wins}–{fullSeasonMainStats.losses}
+                {fullSeasonMainStats.pushes > 0 ? `–${fullSeasonMainStats.pushes}` : ''} · {dollars(fullSeasonMainStats.profitUnits)} ({fullSeasonMainStats.roiPct.toFixed(1)}% return)
+              </p>
+            )}
           </section>
 
-          {/* 3 Summary Cards */}
-          <section className="grid gap-3 sm:grid-cols-3" aria-label="Summary by pick type">
-            {[
-              { label: 'Main Picks', sub: 'Core daily best bets', data: stats },
-              { label: 'Higher-Risk', sub: 'Longer-odds plays', data: riskStats },
-              { label: 'Parlays', sub: '2-leg daily combos', data: activeParlays },
-            ].map(({ label, sub, data }) => (
-              <div key={label} className="ui-card p-4 space-y-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="text-sm font-semibold text-slate-100">{label}</span>
-                    <p className="text-xs text-slate-400">{sub}</p>
+          {/* Main Picks vs Parlays vs Higher-Risk Comparison */}
+          <section className="space-y-2.5" aria-labelledby="compare-heading">
+            <div>
+              <h2 id="compare-heading" className="text-base font-semibold">
+                Main Picks vs. Parlays (Current Model)
+              </h2>
+              <p className="text-xs text-slate-400">
+                How our daily single picks compare to 2-leg parlays and higher-risk plays since {shortDate(updateStartDay)}.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {[
+                { label: 'Main Picks', sub: 'Core single bets', data: stats },
+                { label: 'Parlays', sub: '2-leg daily combos', data: activeParlays },
+                { label: 'Higher-Risk', sub: 'Longer-odds plays', data: riskStats },
+              ].map(({ label, sub, data }) => (
+                <div key={label} className="ui-card p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-sm font-semibold text-slate-100">{label}</span>
+                      <p className="text-xs text-slate-400">{sub}</p>
+                    </div>
+                    {data ? (
+                      <strong className={`text-xl font-bold font-mono ${moneyColor(data.profitUnits)}`}>{dollars(data.profitUnits)}</strong>
+                    ) : (
+                      <span className="text-xs text-slate-400">{parlayError ? 'Unavailable' : 'Loading…'}</span>
+                    )}
                   </div>
-                  {data ? (
-                    <strong className={`text-lg font-bold ${moneyColor(data.profitUnits)}`}>{dollars(data.profitUnits)}</strong>
-                  ) : (
-                    <span className="text-xs text-slate-400">{parlayError ? 'Unavailable' : 'Loading…'}</span>
+                  {data && (
+                    <div className="grid grid-cols-3 gap-2 border-t border-slate-800/80 pt-2 text-xs">
+                      <div>
+                        <span className="text-slate-500 block">Record</span>
+                        <span className="text-slate-200 font-medium">
+                          {data.wins}–{data.losses}{data.pushes > 0 ? `–${data.pushes}` : ''}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Win Rate</span>
+                        <span className="text-slate-200 font-medium">
+                          {data.decided > 0 ? `${((100 * data.wins) / data.decided).toFixed(0)}%` : '—'}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-slate-500 block">Return</span>
+                        <span className={`font-medium ${moneyColor(data.profitUnits)}`}>
+                          {data.settled > 0 ? `${data.roiPct.toFixed(1)}%` : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                  {data?.pending > 0 && (
+                    <p className="text-[11px] text-sky-300">{data.pending} pending tonight</p>
                   )}
                 </div>
-                {data && (
-                  <p className="text-xs text-slate-300 pt-1">
-                    {recordLine(data)}
-                    {data.decided > 0 ? ` · ${((100 * data.wins) / data.decided).toFixed(0)}% won` : ''}
-                  </p>
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
           </section>
 
-          {/* Two Charts: Running Profit Over Time & Daily Profit and Loss */}
+          {/* Two Charts: Season Main Picks vs Parlays & Current Model Daily P/L */}
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="ui-card p-5">
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-semibold">Running Profit Over Time</h2>
+                  <h2 className="text-base font-semibold">Running Profit: Main Picks vs. Parlays</h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    How much you’d be up or down over time betting $10 on each main pick.
+                    Full-season profit at $10 per bet. Dashed line shows when the current model started.
                   </p>
                 </div>
-                {dailySeries.length > 0 && (
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                      endDollars > 0
-                        ? 'bg-emerald-500/15 text-emerald-300'
-                        : endDollars < 0
-                          ? 'bg-rose-500/15 text-rose-300'
-                          : 'bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    {endDollars > 0 ? `Up ${formatSignedDollars(endDollars)}` : endDollars < 0 ? `Down ${formatSignedDollars(Math.abs(endDollars))}` : 'Even $0.00'}
+                <div className="flex items-center gap-3 text-xs text-slate-300 shrink-0">
+                  <span className="inline-flex items-center gap-1.5">
+                    <i className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                    Main Picks
                   </span>
-                )}
+                  <span className="inline-flex items-center gap-1.5">
+                    <i className="inline-block h-2 w-2 rounded-full bg-violet-400" />
+                    Parlays
+                  </span>
+                </div>
               </div>
-              {dailySeries.length > 0 ? (
-                <div className="mt-4 h-52" aria-label="Running profit from finished main picks at $10 per bet">
+              {seasonCompareSeries.length > 0 ? (
+                <div className="mt-4 h-52" aria-label="Full season running profit comparing Main Picks and Parlays at $10 per bet">
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={dailySeries} margin={{ top: 14, right: 12, left: 0, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="profitAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor={chartStroke} stopOpacity={0.35} />
-                          <stop offset="95%" stopColor={chartStroke} stopOpacity={0.02} />
-                        </linearGradient>
-                      </defs>
+                    <LineChart data={seasonCompareSeries} margin={{ top: 14, right: 12, left: 0, bottom: 0 }}>
                       <CartesianGrid vertical={false} stroke="#334155" />
                       <XAxis dataKey="day" tickFormatter={shortDate} stroke="#94a3b8" fontSize={11} />
                       <YAxis width={52} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
@@ -743,42 +753,35 @@ export default function Picks({ onAddBet }) {
                           x={updateMarkerDay}
                           stroke="#818cf8"
                           strokeDasharray="4 4"
-                          label={{ value: 'Model Updated', position: 'insideTopRight', fill: '#a5b4fc', fontSize: 11 }}
+                          label={{ value: 'Current Model', position: 'insideTopRight', fill: '#a5b4fc', fontSize: 11 }}
                         />
                       )}
-                      <Tooltip content={<ProfitChartTooltip />} />
-                      <Area type="monotone" dataKey="cumDollars" stroke={chartStroke} strokeWidth={2.5} fill="url(#profitAreaGrad)" dot={{ r: 3 }} />
-                    </AreaChart>
+                      <Tooltip content={<CompareProfitTooltip />} />
+                      <Line type="monotone" dataKey="mainDollars" stroke="#34d399" strokeWidth={2.5} dot={false} />
+                      <Line type="monotone" dataKey="parlayDollars" stroke="#a78bfa" strokeWidth={2.5} dot={false} />
+                    </LineChart>
                   </ResponsiveContainer>
                 </div>
               ) : (
-                <p className="mt-6 text-sm text-slate-400">No finished games in this timeframe yet.</p>
+                <p className="mt-6 text-sm text-slate-400">No finished games yet.</p>
               )}
             </section>
 
             <section className="ui-card p-5">
               <div>
-                <h2 className="text-base font-semibold">Daily Profit &amp; Loss</h2>
+                <h2 className="text-base font-semibold">Daily Results (Current Model)</h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Each bar shows one day’s net profit (green) or loss (red) at $10 per bet.
+                  Each bar shows one day’s profit (green) or loss (red) from current model main picks at $10 per bet.
                 </p>
               </div>
               {dailySeries.length > 0 ? (
-                <div className="mt-4 h-52" aria-label="Daily profit and loss at $10 per bet">
+                <div className="mt-4 h-52" aria-label="Daily profit and loss from current model main picks at $10 per bet">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={dailySeries} margin={{ top: 14, right: 12, left: 0, bottom: 0 }}>
                       <CartesianGrid vertical={false} stroke="#334155" />
                       <XAxis dataKey="day" tickFormatter={shortDate} stroke="#94a3b8" fontSize={11} />
                       <YAxis width={52} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
                       <ReferenceLine y={0} stroke="#64748b" />
-                      {updateMarkerDay && (
-                        <ReferenceLine
-                          x={updateMarkerDay}
-                          stroke="#818cf8"
-                          strokeDasharray="4 4"
-                          label={{ value: 'Model Updated', position: 'insideTopRight', fill: '#a5b4fc', fontSize: 11 }}
-                        />
-                      )}
                       <Tooltip content={<DailyChartTooltip />} />
                       <Bar dataKey="dayDollars" radius={[4, 4, 0, 0]}>
                         {dailySeries.map((entry) => (
@@ -789,7 +792,7 @@ export default function Picks({ onAddBet }) {
                   </ResponsiveContainer>
                 </div>
               ) : (
-                <p className="mt-6 text-sm text-slate-400">No finished games in this timeframe yet.</p>
+                <p className="mt-6 text-sm text-slate-400">No finished games on the current model yet.</p>
               )}
             </section>
           </div>
@@ -799,10 +802,10 @@ export default function Picks({ onAddBet }) {
             <section className="ui-card p-5 space-y-4" aria-labelledby="bet-types-heading">
               <div>
                 <h2 id="bet-types-heading" className="text-base font-semibold">
-                  Profit by Bet Type
+                  Profit by Bet Type (Current Model)
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Which types of bets are making money (green) or losing money (red) at $10 per bet.
+                  Which types of bets are making money (green) or losing money (red) since {shortDate(updateStartDay)} at $10 per bet.
                 </p>
               </div>
 
@@ -859,9 +862,28 @@ export default function Picks({ onAddBet }) {
           {/* Unified Pick History */}
           <section className="ui-card p-5 space-y-3" aria-labelledby="pick-history-heading">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="pick-history-heading" className="text-base font-semibold">
-                Pick History
-              </h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 id="pick-history-heading" className="text-base font-semibold">
+                  Pick History
+                </h2>
+                {fullSeasonMainStats.settled > stats.settled && (
+                  <button
+                    type="button"
+                    aria-pressed={showEarlier}
+                    onClick={() => {
+                      setShowEarlier((v) => !v);
+                      setLimit(30);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-medium transition cursor-pointer ${
+                      showEarlier
+                        ? 'border-indigo-400/50 bg-indigo-500/15 text-indigo-200'
+                        : 'border-slate-700 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {showEarlier ? 'Showing full season' : 'Show earlier versions'}
+                  </button>
+                )}
+              </div>
               <div role="group" aria-label="Filter pick history" className="flex flex-wrap gap-1">
                 {historyTabs.map((t) => {
                   const active = historyTab === t.id;
