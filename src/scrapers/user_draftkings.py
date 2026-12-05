@@ -205,7 +205,7 @@ class DraftKingsScraper:
         Returns:
           Body text / bet-card text as a single string for the text parser.
         """
-        profile = os.environ.get("DK_PROFILE_PATH") or self.profile_path
+        profile = self.profile_path or os.environ.get("DK_PROFILE_PATH")
         scroll_pages = int(os.environ.get("DK_SCROLL_PAGES", "5"))
 
         # Create a fresh helper scoped to this call so we don't conflict with scrape()

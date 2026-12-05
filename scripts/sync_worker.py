@@ -95,11 +95,12 @@ def _run_draftkings_job(job: dict) -> dict:
     """DraftKings sync via interactive browser automation on the Mac (open + settled bets)."""
     from src.scrapers.user_draftkings import DraftKingsScraper
     from src.parsers.draftkings_text import DraftKingsTextParser
+    from src.services.dk_ingest_service import resolve_dk_profile_path
 
     user_id = job.get("user_id")
     account_id = _extract_job_account_id(job)
 
-    scraper = DraftKingsScraper()
+    scraper = DraftKingsScraper(profile_path=resolve_dk_profile_path(account_id))
     if hasattr(scraper, "scrape_settled_bets_automated"):
         raw_text = scraper.scrape_settled_bets_automated(include_open=True)
     else:

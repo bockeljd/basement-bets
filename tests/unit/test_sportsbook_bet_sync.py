@@ -696,3 +696,71 @@ def test_settlement_replaces_open_ticket_across_pages():
     with patch.object(client, "fetch_bets", side_effect=page):
         bets = client.fetch_all_recent_bets(settled_limit=2)
     assert [(b["external_id"], b["status"]) for b in bets] == [("A","WON"),("B","LOST"),("C","WON")]
+
+
+def test_draftkings_per_account_profiles_and_launchd_plist(monkeypatch, tmp_path):
+    import importlib.util
+    import sys
+
+    if importlib.util.find_spec("undetected_chromedriver") is None:
+        monkeypatch.setitem(sys.modules, "undetected_chromedriver", MagicMock())
+    if importlib.util.find_spec("selenium") is None:
+        for mod in (
+            "selenium",
+            "selenium.webdriver",
+            "selenium.webdriver.common",
+            "selenium.webdriver.common.by",
+            "selenium.webdriver.support",
+            "selenium.webdriver.support.ui",
+            "selenium.webdriver.support.expected_conditions",
+        ):
+            monkeypatch.setitem(sys.modules, mod, MagicMock())
+    from src.services.dk_ingest_service import resolve_dk_profile_path
+    from src.scrapers.user_draftkings import DraftKingsScraper
+
+    monkeypatch.delenv("DK_PROFILE_PATH", raising=False)
+    monkeypatch.delenv("DK_PROFILE_PATH_MAIN", raising=False)
+    monkeypatch.delenv("DK_PROFILE_PATH_USER2", raising=False)
+    p_main_default = resolve_dk_profile_path("Main")
+    p_user2_default = resolve_dk_profile_path("User2")
+    assert p_main_default != p_user2_default
+    assert p_main_default.endswith("dk_chrome_profile_main")
+    assert p_user2_default.endswith("dk_chrome_profile_user2")
+
+    legacy = str(tmp_path / "dk_prof")
+    monkeypatch.setenv("DK_PROFILE_PATH", legacy)
+    assert resolve_dk_profile_path("Main") == legacy
+    assert resolve_dk_profile_path("User2") == f"{legacy}_user2"
+
+    main_ovr = str(tmp_path / "custom_main")
+    user2_ovr = str(tmp_path / "custom_user2")
+    monkeypatch.setenv("DK_PROFILE_PATH_MAIN", main_ovr)
+    monkeypatch.setenv("DK_PROFILE_PATH_USER2", user2_ovr)
+    assert resolve_dk_profile_path("Main") == main_ovr
+    assert resolve_dk_profile_path("User2") == user2_ovr
+
+    plist = build_launchd_plist(
+        repo_dir=Path("/tmp/repo"),
+        python_bin=Path("/tmp/repo/venv/bin/python"),
+        log_path=Path("/tmp/sync.log"),
+        dk_profile_path=Path("/tmp/dk_main"),
+    )
+    assert plist["EnvironmentVariables"]["DK_PROFILE_PATH"] == "/tmp/dk_main"
+    assert plist["EnvironmentVariables"]["DK_PROFILE_PATH_MAIN"] == "/tmp/dk_main"
+    assert plist["EnvironmentVariables"]["DK_PROFILE_PATH_USER2"] == "/tmp/dk_main_user2"
+
+    # Explicit scraper profile_path must win over fallback DK_PROFILE_PATH env var
+    launched = []
+
+    class _FakeDriver:
+        def launch(self, profile_path=None):
+            launched.append(profile_path)
+            raise RuntimeError("stop_after_launch")
+
+    monkeypatch.setattr("src.scrapers.user_draftkings.UserDriver", lambda: _FakeDriver())
+    scraper = DraftKingsScraper(profile_path=user2_ovr)
+    try:
+        scraper.scrape_settled_bets_automated()
+    except RuntimeError as e:
+        assert "stop_after_launch" in str(e)
+    assert launched == [user2_ovr]

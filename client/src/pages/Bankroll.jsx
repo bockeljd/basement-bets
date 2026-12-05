@@ -38,6 +38,37 @@ export default function Bankroll({ financials, bets, formatCurrency }) {
   const provTop = (name) => rows.find((r) => r.provider === name && r.account_id === null);
   const provAcc = (name, acc) => rows.find((r) => r.provider === name && String(r.account_id || '') === String(acc));
 
+  const sumOtherRows = (targetAcc) => {
+    const matched = rows.filter(
+      (r) =>
+        r.provider !== 'DraftKings' &&
+        r.provider !== 'FanDuel' &&
+        (targetAcc === null ? r.account_id === null : String(r.account_id || '') === String(targetAcc))
+    );
+    if (matched.length === 0) return null;
+    if (matched.length === 1) return matched[0];
+    const sumNum = (key) => matched.reduce((acc, r) => acc + Number(r?.[key] || 0), 0);
+    const ledgerInPlay = matched.reduce((acc, r) => acc + Number((r?.ledger_in_play ?? r?.in_play) || 0), 0);
+    const inPlay = sumNum('in_play');
+    const computedInPlay = sumNum('computed_in_play');
+    return {
+      provider: 'Other',
+      account_id: targetAcc,
+      deposited: sumNum('deposited'),
+      withdrawn: sumNum('withdrawn'),
+      net_profit: sumNum('withdrawn') - sumNum('deposited'),
+      bet_profit: sumNum('bet_profit'),
+      open_stake: sumNum('open_stake'),
+      in_play: inPlay,
+      ledger_delta: sumNum('ledger_delta'),
+      ledger_in_play: ledgerInPlay,
+      computed_in_play: computedInPlay,
+      computed_delta: Number((ledgerInPlay - computedInPlay).toFixed(2)),
+      captured_at: matched.map((r) => r.captured_at).filter(Boolean).sort().slice(-1)[0] || null,
+      last_sync_at: matched.map((r) => r.last_sync_at).filter(Boolean).sort().slice(-1)[0] || null,
+    };
+  };
+
   const providers = ['DraftKings', 'FanDuel', 'Other'];
   const fmt = (x) => (formatCurrency ? formatCurrency(Number(x || 0)) : String(Number(x || 0)));
   const fmtPct = (x) => `${Number(x || 0).toFixed(1)}%`;
@@ -45,7 +76,7 @@ export default function Bankroll({ financials, bets, formatCurrency }) {
   const topRows = providers
     .map((p) => {
       if (p === 'Other') {
-        return { p: 'Other', top: provTop('Other'), primary: provAcc('Other', 'Main'), secondary: provAcc('Other', 'User2') };
+        return { p: 'Other', top: sumOtherRows(null), primary: sumOtherRows('Main'), secondary: sumOtherRows('User2') };
       }
       return { p, top: provTop(p), primary: provAcc(p, 'Main'), secondary: provAcc(p, 'User2') };
     })
@@ -343,10 +374,10 @@ export default function Bankroll({ financials, bets, formatCurrency }) {
                 <th scope="col" className="py-3 px-4 text-right">Withdrawals</th>
                 <th
                   scope="col"
-                  title="Total Account P/L = Current Cash + Withdrawals − Deposits"
+                  title="Current Cash + Withdrawals − Deposits (differs from Bet Profit if withdrawals, bonus bets, or older slips are missing)"
                   className="py-3 px-4 text-right cursor-help"
                 >
-                  Total P/L
+                  Cash Flow P/L
                 </th>
               </tr>
             </thead>
@@ -462,10 +493,10 @@ export default function Bankroll({ financials, bets, formatCurrency }) {
                                             {betPl >= 0 ? '+' : ''}{fmt(betPl)}
                                           </strong>
                                           {openSt > 0 ? <> · Open <span className="font-mono text-sky-300">{fmt(openSt)}</span></> : null}
-                                          {' · '}Expected <strong className="font-mono text-slate-200">{fmt(expCash)}</strong>
+                                          {' · '}Est. Cash <strong className="font-mono text-slate-200">{fmt(expCash)}</strong>
                                         </span>
                                         <span
-                                          title="Actual Cash Balance minus Expected Cash (Deposits - Withdrawals + Bet P/L - Open Stakes)"
+                                          title="Rough check: Deposits − Withdrawals + Bet Profit − Open Bets. Your actual sportsbook cash balance above is the source of truth."
                                           className={`px-2 py-0.5 rounded-full font-mono font-bold text-[10px] border cursor-help ${
                                             inSync
                                               ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'

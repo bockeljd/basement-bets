@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from src.database import get_db_connection, _exec
@@ -129,6 +130,25 @@ def _latest_existing_dk_placed_at(user_id: str, account_id: str) -> datetime | N
         return None
 
 
+def resolve_dk_profile_path(account_id: str = "Main") -> str:
+    """Resolve a persistent Chrome profile directory per DraftKings account (`Main` vs `User2`)."""
+    raw = str(account_id or "Main").strip().lower()
+    is_user2 = raw in ("user2", "secondary", "2")
+    base_dir = Path.home() / ".basementbets"
+    legacy = os.environ.get("DK_PROFILE_PATH")
+    if is_user2:
+        override = os.environ.get("DK_PROFILE_PATH_USER2")
+        path = override or (f"{legacy}_user2" if legacy else str(base_dir / "dk_chrome_profile_user2"))
+    else:
+        override = os.environ.get("DK_PROFILE_PATH_MAIN")
+        path = override or legacy or str(base_dir / "dk_chrome_profile_main")
+    try:
+        Path(path).mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    return path
+
+
 class DraftKingsIngestService:
     """Automated DK settled-bets ingestion service."""
 
@@ -175,8 +195,8 @@ class DraftKingsIngestService:
         message = None
 
         try:
-            # 1. Scrape (settled + open bets)
-            scraper = DraftKingsScraper()
+            # 1. Scrape (settled + open bets) using an account-specific persistent Chrome profile
+            scraper = DraftKingsScraper(profile_path=resolve_dk_profile_path(account_id))
             raw_text = scraper.scrape_settled_bets_automated(include_open=True)
 
             # 2. Parse

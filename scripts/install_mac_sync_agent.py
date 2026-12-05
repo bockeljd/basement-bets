@@ -11,7 +11,7 @@ import plistlib
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 
 LAUNCHD_LABEL = "com.basementbets.syncworker"
@@ -23,12 +23,16 @@ def build_launchd_plist(
     log_path: Path,
     dk_profile_path: Path,
     sleep_seconds: int = 30,
+    dk_profile_path_user2: Optional[Path] = None,
 ) -> Dict[str, Any]:
+    user2_profile = dk_profile_path_user2 or dk_profile_path.parent / f"{dk_profile_path.name}_user2"
     env_vars: Dict[str, str] = {
         "PYTHONUNBUFFERED": "1",
         "DK_HEADLESS": "1",
         "DK_ALLOW_INTERACTIVE_AUTH": "0",
         "DK_PROFILE_PATH": str(dk_profile_path),
+        "DK_PROFILE_PATH_MAIN": str(dk_profile_path),
+        "DK_PROFILE_PATH_USER2": str(user2_profile),
     }
     for key in ("DATABASE_URL", "NEON_DATABASE_URL", "BASEMENT_PASSWORD"):
         val = os.getenv(key)
@@ -61,10 +65,12 @@ def install_agent(sleep_seconds: int = 30, load_now: bool = True) -> Path:
 
     launch_agents_dir = Path.home() / "Library" / "LaunchAgents"
     log_dir = Path.home() / "Library" / "Logs"
-    dk_profile_path = Path.home() / ".basementbets" / "dk_chrome_profile"
+    dk_profile_path = Path.home() / ".basementbets" / "dk_chrome_profile_main"
+    dk_profile_path_user2 = Path.home() / ".basementbets" / "dk_chrome_profile_user2"
     launch_agents_dir.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
     dk_profile_path.mkdir(parents=True, exist_ok=True)
+    dk_profile_path_user2.mkdir(parents=True, exist_ok=True)
 
     plist_path = launch_agents_dir / f"{LAUNCHD_LABEL}.plist"
     log_path = log_dir / "basementbets-sync-worker.log"
@@ -74,6 +80,7 @@ def install_agent(sleep_seconds: int = 30, load_now: bool = True) -> Path:
         log_path=log_path,
         dk_profile_path=dk_profile_path,
         sleep_seconds=sleep_seconds,
+        dk_profile_path_user2=dk_profile_path_user2,
     )
     with plist_path.open("wb") as fh:
         plistlib.dump(plist_obj, fh)
@@ -104,6 +111,8 @@ def main() -> int:
     if args.action == "install":
         plist_path = install_agent(sleep_seconds=args.sleep, load_now=not args.no_load)
         print(f"[MacSyncAgent] Installed LaunchAgent: {plist_path}")
+        print(f"[MacSyncAgent] Primary DK profile: {Path.home() / '.basementbets' / 'dk_chrome_profile_main'}")
+        print(f"[MacSyncAgent] Secondary DK profile: {Path.home() / '.basementbets' / 'dk_chrome_profile_user2'}")
         print("[MacSyncAgent] Log file: ~/Library/Logs/basementbets-sync-worker.log")
         return 0
     if args.action == "uninstall":

@@ -1093,7 +1093,7 @@ class AnalyticsEngine:
                 acc_b = _norm_acc(b.get('account_id') or 'Main')
                 if (b.get('category') or '').lower() == 'transaction':
                     continue
-                if b.get('bet_type') in ('Deposit', 'Withdrawal', 'Other'):
+                if str(b.get('bet_type') or '').strip().lower() in ('deposit', 'withdrawal', 'other'):
                     continue
                 bets_by_prov_acc[(prov, acc_b)].append(b)
                 _update_last_sync(prov, acc_b, b.get('created_at') or b.get('date_et') or b.get('date'))
@@ -1104,7 +1104,13 @@ class AnalyticsEngine:
                         open_stake_prov[prov] += w_open
                         open_stake_acc[(prov, acc_b)] += w_open
                     continue
-                if st == 'VOID':
+                is_settled_st = (
+                    st in ('WON', 'WIN', 'LOST', 'LOSS', 'LOSE', 'PUSH', 'TIED', 'TIE', 'CASHED_OUT', 'CASHED OUT', 'CASH OUT', 'CASHOUT')
+                    or 'WON' in st
+                    or 'LOST' in st
+                    or 'CASH' in st
+                )
+                if not is_settled_st:
                     continue
                 prof_v = float(b.get('profit') or 0)
                 bet_profit[prov] += prof_v
