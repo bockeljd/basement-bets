@@ -45,7 +45,11 @@ class KenPomScraper:
                 return []
             
             teams = []
-            rows = table.find('tbody').find_all('tr')
+            tbodies = table.find_all('tbody')
+            if tbodies:
+                rows = [tr for tb in tbodies for tr in tb.find_all('tr')]
+            else:
+                rows = table.find_all('tr')
             
             for row in rows:
                 cols = row.find_all('td')

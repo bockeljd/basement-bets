@@ -204,3 +204,107 @@ def test_parse_kenpom_refs_handles_live_officials_tsv_format():
     trimmed = "\n".join(line.lstrip("\t") for line in tsv.splitlines())
     parsed_trimmed = parse_kenpom_refs_text(trimmed)
     assert [r["ref_name"] for r in parsed_trimmed] == ["Paul Szelc", "Tony Padilla"]
+
+
+def test_multi_tbody_kenpom_ratings_table_extracts_all_teams():
+    from src.scripts.ingest_kenpom import parse_kenpom_html_text
+    from src.services.kenpom_scraper import KenPomScraper
+
+    thead_block = (
+        "<thead><tr>"
+        "<th>Rk</th><th>Team</th><th>Conf</th><th>W-L</th>"
+        "<th>NetRtg</th><th>ORtg</th><th></th><th>DRtg</th><th></th><th>AdjT</th>"
+        "</tr></thead>"
+    )
+    tbody1 = "<tbody>" + "".join(
+        f"<tr><td>{i}</td><td><a>School{i}</a></td><td>ACC</td><td>10-1</td>"
+        f"<td>+20.0</td><td>115.0</td><td>5</td><td>95.0</td><td>10</td><td>68.0</td></tr>"
+        for i in range(1, 41)
+    ) + "</tbody>"
+    tbody2 = "<tbody>" + "".join(
+        f"<tr><td>{i}</td><td><a>School{i}</a></td><td>SEC</td><td>8-3</td>"
+        f"<td>+10.0</td><td>110.0</td><td>40</td><td>100.0</td><td>50</td><td>67.0</td></tr>"
+        for i in range(41, 86)
+    ) + "</tbody>"
+    html = f"<html><body><table id='ratings-table'>{thead_block}{tbody1}{thead_block}{tbody2}</table></body></html>"
+
+    # 1. Mac sync TSV extractor keeps one header and all 85 rows
+    tsv = kp_sync._html_table_to_tsv(html)
+    tsv_lines = tsv.splitlines()
+    assert len(tsv_lines) == 86
+    assert "School1\t" in tsv_lines[1]
+    assert "School41\t" in tsv_lines[41]
+    assert "School85\t" in tsv_lines[85]
+
+    # 2. Backend HTML parser parses all 85 teams across multiple tbody sections
+    parsed = parse_kenpom_html_text(html)
+    assert len(parsed) == 85
+    assert parsed[0]["team_name"] == "School1"
+    assert parsed[40]["team_name"] == "School41"
+    assert parsed[84]["team_name"] == "School85"
+
+    # 3. Legacy KenPomScraper parses all 85 teams across multiple tbody sections
+    scraper = KenPomScraper()
+    resp = MagicMock(status_code=200, text=html)
+    resp.raise_for_status.return_value = None
+    with patch.object(scraper.session, "get", return_value=resp):
+        scraped = scraper.scrape_homepage_rankings()
+    assert len(scraped) == 85
+    assert scraped[-1]["team"] == "School85"
+
+
+def test_kenpom_ingest_marks_partial_table_stale_and_full_table_ok(monkeypatch):
+    from src.scripts import ingest_kenpom as ik
+    from src.scripts import update_data_health as udh
+
+    recorded_health = []
+    monkeypatch.setattr(ik, "ensure_tables", lambda: None)
+    monkeypatch.setattr(ik, "upsert_daily", lambda table, asof, rows, keys: len(rows))
+    monkeypatch.setattr(
+        udh,
+        "upsert",
+        lambda source, status, row_count=None, notes=None: recorded_health.append(
+            {"source": source, "status": status, "row_count": row_count, "notes": notes}
+        ),
+    )
+
+    def _make_tsv(n_teams: int) -> str:
+        header = "Rk\tTeam\tConf\tW-L\tNetRtg\tORtg\tDRtg\tAdjT"
+        rows = [
+            f"{i}\tSchool{i}\tACC\t10-1\t+{30.0 - i * 0.05:.2f}\t115.0\t95.0\t68.0"
+            for i in range(1, n_teams + 1)
+        ]
+        return "\n".join([header] + rows)
+
+    # Partial CSV (40 teams) -> HTTP status ok, data_health status stale, partial=True
+    res_partial_csv = ik.ingest_kenpom_csv(_make_tsv(40), asof_date="2026-12-05")
+    assert res_partial_csv["status"] == "ok"
+    assert res_partial_csv["rows"] == 40
+    assert res_partial_csv["partial"] is True
+    assert any("300+" in w for w in res_partial_csv["warnings"])
+    assert recorded_health[-1]["status"] == "stale"
+    assert recorded_health[-1]["row_count"] == 40
+
+    # Partial Bundle (40 teams) -> data_health status stale, partial=True
+    res_partial_bundle = ik.ingest_kenpom_bundle(
+        {"_kp_bundle": 1, "ratings": _make_tsv(40)}, asof_date="2026-12-05"
+    )
+    assert res_partial_bundle["partial"] is True
+    assert any("300+" in w for w in res_partial_bundle["warnings"])
+    assert recorded_health[-1]["status"] == "stale"
+
+    # Full CSV (310 teams) -> data_health status ok, partial=False
+    res_full_csv = ik.ingest_kenpom_csv(_make_tsv(310), asof_date="2026-12-05")
+    assert res_full_csv["partial"] is False
+    assert res_full_csv["warnings"] == []
+    assert recorded_health[-1]["status"] == "ok"
+    assert recorded_health[-1]["row_count"] == 310
+
+    # Full Bundle (310 teams) -> data_health status ok, partial=False
+    res_full_bundle = ik.ingest_kenpom_bundle(
+        {"_kp_bundle": 1, "ratings": _make_tsv(310)}, asof_date="2026-12-05"
+    )
+    assert res_full_bundle["partial"] is False
+    assert res_full_bundle["warnings"] == []
+    assert recorded_health[-1]["status"] == "ok"
+    assert recorded_health[-1]["row_count"] == 310

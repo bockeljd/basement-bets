@@ -498,6 +498,9 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       const rows = res?.data?.rows ?? 'all';
       const asof = res?.data?.asof_date ? ` (${res.data.asof_date})` : '';
       const ds = res?.data?.datasets_synced || {};
+      const isPartial =
+        Boolean(res?.data?.partial) ||
+        (typeof rows === 'number' && rows > 0 && rows < 300 && (ds.ratings > 0 || !Object.keys(ds).length));
       const extras = [
         ds.four_factors > 0 ? 'Four Factors' : null,
         ds.height_experience > 0 ? 'Height/Exp' : null,
@@ -507,11 +510,18 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         ds.fanmatch_games > 0 ? 'FanMatch' : null,
       ].filter(Boolean);
       const extraMsg = extras.length ? ` + ${extras.join(', ')}` : '';
-      setToast({
-        tone: 'ok',
-        text: `KenPom updated (${rows} teams${extraMsg}${asof}). Refreshing model picks...`,
-      });
-      await fetchSchedule();
+      if (isPartial) {
+        setToast({
+          tone: 'warn',
+          text: `Only ${rows} KenPom teams were imported (need 300+ for full D1). Re-drag the updated KenPom bookmarklet or press Cmd+A, Cmd+C on kenpom.com and click Paste KenPom.`,
+        });
+      } else {
+        setToast({
+          tone: 'ok',
+          text: `KenPom updated (${rows} teams${extraMsg}${asof}). Refreshing model picks...`,
+        });
+      }
+      await fetchSchedule(true);
       return true;
     } catch (err) {
       if (err?.response?.status !== 403) {

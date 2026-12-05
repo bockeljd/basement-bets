@@ -367,11 +367,15 @@ def _table_headers_and_rows(table) -> tuple[list[str], list[list[str]]]:
             headers = _expand_row_cells_with_colspan(trs[-1])
 
     rows: list[list[str]] = []
-    tbody = table.find("tbody") or table
-    for tr in tbody.find_all("tr"):
-        cols = [c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"])]
-        if cols:
-            rows.append(cols)
+    tbodies = table.find_all("tbody")
+    containers = tbodies if tbodies else [table]
+    for container in containers:
+        for tr in container.find_all("tr"):
+            if tr.find_parent("thead") is not None:
+                continue
+            cols = [c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"])]
+            if cols:
+                rows.append(cols)
 
     # If we didn't find headers and the first row looks like headers, use it.
     if not headers and rows:
@@ -2251,15 +2255,23 @@ def ingest_kenpom_bundle(bundle: dict, asof_date: str | None = None) -> dict:
     if total_synced == 0:
         raise ValueError("Could not parse any valid KenPom or Torvik rows from the uploaded bundle.")
 
+    is_partial_ratings = 0 < counts["ratings"] < 300
+    if is_partial_ratings:
+        warnings.append(
+            f"Only {counts['ratings']} teams imported (need 300+ for full D1). "
+            "Re-drag the updated KenPom bookmarklet or use Cmd+A then Cmd+C on kenpom.com."
+        )
+
     if kenpom_synced > 0:
         notes = (
             f"Imported bundle ({asof}): ratings={counts['ratings']}, four_factors={counts['four_factors']}, "
             f"height_exp={counts['height_experience']}, hca={counts['home_court']}, "
             f"players={counts['player_stats']}, refs={counts['ref_ratings']}, fanmatch={counts['fanmatch_games']}"
         )
+        health_status = "stale" if is_partial_ratings else "ok"
         upsert_health(
             "kenpom",
-            "ok",
+            health_status,
             row_count=counts["ratings"] or kenpom_synced,
             notes=notes[:240],
         )
@@ -2267,6 +2279,7 @@ def ingest_kenpom_bundle(bundle: dict, asof_date: str | None = None) -> dict:
         "status": "ok",
         "asof_date": asof,
         "rows": counts["ratings"] or total_synced,
+        "partial": is_partial_ratings,
         "datasets_synced": counts,
         "warnings": warnings,
     }
@@ -2312,13 +2325,30 @@ def ingest_kenpom_csv(csv_text: str, asof_date: str | None = None) -> dict:
         ensure_tables()
         asof = (asof_date or _asof_date_et())[:10]
         n_saved = upsert_daily("kenpom_team_ratings_daily", asof, teams, ["team_name"])
+        is_partial = n_saved < 300
+        health_status = "stale" if is_partial else "ok"
+        warnings = (
+            [
+                f"Only {n_saved} teams imported (need 300+ for full D1). "
+                "Re-drag the updated KenPom bookmarklet or use Cmd+A then Cmd+C on kenpom.com."
+            ]
+            if is_partial
+            else []
+        )
         upsert_health(
             "kenpom",
-            "ok",
+            health_status,
             row_count=n_saved,
             notes=f"Imported {n_saved} teams from pasted/uploaded table ({asof})",
         )
-        return {"status": "ok", "asof_date": asof, "rows": n_saved, "datasets_synced": {"ratings": n_saved}}
+        return {
+            "status": "ok",
+            "asof_date": asof,
+            "rows": n_saved,
+            "partial": is_partial,
+            "warnings": warnings,
+            "datasets_synced": {"ratings": n_saved},
+        }
 
     # Also allow standalone single-page supplemental KenPom pastes (HCA, Four Factors, Height/Exp, Players, Refs, FanMatch)
     supp_checks = [

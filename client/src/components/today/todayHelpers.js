@@ -648,7 +648,8 @@ export const buildKenpomBookmarklet = (appOrigin) => {
         if(!t&&ts.length){t=ts[0];}
       }
       if(!t){return '';}
-      var hTrs=t.querySelectorAll('thead tr');
+      var fh=t.querySelector('thead');
+      var hTrs=fh?fh.querySelectorAll('tr'):[];
       var hTr=hTrs.length?hTrs[hTrs.length-1]:null;
       var hdrs=[];
       if(hTr){
@@ -661,8 +662,8 @@ export const buildKenpomBookmarklet = (appOrigin) => {
       }
       var lines=[];
       if(hdrs.length>=2){lines.push(hdrs.join('\\t'));}
-      var tb=t.querySelector('tbody')||t;
-      var trs=tb.querySelectorAll('tr');
+      var tbs=t.querySelectorAll('tbody');
+      var trs=tbs.length?t.querySelectorAll('tbody tr'):t.querySelectorAll('tr');
       var limit=maxRows?Math.min(trs.length,maxRows):trs.length;
       for(var r=0;r<limit;r++){
         if(trs[r].closest&&trs[r].closest('thead')){continue;}

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { cacheKey, isCacheFresh, loadCache, saveCache } from '../../utils/httpCache';
 import {
   buildCachedAnalysisResult,
+  buildKenpomBookmarklet,
   dedupeMovementTags,
   dedupeBoardGames,
   explainPickPlainly,
@@ -873,5 +874,16 @@ it('includes ready provisional picks with locked=false and lets locked tickets w
     price: -110,
     book: 'FanDuel',
     bet_type: 'SPREAD',
+  });
+});
+
+describe('KenPom bookmarklet extraction', () => {
+  it('collects rows across all tbody elements instead of only the first tbody', () => {
+    const uri = buildKenpomBookmarklet('https://basement-bets.vercel.app');
+    expect(uri.startsWith('javascript:')).toBe(true);
+    expect(uri).toContain("querySelectorAll('tbody')");
+    expect(uri).toContain("querySelectorAll('tbody tr')");
+    expect(uri).not.toContain("t.querySelector('tbody')");
+    expect(uri).toContain("t.querySelector('thead')");
   });
 });
