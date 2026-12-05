@@ -256,6 +256,70 @@ def test_reclaim_space_falls_back_to_reindex_when_vacuum_full_fails():
     assert "REINDEX INDEX public.ix_odds_lookup;" in statements
 
 
+def test_reclaim_space_recovers_when_vacuum_analyze_hits_disk_full():
+    from src.scripts.prune_db_retention import reclaim_space
+
+    statements = []
+    odds_vac_attempts = {"n": 0}
+
+    class FakeCur:
+        def __init__(self):
+            self._last_sql = ""
+
+        def execute(self, sql, params=None):
+            self._last_sql = sql
+            s = sql.strip()
+            statements.append(s)
+            if s == "VACUUM (ANALYZE) public.odds_snapshots;":
+                odds_vac_attempts["n"] += 1
+                if odds_vac_attempts["n"] == 1:
+                    raise RuntimeError("DiskFull: project size limit (1024 MB) has been exceeded")
+
+        def fetchone(self):
+            if "to_regclass" in self._last_sql:
+                return ("public.tbl",)
+            if "pg_database_size" in self._last_sql:
+                return (900 * 1024 * 1024,)
+            if "action_game_enrichment" in self._last_sql:
+                return (120 * 1024 * 1024,)
+            if "pg_total_relation_size" in self._last_sql:
+                return (550 * 1024 * 1024,)
+            return (0,)
+
+        def fetchall(self):
+            if "FROM pg_index ix" in self._last_sql:
+                return [("odds_snapshots_pkey",), ("idx_snap_captured",), ("ix_odds_lookup",)]
+            return []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    fake_conn = MagicMock()
+    fake_conn.cursor.side_effect = lambda: FakeCur()
+    fake_conn.__enter__ = MagicMock(return_value=fake_conn)
+    fake_conn.__exit__ = MagicMock(return_value=False)
+
+    with patch("src.scripts.prune_db_retention.get_admin_db_connection", return_value=fake_conn):
+        res = reclaim_space(
+            tables_pruned=["odds_snapshots", "action_game_enrichment"],
+            compact=True,
+            auto_compact_mb=750,
+            dry_run=False,
+        )
+
+    assert "DROP INDEX IF EXISTS public.idx_snap_captured;" in statements
+    assert "DROP INDEX IF EXISTS public.ix_odds_lookup;" in statements
+    assert "VACUUM (FULL, ANALYZE) public.action_game_enrichment;" in statements
+    assert "VACUUM (FULL, ANALYZE) public.odds_snapshots;" in statements
+    assert any("CREATE INDEX IF NOT EXISTS idx_snap_captured" in s for s in statements)
+    assert any("CREATE INDEX IF NOT EXISTS ix_odds_lookup" in s for s in statements)
+    assert "action_game_enrichment" in res["compacted"]
+    assert "odds_snapshots" in res["compacted"]
+
+
 def test_init_snapshots_db_avoids_redundant_indexes():
     from src import database
 

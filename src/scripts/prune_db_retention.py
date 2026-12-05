@@ -561,6 +561,60 @@ def _get_db_and_table_mb(conn, tables: Sequence[str]) -> Dict[str, Any]:
     }
 
 
+_RECREATABLE_ODDS_INDEXES = (
+    (
+        "idx_snap_captured",
+        "CREATE INDEX IF NOT EXISTS idx_snap_captured ON public.odds_snapshots USING btree (captured_at DESC);",
+    ),
+    (
+        "ix_odds_lookup",
+        "CREATE INDEX IF NOT EXISTS ix_odds_lookup ON public.odds_snapshots USING btree (event_id, market_type, side, captured_at DESC);",
+    ),
+)
+
+
+def _is_disk_full_error(exc: Exception) -> bool:
+    msg = str(exc or "").lower()
+    return "diskfull" in msg or "size limit" in msg or "no space left" in msg
+
+
+def _free_disk_headroom_for_vacuum(conn) -> List[str]:
+    """Drop recreatable non-unique odds_snapshots indexes to break a DiskFull deadlock."""
+    dropped: List[str] = []
+    if not _table_exists(conn, "odds_snapshots"):
+        return dropped
+    existing = set(_get_table_indexes(conn, "odds_snapshots"))
+    for idx_name, _ in _RECREATABLE_ODDS_INDEXES:
+        if idx_name not in existing:
+            continue
+        safe_idx = _validate_ident(idx_name)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"DROP INDEX IF EXISTS public.{safe_idx};")
+            dropped.append(safe_idx)
+            print(f"[prune_db_retention] Temporarily dropped public.{safe_idx} to free vacuum headroom")
+        except Exception as drop_exc:
+            print(f"[prune_db_retention] Headroom drop warning for public.{safe_idx}: {drop_exc}")
+    return dropped
+
+
+def _recreate_odds_nonunique_indexes(conn, dropped_names: Sequence[str]) -> None:
+    """Recreate any non-unique odds_snapshots indexes temporarily dropped for DiskFull recovery."""
+    if not dropped_names:
+        return
+    stmt_map = dict(_RECREATABLE_ODDS_INDEXES)
+    for idx_name in dropped_names:
+        ddl = stmt_map.get(idx_name)
+        if not ddl:
+            continue
+        try:
+            with conn.cursor() as cur:
+                cur.execute(ddl)
+            print(f"[prune_db_retention] Recreated public.{idx_name}")
+        except Exception as rec_exc:
+            print(f"[prune_db_retention] Recreate index warning for public.{idx_name}: {rec_exc}")
+
+
 def reclaim_space(
     tables_pruned: Sequence[str],
     compact: bool = False,
@@ -572,6 +626,8 @@ def reclaim_space(
     vacuumed: List[str] = []
     compacted: List[str] = []
     reindexed: List[str] = []
+    dropped_for_headroom: List[str] = []
+    pre_compacted = set()
 
     with get_admin_db_connection() as conn:
         conn.autocommit = True
@@ -592,51 +648,93 @@ def reclaim_space(
                 "db_mb_after": snap["db_mb"],
             }
 
-        for tbl in existing_tables:
-            safe_tbl = _validate_ident(tbl)
-            with conn.cursor() as cur:
-                cur.execute(f"VACUUM (ANALYZE) public.{safe_tbl};")
-            vacuumed.append(safe_tbl)
-            print(f"[prune_db_retention] VACUUM (ANALYZE) public.{safe_tbl} done")
+        vac_order = list(existing_tables)
+        if len(vac_order) > 1:
+            pre_vac = _get_db_and_table_mb(conn, vac_order)
+            vac_order.sort(key=lambda tbl: pre_vac["table_bytes"].get(tbl, 0))
 
-        post_vac = _get_db_and_table_mb(conn, existing_tables)
-        db_mb_after_vac = post_vac["db_mb"]
-        print(f"[prune_db_retention] DB size after VACUUM (ANALYZE): {db_mb_after_vac:.2f} MB")
-
-        if compact or db_mb_after_vac > float(auto_compact_mb):
-            threshold_bytes = 20 * 1024 * 1024
-            compact_targets = [
-                tbl
-                for tbl in existing_tables
-                if tbl == "odds_snapshots" or post_vac["table_bytes"].get(tbl, 0) > threshold_bytes
-            ]
-            compact_targets.sort(key=lambda tbl: post_vac["table_bytes"].get(tbl, 0))
-            for tbl in compact_targets:
+        try:
+            for tbl in vac_order:
                 safe_tbl = _validate_ident(tbl)
                 try:
-                    print(f"[prune_db_retention] Running VACUUM (FULL, ANALYZE) public.{safe_tbl}...")
                     with conn.cursor() as cur:
-                        cur.execute(f"VACUUM (FULL, ANALYZE) public.{safe_tbl};")
-                    compacted.append(safe_tbl)
-                    print(f"[prune_db_retention] VACUUM (FULL, ANALYZE) public.{safe_tbl} done")
+                        cur.execute(f"VACUUM (ANALYZE) public.{safe_tbl};")
+                    vacuumed.append(safe_tbl)
+                    print(f"[prune_db_retention] VACUUM (ANALYZE) public.{safe_tbl} done")
                 except Exception as exc:
+                    if not _is_disk_full_error(exc):
+                        raise
                     print(
-                        f"[prune_db_retention] VACUUM FULL warning on public.{safe_tbl}: {exc}; "
-                        "falling back to REINDEX INDEX + VACUUM (ANALYZE)"
+                        f"[prune_db_retention] VACUUM (ANALYZE) public.{safe_tbl} hit DiskFull; "
+                        "freeing index/smaller-table headroom first..."
                     )
-                    for idx_name in _get_table_indexes(conn, safe_tbl):
-                        safe_idx = _validate_ident(idx_name)
+                    if not dropped_for_headroom:
+                        dropped_for_headroom.extend(_free_disk_headroom_for_vacuum(conn))
+                    for small_tbl in vac_order:
+                        if small_tbl == "odds_snapshots" or small_tbl in pre_compacted:
+                            continue
+                        safe_small = _validate_ident(small_tbl)
                         try:
                             with conn.cursor() as cur:
-                                cur.execute(f"REINDEX INDEX public.{safe_idx};")
-                            reindexed.append(safe_idx)
-                        except Exception as re_exc:
-                            print(f"[prune_db_retention] REINDEX warning on public.{safe_idx}: {re_exc}")
+                                cur.execute(f"VACUUM (FULL, ANALYZE) public.{safe_small};")
+                            pre_compacted.add(small_tbl)
+                            if safe_small not in compacted:
+                                compacted.append(safe_small)
+                            print(f"[prune_db_retention] Emergency compact public.{safe_small} done")
+                        except Exception as small_exc:
+                            print(f"[prune_db_retention] Emergency compact warning on public.{safe_small}: {small_exc}")
                     try:
                         with conn.cursor() as cur:
                             cur.execute(f"VACUUM (ANALYZE) public.{safe_tbl};")
-                    except Exception as vac_exc:
-                        print(f"[prune_db_retention] post-REINDEX VACUUM warning on public.{safe_tbl}: {vac_exc}")
+                        vacuumed.append(safe_tbl)
+                        print(f"[prune_db_retention] VACUUM (ANALYZE) public.{safe_tbl} done after headroom cleanup")
+                    except Exception as retry_exc:
+                        print(
+                            f"[prune_db_retention] Retry VACUUM (ANALYZE) public.{safe_tbl} warning: {retry_exc}; "
+                            "proceeding directly to compaction"
+                        )
+
+            post_vac = _get_db_and_table_mb(conn, existing_tables)
+            db_mb_after_vac = post_vac["db_mb"]
+            print(f"[prune_db_retention] DB size after VACUUM (ANALYZE): {db_mb_after_vac:.2f} MB")
+
+            if compact or db_mb_after_vac > float(auto_compact_mb):
+                threshold_bytes = 20 * 1024 * 1024
+                compact_targets = [
+                    tbl
+                    for tbl in existing_tables
+                    if tbl not in pre_compacted
+                    and (tbl == "odds_snapshots" or post_vac["table_bytes"].get(tbl, 0) > threshold_bytes)
+                ]
+                compact_targets.sort(key=lambda tbl: post_vac["table_bytes"].get(tbl, 0))
+                for tbl in compact_targets:
+                    safe_tbl = _validate_ident(tbl)
+                    try:
+                        print(f"[prune_db_retention] Running VACUUM (FULL, ANALYZE) public.{safe_tbl}...")
+                        with conn.cursor() as cur:
+                            cur.execute(f"VACUUM (FULL, ANALYZE) public.{safe_tbl};")
+                        compacted.append(safe_tbl)
+                        print(f"[prune_db_retention] VACUUM (FULL, ANALYZE) public.{safe_tbl} done")
+                    except Exception as exc:
+                        print(
+                            f"[prune_db_retention] VACUUM FULL warning on public.{safe_tbl}: {exc}; "
+                            "falling back to REINDEX INDEX + VACUUM (ANALYZE)"
+                        )
+                        for idx_name in _get_table_indexes(conn, safe_tbl):
+                            safe_idx = _validate_ident(idx_name)
+                            try:
+                                with conn.cursor() as cur:
+                                    cur.execute(f"REINDEX INDEX public.{safe_idx};")
+                                reindexed.append(safe_idx)
+                            except Exception as re_exc:
+                                print(f"[prune_db_retention] REINDEX warning on public.{safe_idx}: {re_exc}")
+                        try:
+                            with conn.cursor() as cur:
+                                cur.execute(f"VACUUM (ANALYZE) public.{safe_tbl};")
+                        except Exception as vac_exc:
+                            print(f"[prune_db_retention] post-REINDEX VACUUM warning on public.{safe_tbl}: {vac_exc}")
+        finally:
+            _recreate_odds_nonunique_indexes(conn, dropped_for_headroom)
 
         final_snap = _get_db_and_table_mb(conn, existing_tables)
 
