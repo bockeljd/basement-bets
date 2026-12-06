@@ -878,13 +878,21 @@ it('includes ready provisional picks with locked=false and lets locked tickets w
 });
 
 describe('KenPom bookmarklet extraction', () => {
-  it('collects rows across all tbody elements instead of only the first tbody', () => {
+  it('collects rows across all tbody elements with paced sequential fetches and 429 retry', () => {
     const uri = buildKenpomBookmarklet('https://basement-bets.vercel.app');
     expect(uri.startsWith('javascript:')).toBe(true);
+    // Ensure minified bookmarklet body is valid JS syntax
+    expect(() => new Function(uri.slice('javascript:'.length))).not.toThrow();
     expect(uri).toContain("querySelectorAll('tbody')");
     expect(uri).toContain("querySelectorAll('tbody tr')");
     expect(uri).not.toContain("t.querySelector('tbody')");
     expect(uri).toContain("t.querySelector('thead')");
+    expect(uri).not.toContain('Promise.all');
+    expect(uri).toContain("'/home.php'");
+    expect(uri).toContain("'/refs.php'");
+    expect(uri).toContain('resp.status===429');
+    expect(uri).toContain('_kp_meta:meta');
+    expect(uri).toContain('input[type="password"]');
   });
 });
 

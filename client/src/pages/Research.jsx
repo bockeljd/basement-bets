@@ -511,10 +511,23 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         ds.fanmatch_games > 0 ? 'FanMatch' : null,
       ].filter(Boolean);
       const extraMsg = extras.length ? ` + ${extras.join(', ')}` : '';
+      const warningsList = Array.isArray(res?.data?.warnings) ? res.data.warnings.filter(Boolean) : [];
       if (isPartial) {
         setToast({
           tone: 'warn',
           text: `Only ${rows} KenPom teams were imported (need 300+ for full D1). Re-drag the updated KenPom bookmarklet or press Cmd+A, Cmd+C on kenpom.com and click Paste KenPom.`,
+        });
+      } else if (!extras.length && warningsList.length > 0) {
+        const hasLoginIssue = warningsList.some((w) => /login_required/i.test(String(w)));
+        const hasRateLimit = warningsList.some((w) => /429/i.test(String(w)));
+        const whyHint = hasLoginIssue
+          ? 'KenPom asked for subscriber login on bonus tabs — log in on kenpom.com first.'
+          : hasRateLimit
+            ? 'KenPom temporarily rate-limited bonus tabs (429) — try again in a minute.'
+            : `Bonus tabs skipped (${warningsList.slice(0, 3).join(', ')}).`;
+        setToast({
+          tone: 'warn',
+          text: `KenPom core ratings updated (${rows} teams${asof}), but bonus tables came back empty. ${whyHint}`,
         });
       } else {
         setToast({

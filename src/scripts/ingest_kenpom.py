@@ -2262,12 +2262,33 @@ def ingest_kenpom_bundle(bundle: dict, asof_date: str | None = None) -> dict:
             "Re-drag the updated KenPom bookmarklet or use Cmd+A then Cmd+C on kenpom.com."
         )
 
+    meta = bundle.get("_kp_meta")
+    if isinstance(meta, dict):
+        for k in ("stats", "height", "hca", "playerstats", "refs", "fanmatch"):
+            st_val = str(meta.get(k) or "").strip()
+            if st_val and not st_val.startswith("ok:"):
+                warnings.append(f"{k}: {st_val}")
+
+    supp_synced = sum(
+        counts[k]
+        for k in (
+            "four_factors",
+            "height_experience",
+            "home_court",
+            "player_stats",
+            "ref_ratings",
+            "fanmatch_games",
+        )
+    )
+
     if kenpom_synced > 0:
         notes = (
             f"Imported bundle ({asof}): ratings={counts['ratings']}, four_factors={counts['four_factors']}, "
             f"height_exp={counts['height_experience']}, hca={counts['home_court']}, "
             f"players={counts['player_stats']}, refs={counts['ref_ratings']}, fanmatch={counts['fanmatch_games']}"
         )
+        if supp_synced == 0 and warnings:
+            notes = f"{notes}; notes={'; '.join(warnings[:4])}"
         health_status = "stale" if is_partial_ratings else "ok"
         upsert_health(
             "kenpom",

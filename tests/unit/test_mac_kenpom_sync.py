@@ -308,3 +308,52 @@ def test_kenpom_ingest_marks_partial_table_stale_and_full_table_ok(monkeypatch):
     assert res_full_bundle["warnings"] == []
     assert recorded_health[-1]["status"] == "ok"
     assert recorded_health[-1]["row_count"] == 310
+
+    # Supplemental diagnostics (_kp_meta) propagate to warnings and data_health notes when extras are 0
+    res_meta = ik.ingest_kenpom_bundle(
+        {
+            "_kp_bundle": 1,
+            "_kp_meta": {
+                "stats": "login_required",
+                "height": "http_429",
+                "hca": "empty_table",
+                "playerstats": "login_required",
+                "refs": "login_required",
+                "fanmatch": "ok:0",
+            },
+            "ratings": _make_tsv(310),
+        },
+        asof_date="2026-12-06",
+    )
+    assert any("stats: login_required" in w for w in res_meta["warnings"])
+    assert any("height: http_429" in w for w in res_meta["warnings"])
+    assert "stats: login_required" in (recorded_health[-1]["notes"] or "")
+
+
+def test_team_matcher_unifies_saint_and_st_leading_and_mount_tokens():
+    from src.utils.team_matcher import TeamMatcher
+
+    key = ("kenpom_team_ratings_daily", "team_name")
+    old_cache = TeamMatcher._source_names_cache.get(key)
+    try:
+        TeamMatcher._source_names_cache[key] = [
+            "Saint Peter's",
+            "St. John's",
+            "Mount St. Mary's",
+            "Kent St.",
+            "St. Thomas",
+        ]
+        m = TeamMatcher()
+        assert m.find_source_name("St. Peter's Peacocks", *key) == "Saint Peter's"
+        assert m.find_source_name("Saint Peter's Peacocks", *key) == "Saint Peter's"
+        assert m.find_source_name("St. John's Red Storm", *key) == "St. John's"
+        assert m.find_source_name("Mount Saint Mary's Mountaineers", *key) == "Mount St. Mary's"
+        assert m.find_source_name("Mount St. Mary's Mountaineers", *key) == "Mount St. Mary's"
+        assert m.find_source_name("Kent State Golden Flashes", *key) == "Kent St."
+        assert m.find_source_name("St. Thomas MN Tommies", *key) == "St. Thomas"
+        assert m.normalize("Kent St.") == "kent state"
+    finally:
+        if old_cache is None:
+            TeamMatcher._source_names_cache.pop(key, None)
+        else:
+            TeamMatcher._source_names_cache[key] = old_cache

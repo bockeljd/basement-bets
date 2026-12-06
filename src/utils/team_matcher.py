@@ -46,11 +46,14 @@ class TeamMatcher:
         # Remove remaining non-alphanumeric characters
         s = re.sub(r'[^a-z0-9\s]', '', s)
         tokens = s.split()
-        # Convert "st" -> "state" unless it is "st" as in Saint (first token or after "mount")
+        # Convert "st" -> "saint" at start or after "mount"; otherwise "st" -> "state"
         norm_tokens = []
         for idx, tok in enumerate(tokens):
-            if tok == "st" and idx > 0 and tokens[idx - 1] != "mount":
-                norm_tokens.append("state")
+            if tok == "st":
+                if idx == 0 or tokens[idx - 1] == "mount":
+                    norm_tokens.append("saint")
+                else:
+                    norm_tokens.append("state")
             else:
                 norm_tokens.append(tok)
         return " ".join(norm_tokens)
@@ -163,9 +166,9 @@ class TeamMatcher:
                 "se louisiana lions": "Southeastern Louisiana",
                 "pennsylvania quakers": "Penn",
                 "penn quakers": "Penn",
-                "st thomas mn tommies": "St. Thomas",
+                "saint thomas mn tommies": "St. Thomas",
                 "saint francis red flash": "Saint Francis",
-                "st francis pa red flash": "Saint Francis",
+                "saint francis pa red flash": "Saint Francis",
                 "queens university royals": "Queens",
             }
             for k, v in manual_map.items():

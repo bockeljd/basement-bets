@@ -634,8 +634,9 @@ export const buildKenpomBookmarklet = (appOrigin) => {
     var pill=document.createElement('div');
     pill.id='bb-kp-sync';
     pill.style.cssText='position:fixed;top:16px;right:16px;z-index:2147483647;background:#0f172a;color:#6ee7b7;border:1px solid #10b981;padding:12px 16px;border-radius:10px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 10px 25px rgba(0,0,0,0.45);';
-    pill.textContent='Basement Bets: Syncing all 7 KenPom pages (Ratings, Four Factors, Height/Exp, HCA, Players, Refs, FanMatch)...';
+    pill.textContent='Basement Bets: Syncing KenPom (1/7): Ratings...';
     if(document.body){document.body.appendChild(pill);}
+    function delay(ms){return new Promise(function(r){setTimeout(r,ms);});}
     function grabTsv(doc,maxRows){
       if(!doc){return '';}
       var t=doc.querySelector('#ratings-table');
@@ -643,13 +644,19 @@ export const buildKenpomBookmarklet = (appOrigin) => {
         var ts=doc.querySelectorAll('table');
         var bestLen=0;
         for(var k=0;k<ts.length;k++){
+          if(ts[k].querySelector&&ts[k].querySelector('input[type="password"]')){continue;}
           var txt=(ts[k].innerText||ts[k].textContent||'').slice(0,800);
           var nTr=ts[k].querySelectorAll('tr').length;
-          if(/NetRtg|AdjEM|ORtg|AdjOE|eFG%|Continuity|HCA|Official|Ref|Prediction|Player/i.test(txt)&&nTr>bestLen){
+          if(/NetRtg|AdjEM|ORtg|AdjOE|eFG%|TO%|OR%|FTRate|Continuity|Avg Hgt|Eff Hgt|Experience|Bench|HCA|Home|Official|Ref|Rating|Prediction|Thrill|Game|Player/i.test(txt)&&nTr>bestLen){
             t=ts[k];bestLen=nTr;
           }
         }
-        if(!t&&ts.length){t=ts[0];}
+        if(!t){
+          for(var k2=0;k2<ts.length;k2++){
+            if(ts[k2].querySelector&&ts[k2].querySelector('input[type="password"]')){continue;}
+            if(ts[k2].querySelectorAll('tr').length>=3){t=ts[k2];break;}
+          }
+        }
       }
       if(!t){return '';}
       var fh=t.querySelector('thead');
@@ -678,51 +685,94 @@ export const buildKenpomBookmarklet = (appOrigin) => {
       }
       return lines.join('\\n');
     }
-    function fetchPage(url,maxRows){
+    function fetchAttempt(url,maxRows,retried){
       return fetch(url,{credentials:'include'}).then(function(resp){
-        if(!resp.ok){return '';}
-        return resp.text();
-      }).then(function(html){
-        if(!html){return '';}
-        var doc=new DOMParser().parseFromString(html,'text/html');
-        return grabTsv(doc,maxRows);
-      }).catch(function(){return '';});
+        if(resp.status===429&&!retried){
+          return delay(1500).then(function(){return fetchAttempt(url,maxRows,true);});
+        }
+        if(!resp.ok){return {tsv:'',status:'http_'+resp.status};}
+        return resp.text().then(function(html){
+          if(!html){return {tsv:'',status:'empty_html'};}
+          var low=html.toLowerCase();
+          if(low.indexOf('register-kenpom')!==-1||(low.indexOf('id="login"')!==-1&&low.indexOf('logout')===-1)){
+            return {tsv:'',status:'login_required'};
+          }
+          var doc=new DOMParser().parseFromString(html,'text/html');
+          var tsv=grabTsv(doc,maxRows);
+          var nRows=tsv?Math.max(0,tsv.split('\\n').length-1):0;
+          if(!nRows){return {tsv:'',status:'empty_table'};}
+          return {tsv:tsv,status:'ok:'+nRows};
+        });
+      }).catch(function(){return {tsv:'',status:'fetch_err'};});
     }
-    var ratingsP=document.querySelector('#ratings-table')?Promise.resolve(grabTsv(document)):fetchPage('/');
-    Promise.all([
-      ratingsP,
-      fetchPage('/stats.php'),
-      fetchPage('/height.php'),
-      fetchPage('/hca.php'),
-      fetchPage('/playerstats.php?s=ORtg',1200),
-      fetchPage('/officials.php'),
-      fetchPage('/fanmatch.php')
-    ]).then(function(res){
-      if(pill.parentNode){pill.parentNode.removeChild(pill);}
-      if(!res[0]||res[0].split('\\n').length<10){
-        alert('Could not find the full KenPom ratings table. Make sure you are logged in to kenpom.com, then click this bookmark again.');
-        return;
+    function fetchUrls(urls,maxRows){
+      var idx=0;
+      var lastStatus='empty_table';
+      function next(){
+        if(idx>=urls.length){return Promise.resolve({tsv:'',status:lastStatus});}
+        return fetchAttempt(urls[idx++],maxRows,false).then(function(r){
+          if(r.tsv){return r;}
+          lastStatus=r.status||lastStatus;
+          if(r.status==='login_required'){return r;}
+          return delay(200).then(next);
+        });
       }
+      return next();
+    }
+    var data={};
+    var meta={};
+    var steps=[
+      {k:'stats',lb:'Four Factors',u:['/stats.php']},
+      {k:'height',lb:'Height/Exp',u:['/height.php']},
+      {k:'hca',lb:'HCA',u:['/hca.php','/home.php']},
+      {k:'playerstats',lb:'Players',u:['/playerstats.php?s=ORtg','/playerstats.php'],m:800},
+      {k:'refs',lb:'Refs',u:['/officials.php','/refs.php']},
+      {k:'fanmatch',lb:'FanMatch',u:['/fanmatch.php']}
+    ];
+    var firstP=document.querySelector('#ratings-table')
+      ?Promise.resolve({tsv:grabTsv(document),status:'ok_dom'})
+      :fetchUrls(['/']);
+    firstP.then(function(r0){
+      data.ratings=r0.tsv||'';
+      meta.ratings=r0.tsv?('ok:'+Math.max(0,r0.tsv.split('\\n').length-1)):(r0.status||'empty_table');
+      if(!data.ratings||data.ratings.split('\\n').length<10){
+        throw new Error('Could not find the full KenPom ratings table. Make sure you are logged in to kenpom.com, then click this bookmark again.');
+      }
+      var chain=Promise.resolve();
+      steps.forEach(function(st,si){
+        chain=chain.then(function(){
+          pill.textContent='Basement Bets: Syncing KenPom ('+(si+2)+'/7): '+st.lb+'...';
+          return delay(450).then(function(){return fetchUrls(st.u,st.m);});
+        }).then(function(res){
+          data[st.k]=res.tsv||'';
+          meta[st.k]=res.status||'empty_table';
+        });
+      });
+      return chain;
+    }).then(function(){
+      if(pill.parentNode){pill.parentNode.removeChild(pill);}
       var payload=JSON.stringify({
         _kp_bundle:1,
-        ratings:res[0],
-        stats:res[1],
-        height:res[2],
-        hca:res[3],
-        playerstats:res[4],
-        refs:res[5],
-        fanmatch:res[6]
+        _kp_meta:meta,
+        ratings:data.ratings,
+        stats:data.stats,
+        height:data.height,
+        hca:data.hca,
+        playerstats:data.playerstats,
+        refs:data.refs,
+        fanmatch:data.fanmatch
       });
-      if(payload.length>900000&&res[4]){
+      if(payload.length>900000&&data.playerstats){
         payload=JSON.stringify({
           _kp_bundle:1,
-          ratings:res[0],
-          stats:res[1],
-          height:res[2],
-          hca:res[3],
-          playerstats:res[4].split('\\n').slice(0,601).join('\\n'),
-          refs:res[5],
-          fanmatch:res[6]
+          _kp_meta:meta,
+          ratings:data.ratings,
+          stats:data.stats,
+          height:data.height,
+          hca:data.hca,
+          playerstats:data.playerstats.split('\\n').slice(0,451).join('\\n'),
+          refs:data.refs,
+          fanmatch:data.fanmatch
         });
       }
       try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(payload).catch(function(){});}}catch(e){}
