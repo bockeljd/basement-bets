@@ -4643,6 +4643,43 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                 except Exception:
                     pass
 
+            # Torvik-style mapped names often differ from KenPom names (e.g. Tennessee-Martin,
+            # Sacred Heart, St. Peter's). Resolve the remaining teams with the shared TeamMatcher.
+            still_missing_kp = [t for t in teams if t not in kenpom_map]
+            if still_missing_kp:
+                try:
+                    from src.utils.team_matcher import TeamMatcher
+                    matcher = TeamMatcher()
+                    orig_by_mapped = {}
+                    for mev in mapped_events:
+                        orig_by_mapped.setdefault(mev['_mapped_home'], mev['home_team'])
+                        orig_by_mapped.setdefault(mev['_mapped_away'], mev['away_team'])
+                    kp_name_for = {}
+                    for mapped_name in still_missing_kp:
+                        orig_name = orig_by_mapped.get(mapped_name, mapped_name)
+                        kp_name = (
+                            matcher.find_source_name(orig_name, 'kenpom_team_ratings_daily', 'team_name')
+                            or matcher.find_source_name(mapped_name, 'kenpom_team_ratings_daily', 'team_name')
+                        )
+                        if kp_name:
+                            kp_name_for[mapped_name] = kp_name
+                    if kp_name_for:
+                        kmrows = _exec(conn, """
+                            SELECT DISTINCT ON (team_name)
+                                   team_name, rank, conf AS conference, record,
+                                   adj_em, adj_o, adj_d, adj_t, updated_at
+                            FROM kenpom_team_ratings_daily
+                            WHERE asof_date >= %s
+                              AND team_name = ANY(%s)
+                            ORDER BY team_name, asof_date DESC
+                        """, (season_floor, list(set(kp_name_for.values())),)).fetchall()
+                        by_kp = {r['team_name']: dict(r) for r in kmrows}
+                        for mapped_name, kp_name in kp_name_for.items():
+                            if kp_name in by_kp:
+                                kenpom_map[mapped_name] = by_kp[kp_name]
+                except Exception:
+                    pass
+
             try:
                 trow = _exec(conn, """
                     SELECT team_name, adj_o, adj_d, adj_net, barthag, rank
