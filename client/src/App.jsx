@@ -1,21 +1,22 @@
 import { normalizeActualStatus, isSettledBet } from './utils/actualBetStatus';
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import api from './api/axios';
 import { loadCache, isCacheFresh } from './utils/httpCache';
+import { lazyWithRetry, isChunkLoadError, reloadOnceForChunkError } from './utils/lazyWithRetry';
 import { TrendingUp, BarChart3, LayoutDashboard, X, PlusCircle, RefreshCw, AlertCircle } from 'lucide-react';
 
 import Research from './pages/Research';
-const PasteSlipContainer = lazy(() => import('./components/PasteSlipContainer').then(module => ({ default: module.PasteSlipContainer })));
-const ManualAddBetModal = lazy(() => import('./components/ManualAddBetModal'));
-const PerformanceView = lazy(() => import('./components/ActualsPerformanceView'));
+const PasteSlipContainer = lazyWithRetry(() => import('./components/PasteSlipContainer').then(module => ({ default: module.PasteSlipContainer })));
+const ManualAddBetModal = lazyWithRetry(() => import('./components/ManualAddBetModal'));
+const PerformanceView = lazyWithRetry(() => import('./components/ActualsPerformanceView'));
 import { decodeSportsbookHashImport } from './utils/sportsbookBookmarklets';
 
-const Picks = lazy(() => import('./pages/Picks'));
-const Bankroll = lazy(() => import('./pages/Bankroll'));
-const MarchMadness = lazy(() => import('./pages/MarchMadness'));
-const MLB = lazy(() => import('./pages/MLB'));
-const TransactionView = lazy(() => import('./components/TransactionView'));
-const SportsbookSyncHub = lazy(() => import('./components/SportsbookSyncHub'));
+const Picks = lazyWithRetry(() => import('./pages/Picks'));
+const Bankroll = lazyWithRetry(() => import('./pages/Bankroll'));
+const MarchMadness = lazyWithRetry(() => import('./pages/MarchMadness'));
+const MLB = lazyWithRetry(() => import('./pages/MLB'));
+const TransactionView = lazyWithRetry(() => import('./components/TransactionView'));
+const SportsbookSyncHub = lazyWithRetry(() => import('./components/SportsbookSyncHub'));
 
 const prefetchModelTab = () => {
     import('./pages/Picks').catch(() => {});
@@ -110,16 +111,36 @@ class ErrorBoundary extends React.Component {
 
     componentDidCatch(error, errorInfo) {
         console.error("UI Error:", error, errorInfo);
+        if (isChunkLoadError(error)) {
+            reloadOnceForChunkError();
+        }
     }
 
     render() {
         if (this.state.hasError) {
+            const chunkErr = isChunkLoadError(this.state.error);
             return (
-                <div className="p-10 text-red-500 bg-slate-900 border border-red-900 m-8 rounded-xl">
-                    <h2 className="text-xl font-bold mb-2">Something went wrong.</h2>
-                    <pre className="text-sm bg-black p-4 rounded overflow-auto">
-                        {this.state.error?.toString()}
-                    </pre>
+                <div className="p-8 text-slate-100 bg-slate-900 border border-red-900/70 m-8 rounded-xl max-w-2xl">
+                    <h2 className="text-xl font-bold mb-2 text-red-400">
+                        {chunkErr ? 'App updated — reload needed' : 'Something went wrong.'}
+                    </h2>
+                    {chunkErr ? (
+                        <p className="text-sm text-slate-300 mb-4">
+                            A newer version of Basement Bets was just deployed. Reload this page to load the latest files.
+                        </p>
+                    ) : (
+                        <pre className="text-sm text-red-400 bg-black p-4 rounded overflow-auto mb-4">
+                            {this.state.error?.toString()}
+                        </pre>
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold cursor-pointer"
+                    >
+                        <RefreshCw size={14} aria-hidden="true" />
+                        <span>Reload Page</span>
+                    </button>
                 </div>
             );
         }

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshCw,
   CheckCircle2,
@@ -15,15 +15,16 @@ import {
 } from 'lucide-react';
 import api from '../api/axios';
 import { loadCache } from '../utils/httpCache';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import TodayDataHealthStrip, { summarizeDataHealth } from '../components/today/TodayDataHealthStrip';
 import SlatePublication from '../components/today/SlatePublication';
 import TodayPlayCard from '../components/today/TodayPlayCard';
 import TodayCloseCallCard from '../components/today/TodayCloseCallCard';
 
-const ParlayRecommendations = lazy(() => import('../components/ParlayRecommendations'));
-const TodayFullBoardTable = lazy(() => import('../components/today/TodayFullBoardTable'));
-const TodayMatchupModal = lazy(() => import('../components/today/TodayMatchupModal'));
-const ModelLogicDialog = lazy(() => import('../components/today/ModelLogicDialog'));
+const ParlayRecommendations = lazyWithRetry(() => import('../components/ParlayRecommendations'));
+const TodayFullBoardTable = lazyWithRetry(() => import('../components/today/TodayFullBoardTable'));
+const TodayMatchupModal = lazyWithRetry(() => import('../components/today/TodayMatchupModal'));
+const ModelLogicDialog = lazyWithRetry(() => import('../components/today/ModelLogicDialog'));
 
 const prefetchBoardTab = () => {
   import('../components/today/TodayFullBoardTable').catch(() => {});
