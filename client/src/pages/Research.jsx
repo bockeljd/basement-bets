@@ -497,7 +497,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         // ignore
       }
       const rows = res?.data?.rows ?? 'all';
-      const asof = res?.data?.asof_date ? ` (${res.data.asof_date})` : '';
+      const asof = res?.data?.asof_date ? ` · ${res.data.asof_date}` : '';
       const ds = res?.data?.datasets_synced || {};
       const isPartial =
         Boolean(res?.data?.partial) ||
@@ -523,11 +523,16 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         const whyHint = hasLoginIssue
           ? 'KenPom asked for subscriber login on bonus tabs — log in on kenpom.com first.'
           : hasRateLimit
-            ? 'KenPom temporarily rate-limited bonus tabs (429) — try again in a minute.'
+            ? 'KenPom temporarily rate-limited bonus tabs (429) — wait 2–3 minutes and click the bookmarklet again, or open any bonus tab (e.g. kenpom.com/stats.php) and click it there. Core ratings are already live.'
             : `Bonus tabs skipped (${warningsList.slice(0, 3).join(', ')}).`;
         setToast({
           tone: 'warn',
           text: `KenPom core ratings updated (${rows} teams${asof}), but bonus tables came back empty. ${whyHint}`,
+        });
+      } else if (ds.ratings === 0 && extras.length > 0) {
+        setToast({
+          tone: 'ok',
+          text: `KenPom bonus tables updated (${extras.join(', ')}${asof}). Refreshing model picks...`,
         });
       } else {
         setToast({

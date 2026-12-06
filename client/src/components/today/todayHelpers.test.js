@@ -878,7 +878,7 @@ it('includes ready provisional picks with locked=false and lets locked tickets w
 });
 
 describe('KenPom bookmarklet extraction', () => {
-  it('collects rows across all tbody elements with paced sequential fetches and 429 retry', () => {
+  it('collects rows across all tbody elements with polite 2.5s sequential fetches, Retry-After backoff, 429 circuit breaker, and bonus DOM capture', () => {
     const uri = buildKenpomBookmarklet('https://basement-bets.vercel.app');
     expect(uri.startsWith('javascript:')).toBe(true);
     // Ensure minified bookmarklet body is valid JS syntax
@@ -888,8 +888,15 @@ describe('KenPom bookmarklet extraction', () => {
     expect(uri).not.toContain("t.querySelector('tbody')");
     expect(uri).toContain("t.querySelector('thead')");
     expect(uri).not.toContain('Promise.all');
-    expect(uri).toContain("'/home.php'");
+    expect(uri).toContain("Accept:'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'");
+    expect(uri).toContain("get('Retry-After')");
+    expect(uri).toContain('delay(2500)');
+    expect(uri).toContain("r.status==='http_429'");
+    expect(uri).toContain("'http_429_skipped'");
+    expect(uri).toContain("'/hca.php'");
+    expect(uri).not.toContain("'/home.php'");
     expect(uri).toContain("'/refs.php'");
+    expect(uri).toContain('stats.php');
     expect(uri).toContain('resp.status===429');
     expect(uri).toContain('_kp_meta:meta');
     expect(uri).toContain('input[type="password"]');

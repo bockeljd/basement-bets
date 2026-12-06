@@ -357,3 +357,53 @@ def test_team_matcher_unifies_saint_and_st_leading_and_mount_tokens():
             TeamMatcher._source_names_cache.pop(key, None)
         else:
             TeamMatcher._source_names_cache[key] = old_cache
+
+
+def test_build_kenpom_bundle_circuit_breaks_after_two_consecutive_429s():
+    sess = MagicMock()
+    calls = []
+
+    def fake_fetch(s, path):
+        calls.append(path)
+        if path == "/":
+            return "<table id='ratings-table'><thead><tr><th>Rk</th><th>Team</th></tr></thead><tbody>" + "".join(
+                f"<tr><td>{i}</td><td>T{i}</td></tr>" for i in range(1, 13)
+            ) + "</tbody></table>"
+        raise RuntimeError("429 Client Error: Too Many Requests")
+
+    with patch.object(kp_sync, "fetch_html", side_effect=fake_fetch):
+        bundle = kp_sync.build_kenpom_bundle_from_session(sess, sleep_s=0.0)
+
+    assert len(bundle["ratings"].splitlines()) == 13
+    # Stops after stats (429) and height (429), without hitting hca/playerstats/refs/fanmatch
+    assert calls == ["/", "/stats.php", "/height.php"]
+    assert bundle["stats"] == ""
+    assert bundle["height"] == ""
+    assert bundle["hca"] == ""
+    assert bundle["playerstats"] == ""
+    assert bundle["refs"] == ""
+    assert bundle["fanmatch"] == ""
+
+
+def test_ingest_kenpom_bundle_bonus_only_preserves_row_count(monkeypatch):
+    import src.scripts.ingest_kenpom as ik
+    import src.scripts.update_data_health as udh
+
+    recorded_health = []
+    monkeypatch.setattr(ik, "ensure_tables", lambda: None)
+    monkeypatch.setattr(ik, "upsert_daily", lambda tbl, asof, rows, keys: len(rows))
+    monkeypatch.setattr(
+        udh,
+        "upsert",
+        lambda source, status, row_count=None, notes=None: recorded_health.append(
+            {"source": source, "status": status, "row_count": row_count, "notes": notes}
+        ),
+    )
+
+    hca_tsv = "Team\tHCA\nDuke\t3.8\nKansas\t4.1\n"
+    res = ik.ingest_kenpom_bundle({"_kp_bundle": 1, "hca": hca_tsv}, asof_date="2026-12-06")
+    assert res["datasets_synced"]["home_court"] == 2
+    assert res["datasets_synced"]["ratings"] == 0
+    assert recorded_health[-1]["status"] == "ok"
+    assert recorded_health[-1]["row_count"] is None
+    assert "Imported bonus tables (2026-12-06)" in (recorded_health[-1]["notes"] or "")

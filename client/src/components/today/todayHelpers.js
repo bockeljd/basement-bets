@@ -685,10 +685,14 @@ export const buildKenpomBookmarklet = (appOrigin) => {
       }
       return lines.join('\\n');
     }
-    function fetchAttempt(url,maxRows,retried){
-      return fetch(url,{credentials:'include'}).then(function(resp){
+    function fetchAttempt(url,maxRows,retried,label){
+      return fetch(url,{credentials:'include',headers:{Accept:'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'}}).then(function(resp){
         if(resp.status===429&&!retried){
-          return delay(1500).then(function(){return fetchAttempt(url,maxRows,true);});
+          var ra=resp.headers&&resp.headers.get?resp.headers.get('Retry-After'):'';
+          var raSec=parseInt(ra||'',10);
+          var waitMs=Math.min(12000,Math.max(4000,raSec>0?raSec*1000:5000));
+          pill.textContent='Basement Bets: KenPom busy (429) on '+(label||url)+' — pausing '+Math.round(waitMs/1000)+'s...';
+          return delay(waitMs).then(function(){return fetchAttempt(url,maxRows,true,label);});
         }
         if(!resp.ok){return {tsv:'',status:'http_'+resp.status};}
         return resp.text().then(function(html){
@@ -705,16 +709,16 @@ export const buildKenpomBookmarklet = (appOrigin) => {
         });
       }).catch(function(){return {tsv:'',status:'fetch_err'};});
     }
-    function fetchUrls(urls,maxRows){
+    function fetchUrls(urls,maxRows,label){
       var idx=0;
       var lastStatus='empty_table';
       function next(){
         if(idx>=urls.length){return Promise.resolve({tsv:'',status:lastStatus});}
-        return fetchAttempt(urls[idx++],maxRows,false).then(function(r){
+        return fetchAttempt(urls[idx++],maxRows,false,label).then(function(r){
           if(r.tsv){return r;}
           lastStatus=r.status||lastStatus;
-          if(r.status==='login_required'){return r;}
-          return delay(200).then(next);
+          if(r.status==='login_required'||r.status==='http_429'){return r;}
+          return delay(400).then(next);
         });
       }
       return next();
@@ -724,32 +728,67 @@ export const buildKenpomBookmarklet = (appOrigin) => {
     var steps=[
       {k:'stats',lb:'Four Factors',u:['/stats.php']},
       {k:'height',lb:'Height/Exp',u:['/height.php']},
-      {k:'hca',lb:'HCA',u:['/hca.php','/home.php']},
+      {k:'hca',lb:'HCA',u:['/hca.php']},
       {k:'playerstats',lb:'Players',u:['/playerstats.php?s=ORtg','/playerstats.php'],m:800},
       {k:'refs',lb:'Refs',u:['/officials.php','/refs.php']},
       {k:'fanmatch',lb:'FanMatch',u:['/fanmatch.php']}
     ];
-    var firstP=document.querySelector('#ratings-table')
+    var curPath=(location.pathname||'/').toLowerCase();
+    var domKey='';
+    var domMax=null;
+    if(curPath.indexOf('stats.php')!==-1&&curPath.indexOf('playerstats')===-1){domKey='stats';}
+    else if(curPath.indexOf('height.php')!==-1){domKey='height';}
+    else if(curPath.indexOf('hca.php')!==-1){domKey='hca';}
+    else if(curPath.indexOf('playerstats.php')!==-1){domKey='playerstats';domMax=800;}
+    else if(curPath.indexOf('officials.php')!==-1||curPath.indexOf('refs.php')!==-1){domKey='refs';}
+    else if(curPath.indexOf('fanmatch.php')!==-1){domKey='fanmatch';}
+    if(domKey){
+      var domTsv=grabTsv(document,domMax);
+      var domRows=domTsv?Math.max(0,domTsv.split('\\n').length-1):0;
+      if(domRows>0){
+        data[domKey]=domTsv;
+        meta[domKey]='ok:'+domRows;
+      }
+    }
+    var firstP=document.querySelector('#ratings-table')&&!domKey
       ?Promise.resolve({tsv:grabTsv(document),status:'ok_dom'})
-      :fetchUrls(['/']);
+      :fetchUrls(['/'],null,'Ratings');
+    var rlStreak=0;
+    var rlTripped=false;
     firstP.then(function(r0){
       data.ratings=r0.tsv||'';
       meta.ratings=r0.tsv?('ok:'+Math.max(0,r0.tsv.split('\\n').length-1)):(r0.status||'empty_table');
-      if(!data.ratings||data.ratings.split('\\n').length<10){
-        throw new Error('Could not find the full KenPom ratings table. Make sure you are logged in to kenpom.com, then click this bookmark again.');
-      }
+      if(r0.status==='http_429'&&!data.ratings){rlStreak=1;}
       var chain=Promise.resolve();
       steps.forEach(function(st,si){
         chain=chain.then(function(){
+          if(data[st.k]){return null;}
+          if(rlTripped){
+            data[st.k]='';
+            meta[st.k]='http_429_skipped';
+            return null;
+          }
           pill.textContent='Basement Bets: Syncing KenPom ('+(si+2)+'/7): '+st.lb+'...';
-          return delay(450).then(function(){return fetchUrls(st.u,st.m);});
+          return delay(2500).then(function(){return fetchUrls(st.u,st.m,st.lb);});
         }).then(function(res){
+          if(!res){return;}
           data[st.k]=res.tsv||'';
           meta[st.k]=res.status||'empty_table';
+          if(res.status==='http_429'){
+            rlStreak+=1;
+            if(rlStreak>=2){rlTripped=true;}
+          }else if(res.tsv){
+            rlStreak=0;
+          }
         });
       });
       return chain;
     }).then(function(){
+      var hasRatings=data.ratings&&data.ratings.split('\\n').length>=10;
+      var hasAnyBonus=steps.some(function(st){return data[st.k]&&data[st.k].split('\\n').length>=2;});
+      if(!hasRatings&&!hasAnyBonus){
+        throw new Error('Could not find KenPom table data. Make sure you are logged in to kenpom.com, wait a moment if rate-limited, then click this bookmark again.');
+      }
       if(pill.parentNode){pill.parentNode.removeChild(pill);}
       var payload=JSON.stringify({
         _kp_bundle:1,

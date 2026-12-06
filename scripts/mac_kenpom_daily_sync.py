@@ -92,11 +92,17 @@ def _html_table_to_tsv(html: str, max_rows: int | None = None) -> str:
     return "\n".join(lines)
 
 
-def build_kenpom_bundle_from_session(sess: requests.Session, sleep_s: float = 1.8) -> dict:
+def build_kenpom_bundle_from_session(sess: requests.Session, sleep_s: float = 2.5) -> dict:
     """Fetch all 7 KenPom pages using an authenticated session and return a _kp_bundle dict."""
     bundle: dict[str, object] = {"_kp_bundle": 1}
+    rl_streak = 0
+    rl_tripped = False
     for key, paths, max_rows in KENPOM_ENDPOINTS:
+        if key != "ratings" and rl_tripped:
+            bundle[key] = ""
+            continue
         tsv = ""
+        saw_429 = False
         for path in paths:
             try:
                 html = fetch_html(sess, path)
@@ -112,12 +118,19 @@ def build_kenpom_bundle_from_session(sess: requests.Session, sleep_s: float = 1.
                 msg = str(exc)
                 print(f"[mac-kenpom] {key} ({path}) warning: {msg}")
                 if "429" in msg:
+                    saw_429 = True
                     # Back off politely instead of hammering fallback URLs on rate-limit
                     if sleep_s > 0:
                         time.sleep(max(sleep_s * 2.0, 3.0))
                     break
+        if tsv:
+            rl_streak = 0
+        elif saw_429:
+            rl_streak += 1
+            if key != "ratings" and rl_streak >= 2:
+                rl_tripped = True
         bundle[key] = tsv
-        if sleep_s > 0 and key != KENPOM_ENDPOINTS[-1][0]:
+        if sleep_s > 0 and key != KENPOM_ENDPOINTS[-1][0] and not rl_tripped:
             time.sleep(sleep_s)
     return bundle
 

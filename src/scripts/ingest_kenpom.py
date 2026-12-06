@@ -2282,18 +2282,26 @@ def ingest_kenpom_bundle(bundle: dict, asof_date: str | None = None) -> dict:
     )
 
     if kenpom_synced > 0:
-        notes = (
-            f"Imported bundle ({asof}): ratings={counts['ratings']}, four_factors={counts['four_factors']}, "
-            f"height_exp={counts['height_experience']}, hca={counts['home_court']}, "
-            f"players={counts['player_stats']}, refs={counts['ref_ratings']}, fanmatch={counts['fanmatch_games']}"
-        )
+        if counts["ratings"] == 0 and supp_synced > 0:
+            notes = (
+                f"Imported bonus tables ({asof}): four_factors={counts['four_factors']}, "
+                f"height_exp={counts['height_experience']}, hca={counts['home_court']}, "
+                f"players={counts['player_stats']}, refs={counts['ref_ratings']}, fanmatch={counts['fanmatch_games']}"
+            )
+        else:
+            notes = (
+                f"Imported bundle ({asof}): ratings={counts['ratings']}, four_factors={counts['four_factors']}, "
+                f"height_exp={counts['height_experience']}, hca={counts['home_court']}, "
+                f"players={counts['player_stats']}, refs={counts['ref_ratings']}, fanmatch={counts['fanmatch_games']}"
+            )
         if supp_synced == 0 and warnings:
             notes = f"{notes}; notes={'; '.join(warnings[:4])}"
         health_status = "stale" if is_partial_ratings else "ok"
+        health_row_count = counts["ratings"] if counts["ratings"] > 0 else None
         upsert_health(
             "kenpom",
             health_status,
-            row_count=counts["ratings"] or kenpom_synced,
+            row_count=health_row_count,
             notes=notes[:240],
         )
     return {
