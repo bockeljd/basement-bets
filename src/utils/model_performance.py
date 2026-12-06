@@ -311,9 +311,10 @@ def compute_top6_quality_score(row: dict) -> float:
     score = eff_ev
 
     lb10 = _first_present(row.get("win_prob_lb10"), rec_obj.get("win_prob_lb10"))
+    wp_val = _first_present(row.get("win_prob"), rec_obj.get("win_prob"))
     try:
         if lb10 is not None:
-            score += max(0.0, float(lb10) - 0.52) * 0.35
+            score += max(0.0, float(lb10) - 0.52) * 0.50
         else:
             c0 = normalize_confidence_pct(
                 _first_present(
@@ -325,6 +326,11 @@ def compute_top6_quality_score(row: dict) -> float:
             )
             if c0 is not None:
                 score += max(0.0, float(c0) - 55.0) * 0.0004
+    except Exception:
+        pass
+    try:
+        if wp_val is not None:
+            score += max(0.0, float(wp_val) - 0.52) * 0.20
     except Exception:
         pass
 

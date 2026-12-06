@@ -1175,3 +1175,268 @@ def test_305_topdown_spread_not_penalized_for_book_disagreement(monkeypatch):
     assert sp[0]["risk_tier"] == "CORE"
     assert sp[0]["ev_penalty"] == 0.0
     assert sp[0]["ev"] >= 0.02
+
+
+def test_306_contra_sharp_heavy_handle_big_dog_steam_smart_risk_venue_bias_and_ttl(monkeypatch):
+    from contextlib import contextmanager
+    import time
+    from src.models.odds_client import OddsAPIClient
+    from src.services import ncaam_publisher
+    from src.utils.bet_timing import compute_bet_timing
+    from src.utils.model_performance import compute_top6_quality_score
+
+    monkeypatch.delenv("NCAAM_ALLOW_SMART_RISK_TOP6", raising=False)
+    monkeypatch.delenv("NCAAM_HOME_VENUE_BIAS_Z", raising=False)
+    model = NCAAMMarketFirstModelV2()
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    monkeypatch.setattr(model, "_get_archetype_stats", lambda key: {"n": 80, "mean": 0.04, "sd": 0.10})
+    jan_dt = datetime(2027, 1, 15, 23, 0, tzinfo=timezone.utc)
+
+    # 1. Heavy-handle SHARP_MONEY consensus (82% money / 68% bets) triggers contra_sharp_money
+    annotated = model._apply_split_and_injury_signals(
+        [
+            {
+                "market": "SPREAD",
+                "side": "away",
+                "line": 14.5,
+                "win_prob": 0.547,
+                "win_prob_lb10": 0.525,
+                "price": -110,
+                "ev": 0.044,
+                "confidence": "Medium",
+                "confidence_tier": "MEDIUM",
+                "confidence_0_100": 56,
+                "movement_tags": [],
+            }
+        ],
+        action_splits={
+            "SPREAD": {
+                "AWAY": {"bet_pct": 32.0, "handle_pct": 18.0, "sharp_indicator": None},
+                "HOME": {"bet_pct": 68.0, "handle_pct": 82.0, "sharp_indicator": "SHARP_MONEY"},
+            }
+        },
+        injury_context={"has_injuries": False},
+        relax_gates=True,
+    )
+    assert len(annotated) == 1
+    assert "contra_sharp_money" in (annotated[0].get("movement_tags") or [])
+    assert annotated[0]["ev"] < 0.044
+
+    # 2. Double-digit underdog (+21.5) fading live steam (-3.0 toward home fav) blocked unless sharp-verified;
+    #    competitive dog (+6.5) with lagging book passes normally.
+    big_dog_retail = {
+        "market": "SPREAD",
+        "side": "away",
+        "line": 21.5,
+        "price": -110,
+        "ev": 0.032,
+        "win_prob": 0.541,
+        "win_prob_lb10": 0.528,
+        "edge_points": 2.0,
+        "top_down_edge": True,
+        "top_down_verified_sharp": False,
+        "_spread_move_home": -3.0,
+        "movement_tags": ["lagging_book_edge", "top_down_spread_edge"],
+        "_is_early_season": False,
+        "_min_rec_games": 10,
+        "_agree_count": 2,
+    }
+    assert model._passes_publish_gates(dict(big_dog_retail), market_line_home=-22.5, torvik_ok=True) is False
+    big_dog_sharp = {**big_dog_retail, "top_down_verified_sharp": True, "sharp_book": "Pinnacle", "sharp_edge_pts": 1.0}
+    assert model._passes_publish_gates(dict(big_dog_sharp), market_line_home=-22.5, torvik_ok=True) is True
+    comp_dog = {**big_dog_retail, "line": 6.5}
+    assert model._passes_publish_gates(dict(comp_dog), market_line_home=-7.5, torvik_ok=True) is True
+
+    # 3. SMART_RISK receives top6_eligible=False even with sharp_backing, and publish_slate excludes it
+    model.torvik_service = MagicMock()
+    model.torvik_service.get_projection.return_value = {"margin": 0.5, "official_margin": 0.5, "total": 150.0, "lean": "Home"}
+    model.torvik_service.get_matchup_team_stats.return_value = {
+        "game_tempo": 68.0,
+        "home": {"luck": 0.0, "continuity": 0.70, "record": "10-2"},
+        "away": {"luck": 0.0, "continuity": 0.70, "record": "10-2"},
+    }
+    model.kenpom_client = MagicMock()
+    model.kenpom_client.calculate_kenpom_adjustment.return_value = {"spread_adj": 0.5, "fair_margin": 0.5, "fair_total": 150.0, "summary": "KP"}
+    model.kenpom_client.get_team_player_agg.return_value = None
+    model.kenpom_client.get_team_rating.return_value = None
+    model.kenpom_client.get_home_court.return_value = None
+    model.kenpom_client.get_player_stats_for_team.return_value = []
+    model.haslametrics_client = MagicMock()
+    model.haslametrics_client.calculate_projection.return_value = {"available": True, "margin": 0.5, "total": 150.0}
+    model.geo_service = MagicMock()
+    model.geo_service.get_altitude_adjustment.return_value = 0.0
+    model.geo_service.calculate_distance.return_value = 100.0
+    model.injury_service = MagicMock()
+    model.injury_service.get_matchup_injuries.return_value = {"has_injuries": False, "injuries": []}
+    model.news_service = MagicMock()
+    model.news_service.fetch_game_context.return_value = {}
+    model.news_service.summarize_impact.return_value = ""
+    monkeypatch.setattr(model, "_get_council_verdict", lambda eid: None)
+    monkeypatch.setattr(model, "_apply_referee_signal", lambda eid, tot, avg_ftr=None: tot)
+    monkeypatch.setattr(model, "_load_winprob_calibration", lambda: {"points": []})
+    monkeypatch.setattr(model, "_calculate_shooting_regression", lambda t, as_of_date=None: 0.0)
+    monkeypatch.setattr(model, "_calculate_situational_spots", lambda t, ev_arg: 0.0)
+    monkeypatch.setattr(model, "_calculate_fatigue_penalty", lambda t, eid, gd: 0.0)
+    sr_snap = {
+        "spread_home": -3.5,
+        "spread_price_home": -110,
+        "total": 153.5,
+        "_quote_as_of": jan_dt,
+        "_best_total_under": {"line_value": 153.5, "price": -105, "book": "FanDuel", "captured_at": jan_dt},
+        "_raw_snaps": [
+            {"market_type": "TOTAL", "side": "UNDER", "book": "FanDuel", "line_value": 153.5, "price": -105, "captured_at": jan_dt},
+            {"market_type": "TOTAL", "side": "OVER", "book": "FanDuel", "line_value": 153.5, "price": -115, "captured_at": jan_dt},
+        ],
+    }
+    monkeypatch.setattr(model, "_generate_recommendations", lambda *a, **kw: [{
+        "market": "TOTAL", "side": "under", "line": 153.5, "price": -105,
+        "prob": 0.539, "win_prob": 0.539, "win_prob_lb10": 0.515, "win_prob_ub90": 0.563,
+        "ev": 0.052, "kelly": 0.013, "book": "FanDuel", "edge_points": 2.0,
+        "is_smart_risk": True, "risk_tier": "SMART_RISK", "movement_tags": ["sharp_backing", "smart_risk_high_return"],
+    }])
+    res_sr = model.analyze(
+        "action:ncaam:990308",
+        event_context={"id": "action:ncaam:990308", "home_team": "Cincinnati Bearcats", "away_team": "Xavier Musketeers", "start_time": jan_dt},
+        market_snapshot=sr_snap,
+        persist=False,
+    )
+    assert res_sr["recommendations"][0]["top6_eligible"] is False
+
+    # Publisher also rejects legacy SMART_RISK rows without top6_eligible=False explicitly set
+    now_utc = datetime.now(timezone.utc)
+    fake_rows = [
+        {
+            "event_id": "evt_sr",
+            "is_actionable": True,
+            "reason": None,
+            "rec_json": {"prediction_id": "p_sr", "side": "under", "ev": 0.06, "is_smart_risk": True, "risk_tier": "SMART_RISK"},
+            "computed_at": now_utc - timedelta(minutes=5),
+            "model_version": NCAAMMarketFirstModelV2.VERSION,
+            "start_time": now_utc + timedelta(hours=5),
+            "home_team": "Cincinnati",
+            "away_team": "Xavier",
+            "id": "p_sr",
+            "market_type": "TOTAL",
+            "selection": "UNDER 153.5",
+            "bet_line": 153.5,
+            "bet_price": -105,
+            "book": "FanDuel",
+            "captured_at": now_utc - timedelta(minutes=2),
+            "current_price": -105,
+            "current_line": 153.5,
+            "opposite_price": -115,
+            "opposite_line": 153.5,
+            "opposite_at": now_utc - timedelta(minutes=2),
+        },
+        {
+            "event_id": "evt_core",
+            "is_actionable": True,
+            "reason": None,
+            "rec_json": {"prediction_id": "p_core", "side": "home", "ev": 0.04, "is_smart_risk": False, "risk_tier": "CORE"},
+            "computed_at": now_utc - timedelta(minutes=5),
+            "model_version": NCAAMMarketFirstModelV2.VERSION,
+            "start_time": now_utc + timedelta(hours=5),
+            "home_team": "Duke",
+            "away_team": "Wake Forest",
+            "id": "p_core",
+            "market_type": "SPREAD",
+            "selection": "Duke -4.5",
+            "bet_line": -4.5,
+            "bet_price": -110,
+            "book": "DraftKings",
+            "captured_at": now_utc - timedelta(minutes=2),
+            "current_price": -110,
+            "current_line": -4.5,
+            "opposite_price": -110,
+            "opposite_line": 4.5,
+            "opposite_at": now_utc - timedelta(minutes=2),
+        },
+    ]
+
+    class _FakeCur:
+        def __init__(self, rows):
+            self._rows = rows
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+        def fetchall(self):
+            return list(self._rows)
+
+    class _FakeConn:
+        def commit(self):
+            pass
+
+    def _fake_exec(conn, sql, params=None):
+        q = " ".join(sql.split()).lower()
+        if "to_char" in q or ")::date::text" in q:
+            return _FakeCur([("2027-01-15",)])
+        if "from recommended_slates" in q:
+            return _FakeCur([])
+        if "from daily_top_picks" in q:
+            return _FakeCur(fake_rows)
+        if "select clock_timestamp()" in q:
+            return _FakeCur([(now_utc,)])
+        return _FakeCur([])
+
+    @contextmanager
+    def _fake_conn_ctx():
+        yield _FakeConn()
+
+    monkeypatch.setattr(ncaam_publisher, "ensure_recommended_slates_tables", lambda: None)
+    monkeypatch.setattr(ncaam_publisher, "get_db_connection", _fake_conn_ctx)
+    monkeypatch.setattr(ncaam_publisher, "_exec", _fake_exec)
+    monkeypatch.setattr(ncaam_publisher, "_slate_items", lambda c, sid: [])
+    pub_res = ncaam_publisher.publish_slate("2027-01-15")
+    prov_ids = [p["event_id"] for p in (pub_res.get("provisional") or [])]
+    assert prov_ids == ["evt_core"]
+
+    # 4. Venue-aware home-court calibration reduces home cover prob on true home games vs neutral site
+    model_venue = NCAAMMarketFirstModelV2()
+    monkeypatch.setattr(model_venue, "_load_winprob_calibration", lambda: {"points": []})
+    common_snap = {
+        "spread_home": -4.5,
+        "spread_price_home": -110,
+        "total": 144.0,
+        "_quote_as_of": jan_dt,
+        "_best_spread_home": {"line_value": -4.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+        "_best_spread_away": {"line_value": 4.5, "price": -110, "book": "DraftKings", "captured_at": jan_dt},
+    }
+    home_recs = model_venue._generate_recommendations(
+        mu_s=-6.5, sig_s=11.0, mu_t=144.0, sig_t=15.0, snap=common_snap,
+        event={"id": "e_home", "home_team": "Duke", "away_team": "UNC"},
+        torvik_view={"lean": "Home"}, relax_gates=True,
+        model_ctx={"is_neutral": False, "agree_count": 3},
+    )
+    neut_recs = model_venue._generate_recommendations(
+        mu_s=-6.5, sig_s=11.0, mu_t=144.0, sig_t=15.0, snap=common_snap,
+        event={"id": "e_neut", "home_team": "Duke", "away_team": "UNC"},
+        torvik_view={"lean": "Home"}, relax_gates=True,
+        model_ctx={"is_neutral": True, "agree_count": 3},
+    )
+    home_sp = next(r for r in home_recs if r["market"] == "SPREAD")
+    neut_sp = next(r for r in neut_recs if r["market"] == "SPREAD")
+    assert home_sp["side"] == "home" and neut_sp["side"] == "home"
+    assert home_sp["raw_win_prob"] < neut_sp["raw_win_prob"]
+
+    # 5. OddsAPIClient default peak TTL is 5400s (so 3600s cache stays cache_fresh)
+    monkeypatch.setenv("REQUIRE_DATABASE", "0")
+    monkeypatch.delenv("ODDS_API_PEAK_TTL_SECONDS", raising=False)
+    oac = OddsAPIClient()
+    monkeypatch.setattr(oac, "_active_ncaam_tip_window", lambda horizon_hours=10: (5, 120.0))
+    monkeypatch.setattr(oac, "_read_cache_entry", lambda k: ([{"id": "g1"}], time.time() - 3600.0))
+    sharp_res = oac.fetch_ncaam_sharp_odds_budgeted()
+    assert sharp_res["status"] == "cache_fresh"
+    assert sharp_res["ttl_seconds"] == 5400
+
+    # 6. compute_top6_quality_score ranks higher calibrated cover probability higher at equal EV
+    low_cov = {"market_type": "SPREAD", "side": "home", "bet_line": -4.5, "ev_per_unit": 0.04, "win_prob": 0.535, "win_prob_lb10": 0.521}
+    high_cov = {"market_type": "SPREAD", "side": "home", "bet_line": -4.5, "ev_per_unit": 0.04, "win_prob": 0.575, "win_prob_lb10": 0.545}
+    assert compute_top6_quality_score(high_cov) > compute_top6_quality_score(low_cov)
+
+    # 7. Retail-lag timing guidance does not falsely claim sharp-book edge when sharp_book is absent
+    lag_timing = compute_bet_timing(
+        {"bet_type": "SPREAD", "book": "DraftKings", "selection": "Queens -7.5", "movement_tags": ["lagging_book_edge"]},
+        start_time=now_utc + timedelta(hours=2),
+        now_utc=now_utc,
+    )
+    assert "lagging behind market consensus" in lag_timing["reason"]
+    assert "sharp books" not in lag_timing["reason"]

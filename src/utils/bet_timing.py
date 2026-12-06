@@ -375,8 +375,10 @@ def compute_bet_timing(
 
         if sharp_edge_pts is not None and sharp_edge_pts >= cfg["sharp_edge_pts_min"]:
             reason = f"{book_name} is {sharp_edge_pts:.1f} pts better than sharp books — likely to move soon."
-        elif "sharp_price_edge" in tags or "lagging_book_edge" in tags:
+        elif "sharp_price_edge" in tags:
             reason = f"{book_name} is offering a better number than sharp books — take it before it adjusts."
+        elif "lagging_book_edge" in tags:
+            reason = f"{book_name} is lagging behind market consensus — take this number before it adjusts."
         elif "rlm_confirmed" in tags:
             reason = "Respected money already pushed the line toward this pick — better to grab it now."
         else:

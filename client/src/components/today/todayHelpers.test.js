@@ -887,3 +887,22 @@ describe('KenPom bookmarklet extraction', () => {
     expect(uri).toContain("t.querySelector('thead')");
   });
 });
+
+describe('Cover-probability quality weighting & retail-lag timing copy', () => {
+  it('weights calibrated cover probability higher at equal EV', () => {
+    const lowCov = { bet_type: 'SPREAD', side: 'home', market_line: -4.5, ev: 0.04, win_prob: 0.535, win_prob_lb10: 0.521 };
+    const highCov = { bet_type: 'SPREAD', side: 'home', market_line: -4.5, ev: 0.04, win_prob: 0.575, win_prob_lb10: 0.545 };
+    expect(getRecQualityScore(highCov)).toBeGreaterThan(getRecQualityScore(lowCov));
+  });
+
+  it('distinguishes retail consensus lag from sharp-book pricing in Bet Now timing copy', () => {
+    const retailLag = getBetTimingGuidance(
+      { bet_type: 'SPREAD', book: 'DraftKings', selection: 'Queens -7.5', movement_tags: ['lagging_book_edge'] },
+      null,
+      null
+    );
+    expect(retailLag.action).toBe('BET_NOW');
+    expect(retailLag.reason).toContain('lagging behind market consensus');
+    expect(retailLag.reason).not.toContain('sharp books');
+  });
+});

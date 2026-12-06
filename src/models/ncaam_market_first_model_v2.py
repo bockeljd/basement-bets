@@ -45,7 +45,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
     - Structured narratives.
     """
     
-    VERSION = "3.0.5-dk-fd"
+    VERSION = "3.0.6-dk-fd"
     
     # Optimized Model Weights (2026-02-01 Sniper Plan)
     # Target: 75% Market / 25% Torvik+KenPom
@@ -2007,6 +2007,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "mean_sp_gap": mean_sp_gap,
                 "mean_tot_gap": mean_tot_gap,
                 "td_sigma_spread": td_sigma_spread,
+                "is_neutral": bool(is_neutral),
             },
         )
 
@@ -2162,6 +2163,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             "tempo_gap": kp_tempo_gap if 'kp_tempo_gap' in locals() else None,
             "council_adj_spread": council_adjustment_spread,
             "council_adj_total": council_adjustment_total,
+            "home_venue_bias_z": (0.0 if is_neutral else round(float(os.getenv("NCAAM_HOME_VENUE_BIAS_Z", "0.08")), 3)),
             "signals": matchup_signals,
         }
         
@@ -2186,6 +2188,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             'mom_adj': round(float(mom_adj), 2),
             'kp_style_adj': round(float(kp_style_adj), 2),
             'kp_hca': round(float(kp_hca), 2),
+            'home_venue_bias_z': (0.0 if is_neutral else round(float(os.getenv("NCAAM_HOME_VENUE_BIAS_Z", "0.08")), 3)),
             'fatigue_adj': round(float(fatigue_adj), 2),
             'spot_adj': round(float(spot_adj), 2),
             'shooting_adj': round(float(shooting_adj), 2),
@@ -2380,9 +2383,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "top_down_total_edge",
             }
             rec_tags_lower = {str(t or "").strip().lower() for t in (r.get('movement_tags') or [])}
-            has_sharp_support = bool(r.get('top_down_edge')) or bool(rec_tags_lower & sharp_support_tags)
+            has_sharp_support = bool(r.get('top_down_verified_sharp')) or bool(rec_tags_lower & sharp_support_tags)
+            allow_sr_top6 = str(os.getenv("NCAAM_ALLOW_SMART_RISK_TOP6", "0")).strip().lower() in ("1", "true", "yes")
             top6_eligible = (not has_top6_risk_flag(quality_input)) and (
-                risk_tier != 'SMART_RISK' or has_sharp_support
+                risk_tier != 'SMART_RISK' or (allow_sr_top6 and has_sharp_support)
             )
             quality_score = compute_top6_quality_score(quality_input)
             r['top6_eligible'] = top6_eligible
@@ -3445,6 +3449,19 @@ class NCAAMMarketFirstModelV2(BaseModel):
             rec["_publish_pass_reason"] = "Line moves against sharp sportsbooks"
             return False
 
+        verified_sharp_edge = bool(rec.get("top_down_verified_sharp")) or has_sharp_price
+        if market == "SPREAD" and rec.get("line") is not None and study_skip != "sharp":
+            try:
+                bet_line_val = float(rec["line"])
+                if bet_line_val >= 10.0 and not verified_sharp_edge:
+                    mv_home = _safe_float(rec.get("_spread_move_home"))
+                    opp_move = ((-mv_home) if side_lower == "away" else mv_home) if mv_home is not None else None
+                    if opp_move is not None and opp_move >= 1.0:
+                        rec["_publish_pass_reason"] = "Double-digit underdog fading live market steam"
+                        return False
+            except Exception:
+                pass
+
         # Top-down line-shopping path: verified sharp/market line discrepancy
         # with non-veto by ratings model publishes as CORE across SPREAD (all sides) and TOTAL.
         if (
@@ -3500,6 +3517,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     min_ev += 0.006 if has_sharp else 0.014
                 elif abs_sp_line >= 22.0:
                     min_ev += 0.015 if has_sharp else 0.025
+                if rec.get("line") is not None and float(rec["line"]) >= 10.0 and not verified_sharp_edge:
+                    min_ev += 0.008
                 if (is_early or low_sample) and not has_sharp:
                     if abs_sp_line < 6.0 and os.getenv("NCAAM_DISABLE_UNDER6_GATE") is None:
                         min_ev += 0.012
@@ -4008,13 +4027,17 @@ class NCAAMMarketFirstModelV2(BaseModel):
                         else:
                             rec["ev"] = round(float(rec.get("ev") or 0.0) + 0.005, 4)
 
-                if (
+                opp_sharp_ind = str(opp_s.get("sharp_indicator") or "").strip().upper()
+                is_contra_split = (
                     opp_bets is not None
                     and opp_money is not None
-                    and float(opp_money) >= 65.0
-                    and float(opp_bets) <= 40.0
-                    and (float(opp_money) - float(opp_bets)) >= 20.0
-                ):
+                    and (
+                        (float(opp_money) >= 65.0 and float(opp_bets) <= 40.0 and (float(opp_money) - float(opp_bets)) >= 20.0)
+                        or (opp_sharp_ind in ("SHARP_MONEY", "RLM") and float(opp_money) >= 65.0 and (float(opp_money) - float(opp_bets)) >= 12.0)
+                        or (float(opp_money) >= 75.0 and (float(opp_money) - float(opp_bets)) >= 12.0)
+                    )
+                )
+                if is_contra_split:
                     if "contra_sharp_money" not in tags:
                         tags.append("contra_sharp_money")
                     if rec.get("win_prob") is not None and rec.get("price") is not None:
@@ -4107,6 +4130,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
         g_agree_tot = mctx.get("agree_count_total")
         g_gap_sp = float(mctx.get("mean_sp_gap") or 0.0)
         g_gap_tot = float(mctx.get("mean_tot_gap") or 0.0)
+        g_is_neutral = bool(mctx.get("is_neutral", False))
+        home_venue_bias_z = float(os.getenv("NCAAM_HOME_VENUE_BIAS_Z", "0.08"))
 
         # Torvik availability: do not hard-require; used to tighten gates.
         torvik_ok = True
@@ -4118,9 +4143,16 @@ class NCAAMMarketFirstModelV2(BaseModel):
         except Exception:
             torvik_ok = False
 
+        def _eff_mu_spread_home(mu_home: float, sigma: float) -> float:
+            """Apply shrunk true-home venue calibration consistently to cover-prob and bounds."""
+            return float(mu_home) + (
+                (home_venue_bias_z * float(sigma)) if (not g_is_neutral and home_venue_bias_z) else 0.0
+            )
+
         def _spread_cover_prob_home(mu_home: float, sigma: float, line_home: float) -> float:
-            """No-push conditional P(Home covers) given home-perspective mu and home spread line."""
-            return 1.0 - self._normal_cdf(-float(line_home), -float(mu_home), float(sigma))
+            """No-push conditional P(Home covers) with shrunk true-home venue calibration."""
+            eff_mu_home = _eff_mu_spread_home(mu_home, sigma)
+            return 1.0 - self._normal_cdf(-float(line_home), -eff_mu_home, float(sigma))
 
         def _total_over_prob(mu_total: float, sigma: float, total_line: float) -> float:
             return 1.0 - self._normal_cdf(float(total_line), float(mu_total), float(sigma))
@@ -4413,7 +4445,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 elif not (line_qual or ev_qual):
                     return None
 
-                if sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= self.PUBLISH_MIN_EV)):
+                used_sharp = bool(
+                    sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= self.PUBLISH_MIN_EV))
+                )
+                if used_sharp:
                     td_prob = float(s_p)
                 else:
                     td_prob = float(m_p)
@@ -4425,6 +4460,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     'top_down_ev': round(td_ev, 4),
                     'top_down_prob': round(td_prob, 4),
                     'top_down_line_edge_pts': round(float(best_le), 2),
+                    'top_down_verified_sharp': used_sharp,
                 }
 
             def _select_best_topdown_spread_quote(
@@ -4505,7 +4541,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
             bounds_home = self._confidence_bounds_from_mu_uncertainty(
                 market='SPREAD',
-                mu=float(mu_s),
+                mu=_eff_mu_spread_home(mu_s, sig_s),
                 sigma=float(sig_s),
                 line=float(line_home_bet),
                 side='home',
@@ -4551,8 +4587,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "market_line_edge_pts": home_book_edge_pts,
                 "movement_tags": home_tags,
                 "top_down_edge": bool(td_home is not None),
+                "top_down_verified_sharp": bool((td_home or {}).get('top_down_verified_sharp')),
                 "top_down_ev": (td_home or {}).get('top_down_ev'),
                 "top_down_line_edge_pts": (td_home or {}).get('top_down_line_edge_pts'),
+                "_spread_move_home": _safe_float((snap.get("_market_consensus") or {}).get("spread_move_home")),
                 "sharp_book": snap.get("_sharp_spread_book"),
                 "sharp_line": self._sharp_line_for_side("SPREAD", "home", snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
                 "sharp_edge_pts": self._compute_sharp_edge_pts("SPREAD", "home", line_home_bet, snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
@@ -4564,7 +4602,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
             bounds_away = self._confidence_bounds_from_mu_uncertainty(
                 market='SPREAD',
-                mu=float(mu_s),
+                mu=_eff_mu_spread_home(mu_s, sig_s),
                 sigma=float(sig_s),
                 line=-float(line_away_bet),
                 side='away',
@@ -4606,8 +4644,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "market_line_edge_pts": away_book_edge_pts,
                 "movement_tags": away_tags,
                 "top_down_edge": bool(td_away is not None),
+                "top_down_verified_sharp": bool((td_away or {}).get('top_down_verified_sharp')),
                 "top_down_ev": (td_away or {}).get('top_down_ev'),
                 "top_down_line_edge_pts": (td_away or {}).get('top_down_line_edge_pts'),
+                "_spread_move_home": _safe_float((snap.get("_market_consensus") or {}).get("spread_move_home")),
                 "sharp_book": snap.get("_sharp_spread_book"),
                 "sharp_line": self._sharp_line_for_side("SPREAD", "away", snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
                 "sharp_edge_pts": self._compute_sharp_edge_pts("SPREAD", "away", line_away_bet, snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
@@ -4714,7 +4754,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                                     home_persp_line = float(out['line']) if out_side == 'home' else -float(out['line'])
                                     b2 = self._confidence_bounds_from_mu_uncertainty(
                                         market='SPREAD',
-                                        mu=float(mu_s),
+                                        mu=_eff_mu_spread_home(mu_s, sig_s_adj),
                                         sigma=sig_s_adj,
                                         line=home_persp_line,
                                         side=out_side,
@@ -4726,6 +4766,17 @@ class NCAAMMarketFirstModelV2(BaseModel):
                                     if b2:
                                         out['win_prob_lb10'] = (round(float(b2.get('lb10')), 3) if b2.get('lb10') is not None else out.get('win_prob_lb10'))
                                         out['win_prob_ub90'] = (round(float(b2.get('ub90')), 3) if b2.get('ub90') is not None else out.get('win_prob_ub90'))
+                                elif (
+                                    out.get('top_down_edge')
+                                    and not out.get('top_down_verified_sharp')
+                                    and any(str(r).startswith(('reverse_steam=', 'steam_against=', 'steam_block=')) for r in (reasons or []))
+                                    and out.get('win_prob_lb10') is not None
+                                    and float(ev_penalty or 0.0) > 0.0
+                                ):
+                                    out['win_prob_lb10'] = round(
+                                        self._clamp_prob(float(out['win_prob_lb10']) - min(0.025, float(ev_penalty or 0.0))),
+                                        3,
+                                    )
                             except Exception:
                                 pass
 
@@ -4938,6 +4989,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "edge_points": float(round(max(edge_pts_over, (td_over or {}).get('top_down_line_edge_pts') or 0.0), 2)),
                 "movement_tags": over_tags,
                 "top_down_edge": bool(td_over is not None),
+                "top_down_verified_sharp": bool(td_over is not None),
                 "top_down_ev": (td_over or {}).get('top_down_ev'),
                 "top_down_line_edge_pts": (td_over or {}).get('top_down_line_edge_pts'),
                 "sharp_book": snap.get("_sharp_total_book"),
@@ -4991,6 +5043,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "edge_points": float(round(max(edge_pts_under, (td_under or {}).get('top_down_line_edge_pts') or 0.0), 2)),
                 "movement_tags": under_tags,
                 "top_down_edge": bool(td_under is not None),
+                "top_down_verified_sharp": bool(td_under is not None),
                 "top_down_ev": (td_under or {}).get('top_down_ev'),
                 "top_down_line_edge_pts": (td_under or {}).get('top_down_line_edge_pts'),
                 "sharp_book": snap.get("_sharp_total_book"),
@@ -5193,7 +5246,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                             edge_h1 = lh - mu_1h_s
                             b1h = self._confidence_bounds_from_mu_uncertainty(
                                 market='SPREAD',
-                                mu=float(mu_1h_s),
+                                mu=_eff_mu_spread_home(mu_1h_s, sig_1h_s),
                                 sigma=float(sig_1h_s),
                                 line=float(lh),
                                 side='home',
@@ -5228,7 +5281,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                             edge_a1 = la - (-mu_1h_s)
                             b1a = self._confidence_bounds_from_mu_uncertainty(
                                 market='SPREAD',
-                                mu=float(mu_1h_s),
+                                mu=_eff_mu_spread_home(mu_1h_s, sig_1h_s),
                                 sigma=float(sig_1h_s),
                                 line=-float(la),
                                 side='away',

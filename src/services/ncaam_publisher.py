@@ -133,12 +133,14 @@ def publish_slate(date_et=None):
             if item["event_id"] not in seen and now >= datetime.fromisoformat(item["locks_at"]):
                 passes[item["event_id"]] = "Missed 30-minute publication deadline"
 
+        allow_sr_top6 = str(os.getenv("NCAAM_ALLOW_SMART_RISK_TOP6", "0")).strip().lower() in ("1", "true", "yes")
         candidates = []
         stale_holds = {}
         for row in rows:
             rec = row["rec_json"] or {}
             cutoff = row["start_time"] - timedelta(minutes=30)
-            if row["model_version"] != version or now >= cutoff or row["event_id"] in seen or not row["is_actionable"] or rec.get("top6_eligible") is False:
+            is_sr = bool(rec.get("is_smart_risk")) or str(rec.get("risk_tier") or "").strip().upper() == "SMART_RISK"
+            if row["model_version"] != version or now >= cutoff or row["event_id"] in seen or not row["is_actionable"] or rec.get("top6_eligible") is False or (is_sr and not allow_sr_top6):
                 continue
             matchup_label = f"{row['away_team']} @ {row['home_team']}"
             if not row["id"]:

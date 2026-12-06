@@ -321,13 +321,17 @@ export const getRecQualityScore = (rec) => {
     ? NaN
     : Number(rec.win_prob_lb10);
   if (Number.isFinite(lb10)) {
-    score += Math.max(0, lb10 - 0.52) * 0.35;
+    score += Math.max(0, lb10 - 0.52) * 0.50;
   } else {
     const confNum = Number(rec.confidence_0_100 ?? (typeof rec.confidence === 'number' ? rec.confidence : NaN));
     if (Number.isFinite(confNum)) {
       const scaled = confNum <= 1 ? confNum * 100 : confNum;
       score += Math.max(0, scaled - 55) * 0.0004;
     }
+  }
+  const wpVal = rec.win_prob === null || rec.win_prob === undefined || rec.win_prob === '' ? NaN : Number(rec.win_prob);
+  if (Number.isFinite(wpVal)) {
+    score += Math.max(0, wpVal - 0.52) * 0.20;
   }
 
   const mkt = String(rec.bet_type || rec.market_type || rec.market || '').toUpperCase();
@@ -2333,8 +2337,10 @@ export const getBetTimingGuidance = (rec, game = null, context = null, nowMs = D
     let reason = 'Big money is backing this side and the number may tighten closer to tip.';
     if (sharpEdgePts !== null && sharpEdgePts >= 0.5) {
       reason = `${bookName} is ${sharpEdgePts.toFixed(1)} pts better than sharp books — likely to move soon.`;
-    } else if (tags.includes('sharp_price_edge') || tags.includes('lagging_book_edge')) {
+    } else if (tags.includes('sharp_price_edge')) {
       reason = `${bookName} is offering a better number than sharp books — take it before it adjusts.`;
+    } else if (tags.includes('lagging_book_edge')) {
+      reason = `${bookName} is lagging behind market consensus — take this number before it adjusts.`;
     } else if (tags.includes('rlm_confirmed')) {
       reason = 'Respected money already pushed the line toward this pick — better to grab it now.';
     }

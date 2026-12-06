@@ -308,8 +308,8 @@ class OddsAPIClient:
                 "budget": self.get_budget_status(),
             }
 
-        # Peak pre-tip TTL (45m within 3.5h lock window), else 6h quiet TTL -> saves credits off-hours for pre-tip locks
-        peak_ttl = self._env_int("ODDS_API_PEAK_TTL_SECONDS", 2700)
+        # Peak pre-tip TTL (90m within 3.5h lock window), else 6h quiet TTL -> covers morning, afternoon & evening slates within 14 cr/day
+        peak_ttl = self._env_int("ODDS_API_PEAK_TTL_SECONDS", 5400)
         quiet_ttl = self._env_int("ODDS_API_QUIET_TTL_SECONDS", 21600)
         eff_ttl = peak_ttl if (mins_to_next is not None and mins_to_next <= 210.0) else quiet_ttl
 
