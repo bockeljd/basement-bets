@@ -2598,17 +2598,46 @@ def init_ncaam_net_rankings_db():
 
 
 def upsert_ncaam_net_rankings_daily(rows: list[dict]):
-    """Upsert daily NET rows."""
-    init_ncaam_net_rankings_db()
+    """Batch-upsert daily NET rows without runtime DDL locks."""
+    if not rows:
+        return
 
-    q = """
+    from psycopg2.extras import execute_values
+
+    deduped: dict[tuple[str, str], dict] = {}
+    for r in rows:
+        asof = str(r.get("asof_date") or "").strip()
+        school = str(r.get("school") or "").strip()
+        if asof and school:
+            deduped[(asof, school)] = r
+    if not deduped:
+        return
+
+    values = [
+        (
+            r.get("asof_date"),
+            r.get("rank"),
+            str(r.get("school") or "").strip(),
+            r.get("record"),
+            r.get("conf"),
+            r.get("road"),
+            r.get("neutral"),
+            r.get("home"),
+            r.get("prev"),
+            r.get("quad1"),
+            r.get("quad2"),
+            r.get("quad3"),
+            r.get("quad4"),
+            r.get("raw"),
+        )
+        for r in deduped.values()
+    ]
+
+    sql = """
     INSERT INTO ncaam_net_rankings_daily (
         asof_date, rank, school, record, conf, road, neutral, home, prev,
         quad1, quad2, quad3, quad4, raw
-    ) VALUES (
-        :asof_date, :rank, :school, :record, :conf, :road, :neutral, :home, :prev,
-        :quad1, :quad2, :quad3, :quad4, :raw
-    )
+    ) VALUES %s
     ON CONFLICT (asof_date, school) DO UPDATE SET
         rank = EXCLUDED.rank,
         record = EXCLUDED.record,
@@ -2625,21 +2654,16 @@ def upsert_ncaam_net_rankings_daily(rows: list[dict]):
         created_at = NOW()
     """
 
-    # Defensive migration if table existed before
-    with get_db_connection() as conn:
-        try:
-            _exec(conn, "ALTER TABLE ncaam_net_rankings_daily ADD COLUMN IF NOT EXISTS road TEXT;")
-            _exec(conn, "ALTER TABLE ncaam_net_rankings_daily ADD COLUMN IF NOT EXISTS neutral TEXT;")
-            _exec(conn, "ALTER TABLE ncaam_net_rankings_daily ADD COLUMN IF NOT EXISTS home TEXT;")
-            _exec(conn, "ALTER TABLE ncaam_net_rankings_daily ADD COLUMN IF NOT EXISTS quad1 TEXT;")
-            _exec(conn, "ALTER TABLE ncaam_net_rankings_daily ADD COLUMN IF NOT EXISTS quad2 TEXT;")
-            _exec(conn, "ALTER TABLE ncaam_net_rankings_daily ADD COLUMN IF NOT EXISTS quad3 TEXT;")
-            _exec(conn, "ALTER TABLE ncaam_net_rankings_daily ADD COLUMN IF NOT EXISTS quad4 TEXT;")
-        except Exception:
-            pass
+    with get_admin_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.ncaam_net_rankings_daily')")
+            exists = cur.fetchone()[0]
+        if not exists:
+            init_ncaam_net_rankings_db()
 
-        for r in rows or []:
-            _exec(conn, q, r)
+        with conn.cursor() as cur:
+            cur.execute("SET LOCAL lock_timeout = '10s'")
+            execute_values(cur, sql, values, page_size=200)
         conn.commit()
 
 

@@ -41,6 +41,7 @@ jobs:
           python src/scripts/ingest_haslametrics.py
 
       - name: Ingest NCAA NET Rankings
+        timeout-minutes: 2
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}

@@ -42,6 +42,8 @@ _NET_ALIASES: dict[str, list[str]] = {
     "appalachian state": ["app state"],
     "miami fl": ["miami florida", "miami hurricanes", "miami"],
     "miami oh": ["miami ohio", "miami redhawks"],
+    "penn": ["pennsylvania", "pennsylvania quakers"],
+    "pennsylvania": ["penn", "penn quakers"],
     "saint johns ny": ["saint johns", "st johns", "saint johns red storm"],
     "saint marys ca": ["saint marys", "st marys", "saint marys gaels"],
     "lmu ca": ["loyola marymount", "lmu"],
@@ -262,7 +264,7 @@ class NcaamNetClient:
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         }
-        r = requests.get(NET_URL, headers=headers, timeout=20)
+        r = requests.get(NET_URL, headers=headers, timeout=(10, 15))
         r.raise_for_status()
         return {
             "fetched_at": datetime.utcnow().isoformat() + "Z",

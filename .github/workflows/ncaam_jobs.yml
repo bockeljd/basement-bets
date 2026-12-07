@@ -67,6 +67,7 @@ jobs:
 
       - name: Ingest NCAA NET (if stale > 6h)
         if: ${{ !inputs.backfill_pending }}
+        timeout-minutes: 2
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 src/scripts/ingest_ncaa_net.py --if-stale-hours 6 || echo "⚠️ NCAA NET warning (continuing)"
