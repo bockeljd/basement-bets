@@ -64,27 +64,37 @@ class NCAAMTournamentFeatures:
             """, (kp_name,)).fetchone()
             kenpom = dict(kp_row) if kp_row else {}
 
-            # 2. NET rankings (safe TeamMatcher/alias lookup instead of ILIKE substring)
-            net = {}
-            try:
-                from src.services.ncaa_net_client import NetRatingsClient
-
-                net_match = NetRatingsClient().get_team_net(team, conn=conn)
-                if net_match:
-                    net = {
-                        'team_name': net_match.get('school') or net_match.get('team_name'),
-                        'net_rank': net_match.get('net_rank') or net_match.get('rank'),
-                        'record': net_match.get('record'),
-                        'quad1': net_match.get('quad1'),
-                        'quad2': net_match.get('quad2'),
-                        'quad3': net_match.get('quad3'),
-                        'quad4': net_match.get('quad4'),
-                        'home': net_match.get('home'),
-                        'road': net_match.get('road'),
-                        'neutral': net_match.get('neutral'),
-                    }
-            except Exception:
+            # 2. NET rankings (exact match first; safe NetRatingsClient fallback replacing ILIKE)
+            net_row = _exec(conn, """
+                SELECT team_name, rank as net_rank, record,
+                       quad1, quad2, quad3, quad4, home, road, neutral
+                FROM ncaam_net_rankings
+                WHERE LOWER(REPLACE(team_name,' ','')) = LOWER(REPLACE(%s,' ',''))
+                LIMIT 1
+            """, (team,)).fetchone()
+            if net_row:
+                net = dict(net_row)
+            else:
                 net = {}
+                try:
+                    from src.services.ncaa_net_client import NetRatingsClient
+
+                    net_match = NetRatingsClient().get_team_net(team)
+                    if net_match:
+                        net = {
+                            'team_name': net_match.get('school') or net_match.get('team_name'),
+                            'net_rank': net_match.get('net_rank') or net_match.get('rank'),
+                            'record': net_match.get('record'),
+                            'quad1': net_match.get('quad1'),
+                            'quad2': net_match.get('quad2'),
+                            'quad3': net_match.get('quad3'),
+                            'quad4': net_match.get('quad4'),
+                            'home': net_match.get('home'),
+                            'road': net_match.get('road'),
+                            'neutral': net_match.get('neutral'),
+                        }
+                except Exception:
+                    net = {}
 
             # 3. Torvik / BartTorvik deep metrics
             torvik_name = self.matcher.find_source_name(team, 'bt_team_metrics_daily', 'team_text')
