@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Info, Upload, ClipboardPaste, X, CheckCircle2, AlertCircle, Bookmark, Copy, ExternalLink, Clock } from 'lucide-react';
+import { Info, Upload, X, CheckCircle2, AlertCircle, Bookmark, Copy, ExternalLink, Clock, ChevronRight } from 'lucide-react';
 import api from '../../api/axios';
 import { buildKenpomBookmarklet } from './todayHelpers';
 
@@ -11,7 +11,17 @@ const FEED_LABELS = {
   action_splits: 'Public Betting Splits',
 };
 
-const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, onPasteKenpomClipboard }) => {
+const KENPOM_DATASETS = [
+  ['ratings', 'Ratings'],
+  ['four_factors', 'Four Factors'],
+  ['height_experience', 'Height/Exp'],
+  ['home_court', 'HCA'],
+  ['player_stats', 'Players'],
+  ['ref_ratings', 'Refs'],
+  ['fanmatch_games', 'FanMatch'],
+];
+
+const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded }) => {
   const dialogRef = useRef(null);
   const fileInputRef = useRef(null);
   const [selectedFile, setSelectedFile] = useState(null);
@@ -42,13 +52,13 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
       setUploadState({
         uploading: false,
         status: 'success',
-        message: 'Bookmarklet code copied. Create a new browser bookmark, paste this as its URL, open kenpom.com while logged in, and click the bookmark.',
+        message: 'Bookmarklet URL copied. Save it as a Chrome bookmark URL, then click it while logged into kenpom.com.',
       });
     } catch {
       setUploadState({
         uploading: false,
         status: 'error',
-        message: 'Could not access clipboard — drag the "Sync KenPom to Basement Bets" button directly to your bookmarks bar instead.',
+        message: 'Could not access clipboard — drag the "Send KenPom to Basement Bets" button to your bookmarks bar instead.',
       });
     }
   };
@@ -104,7 +114,7 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
       setUploadState({
         uploading: false,
         status: 'error',
-        message: 'Paste the ratings table from kenpom.com OR choose a CSV/TSV file first.',
+        message: 'Paste the ratings table from kenpom.com OR choose a file first.',
       });
       return;
     }
@@ -119,7 +129,7 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
         res = await api.post('/api/admin/kenpom/upload-csv', formData);
       }
       const rowsCount = res?.data?.rows ?? 'all';
-      const asof = res?.data?.asof_date ? ` for ${res.data.asof_date}` : '';
+      const asof = res?.data?.asof_date ? ` · ${res.data.asof_date}` : '';
       const ds = res?.data?.datasets_synced || {};
       const extras = [
         ds.four_factors > 0 ? 'Four Factors' : null,
@@ -152,7 +162,6 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
   });
 
   const kpActive = kenpomStatus ? Boolean(kenpomStatus.active) : String(bySource.kenpom?.status || '').toLowerCase() === 'ok';
-  const kpMethods = kenpomStatus?.configured_methods || {};
   const kpDatasets = kenpomStatus?.datasets || {};
 
   return (
@@ -165,20 +174,20 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
         onClose?.();
       }}
       onClick={handleBackdropClick}
-      className="today-modal w-[94dvw] bg-slate-900 text-slate-100 border border-slate-700/80 rounded-2xl shadow-2xl p-0 overflow-hidden m-auto"
+      className="today-modal w-[94dvw] max-w-2xl bg-slate-900 text-slate-100 border border-slate-700/80 rounded-2xl shadow-2xl p-0 overflow-hidden m-auto"
     >
       <div className="flex flex-col min-h-0 max-h-[90dvh]">
-        <div className="flex items-center justify-between px-5 py-4 bg-slate-950/90 border-b border-slate-800 shrink-0">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-slate-950/90 border-b border-slate-800 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-lg bg-blue-500/15 border border-blue-400/30 text-blue-400">
-              <Info size={18} aria-hidden="true" />
+              <Info size={17} aria-hidden="true" />
             </div>
             <div>
-              <h2 id="modelInfoDialogTitle" className="text-lg font-bold text-white">
-                How Basement Bets Works
+              <h2 id="modelInfoDialogTitle" className="text-base font-bold text-white">
+                Data &amp; Tools
               </h2>
-              <p className="text-xs text-slate-400">
-                Plain-English guide to picks, live trending, confidence scores, and KenPom syncing
+              <p className="text-[11px] text-slate-400">
+                Sync KenPom, check live feeds, and view scoring rules.
               </p>
             </div>
           </div>
@@ -187,7 +196,7 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
             <button
               type="submit"
               onClick={onClose}
-              aria-label="Close model guide and KenPom setup"
+              aria-label="Close Data and Tools"
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer"
             >
               <X size={14} aria-hidden="true" />
@@ -196,38 +205,29 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
           </form>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-5 text-xs leading-relaxed">
-          {/* KenPom Setup & Import prioritized first when currently inactive */}
-          <section className={`rounded-xl border p-4 space-y-4 ${
+        <div className="p-5 overflow-y-auto space-y-4 text-xs leading-relaxed">
+          {/* Section 1: KenPom Sync */}
+          <section className={`rounded-xl border p-4 space-y-3 ${
             kpActive ? 'border-emerald-500/30 bg-emerald-950/15' : 'border-amber-500/40 bg-amber-950/15'
           }`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className={`font-bold uppercase tracking-wider ${kpActive ? 'text-emerald-300' : 'text-amber-300'}`}>
-                1. KenPom Status &amp; Quick Activation
+                KenPom Sync
               </h3>
               <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
                 kpActive
                   ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-200'
                   : 'bg-amber-500/15 border-amber-500/35 text-amber-200'
               }`}>
-                {statusLoading ? 'Checking...' : kpActive ? 'Active for 2026-27' : 'Off (Needs 2026-27 Data)'}
+                {statusLoading ? 'Checking...' : kpActive ? 'Active · 2026-27' : 'Needs Update'}
               </span>
             </div>
 
             {kenpomStatus && (
               <div className="rounded-lg border border-slate-800 bg-slate-950/75 p-3 space-y-2">
                 <p className="text-slate-200 font-medium">{kenpomStatus.human_summary}</p>
-                <p className="text-slate-400">{kenpomStatus.next_step}</p>
-                <div className="flex flex-wrap gap-1.5 pt-1 text-[10px]">
-                  {[
-                    ['ratings', 'Ratings + Luck/SOS'],
-                    ['four_factors', 'Four Factors'],
-                    ['height_experience', 'Height & Continuity'],
-                    ['home_court', 'Home Court (HCA)'],
-                    ['player_stats', 'Player Stats'],
-                    ['ref_ratings', 'Referees'],
-                    ['fanmatch_games', 'FanMatch'],
-                  ].map(([k, label]) => {
+                <div className="flex flex-wrap gap-1.5 text-[10px]">
+                  {KENPOM_DATASETS.map(([k, label]) => {
                     const count = Number(kpDatasets[k] || 0);
                     return (
                       <span
@@ -243,91 +243,18 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
                     );
                   })}
                 </div>
-                <div className="flex flex-wrap gap-2 pt-0.5 text-[11px]">
-                  <span className={`px-2 py-0.5 rounded border ${kpMethods.credentials || kpMethods.cookie ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200' : 'border-slate-700 bg-slate-900 text-slate-400'}`}>
-                    Web Login / Cookie: {kpMethods.credentials || kpMethods.cookie ? 'Set' : 'Not set'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-amber-200/80 pt-0.5">
-                  Note on automation: GitHub Actions runs on shared cloud (Azure) IPs, which KenPom&apos;s Cloudflare firewall blocks with HTTP 403 even when email/password secrets are set. Use the 1-Click Bookmarklet (Way 2) or Daily Mac Auto-Sync (Way 3) so all 7 datasets sync from your own home IP.
-                </p>
               </div>
             )}
 
-            {/* Way 1: Using a normal kenpom.com Chrome bookmark (Cmd+A -> Cmd+C -> 1 click here) */}
-            <div className="rounded-lg border border-emerald-500/35 bg-slate-950/60 p-3 space-y-2.5">
-              <div className="font-semibold text-slate-100 flex items-center gap-1.5">
-                <ClipboardPaste size={13} className="text-emerald-300" aria-hidden="true" />
-                <span>Way 1: Sync Using Your Normal kenpom.com Chrome Bookmark (10 Seconds)</span>
-              </div>
-              <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-300">
-                <li>
-                  Open your{' '}
-                  <a
-                    href="https://kenpom.com/"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-0.5 text-emerald-300 underline hover:text-emerald-200 font-semibold"
-                  >
-                    kenpom.com <ExternalLink size={10} aria-hidden="true" />
-                  </a>{' '}
-                  bookmark in Chrome and make sure you are logged in with the rankings table showing.
-                </li>
-                <li>
-                  Press <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-100 font-mono text-[10px]">Cmd + A</kbd> (select whole page), then{' '}
-                  <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-100 font-mono text-[10px]">Cmd + C</kbd> (copy).
-                </li>
-                <li>
-                  Come back to this tab and click <strong>Paste &amp; Sync From Clipboard</strong> below:
-                </li>
-              </ol>
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <a
-                  href="https://kenpom.com/"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold text-xs"
-                >
-                  <ExternalLink size={12} aria-hidden="true" />
-                  <span>1. Open kenpom.com</span>
-                </a>
-                {onPasteKenpomClipboard && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const ok = await onPasteKenpomClipboard();
-                      if (ok) {
-                        await fetchKenpomStatus();
-                        onClose?.();
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs cursor-pointer"
-                  >
-                    <ClipboardPaste size={13} aria-hidden="true" />
-                    <span>2. Paste &amp; Sync From Clipboard</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Way 2: 1-Click Multi-Page Chrome Bookmarklet (zero copy/paste) */}
-            <div className="rounded-lg border border-indigo-500/30 bg-slate-950/60 p-3 space-y-2.5">
+            {/* Single Primary Method: 1-Click Bookmark */}
+            <div className="rounded-lg border border-indigo-500/35 bg-slate-950/65 p-3 space-y-2.5">
               <div className="font-semibold text-slate-100 flex items-center gap-1.5">
                 <Bookmark size={13} className="text-indigo-300" aria-hidden="true" />
-                <span>Way 2: Automated 1-Click Chrome Bookmarklet (Syncs All 7 Pages)</span>
+                <span>1-Click Bookmark</span>
               </div>
-              <p className="text-[11px] text-amber-200/90">
-                One click while viewing kenpom.com automatically pulls all 7 pages in the background (Ratings + Luck/SOS, Four Factors, Height/Experience/Continuity, Home Court, Player Stats, Referees, and FanMatch) using your active login.
+              <p id="kenpom-bookmarklet-hint" className="text-[11px] text-slate-300">
+                Drag to your Bookmarks Bar once, open <strong>kenpom.com</strong> while logged in, then click it (~15s for all 7 tables).
               </p>
-              <ol id="kenpom-bookmarklet-hint" className="list-decimal list-inside space-y-1 text-[11px] text-slate-300">
-                <li>
-                  <strong>Drag</strong> the button <strong>Send KenPom to Basement Bets</strong> below up to your Chrome Bookmarks Bar (<kbd className="px-1 py-0.5 rounded bg-slate-800 text-slate-200 font-mono text-[10px]">Cmd+Shift+B</kbd> to show it).
-                </li>
-                <li>Open <strong>kenpom.com</strong> in Chrome and log in.</li>
-                <li>
-                  <strong>While looking at any kenpom.com page</strong>, click that bookmark in your bar &mdash; wait ~2 seconds while it grabs all 7 datasets and opens right back here.
-                </li>
-              </ol>
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   ref={setBookmarkletEl}
@@ -339,99 +266,101 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
                   <Bookmark size={13} aria-hidden="true" />
                   <span>Send KenPom to Basement Bets</span>
                 </a>
+                <a
+                  href="https://kenpom.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-semibold text-xs"
+                >
+                  <ExternalLink size={12} aria-hidden="true" />
+                  <span>Open kenpom.com</span>
+                </a>
                 <button
                   type="button"
                   onClick={handleCopyBookmarklet}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-xs cursor-pointer"
                 >
-                  <Copy size={13} aria-hidden="true" />
-                  <span>Copy Script URL Manually</span>
+                  <Copy size={12} aria-hidden="true" />
+                  <span>Copy URL</span>
                 </button>
               </div>
             </div>
 
-            {/* Way 3: Hands-free Scheduled Mac Auto-Sync */}
-            <div className="rounded-lg border border-sky-500/30 bg-slate-950/60 p-3 space-y-2">
-              <div className="font-semibold text-slate-100 flex items-center gap-1.5">
-                <Clock size={13} className="text-sky-300" aria-hidden="true" />
-                <span>Way 3: Hands-Free Daily Auto-Sync on Your Mac</span>
-              </div>
-              <p className="text-[11px] text-slate-300">
-                Runs on a daily schedule (6:30 AM &amp; 11:30 AM) from your Mac&apos;s residential IP so Cloudflare lets your KenPom login through automatically &mdash; no browser clicks needed. Run this once in Terminal inside the Basement Bets folder:
-              </p>
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2">
-                <code className="text-[11px] text-sky-200 font-mono">bash scripts/install_mac_kenpom_sync.sh</code>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText('bash scripts/install_mac_kenpom_sync.sh');
-                      setUploadState({
-                        uploading: false,
-                        status: 'success',
-                        message: 'Install command copied. Run it once in Terminal inside your Basement Bets folder.',
-                      });
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer"
-                >
-                  <Copy size={11} aria-hidden="true" />
-                  <span>Copy Command</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Manual Fallback: Paste box or file upload */}
-            <form onSubmit={handleKenpomUpload} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-3">
-              <div className="font-semibold text-slate-200 flex items-center gap-1.5">
-                <Upload size={13} className="text-slate-400" aria-hidden="true" />
-                <span>Manual Paste Box or File Upload (.html / .csv / .tsv)</span>
-              </div>
-              <p id="kenpom-paste-hint" className="text-[11px] text-slate-400">
-                Or paste with <kbd className="px-1 py-0.5 rounded bg-slate-800 text-slate-200 font-mono text-[10px]">Cmd+V</kbd> right here (or upload a saved <code className="text-slate-300">.html</code> / <code className="text-slate-300">.csv</code> file) and click Import KenPom.
-              </p>
-
-              <div>
-                <label htmlFor="kenpom-paste-input" className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  Paste KenPom Ratings Table
-                </label>
-                <textarea
-                  id="kenpom-paste-input"
-                  rows={4}
-                  value={pastedText}
-                  onChange={(e) => setPastedText(e.target.value)}
-                  aria-describedby="kenpom-paste-hint"
-                  placeholder={"Rk\tTeam\tConf\tW-L\tNetRtg\tORtg\tDRtg\tAdjT\n1\tDuke\tACC\t3-0\t+31.4\t124.2\t92.8\t68.9"}
-                  className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-600"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <label htmlFor="kenpom-csv-file" className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Or Upload CSV / TSV / Saved KenPom .html File
-                  </label>
-                  <input
-                    id="kenpom-csv-file"
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".csv,.tsv,.txt,.html,.htm"
-                    onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                    className="text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-100 file:font-semibold hover:file:bg-slate-700"
-                  />
+            {/* Secondary Sync Options (collapsed via native details) */}
+            <div className="space-y-2">
+              <details className="group rounded-lg border border-slate-800 bg-slate-950/60">
+                <summary className="list-none [&::-webkit-details-marker]:hidden flex items-center gap-1.5 px-3 py-2 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer select-none">
+                  <ChevronRight size={13} className="shrink-0 text-sky-400 transition-transform group-open:rotate-90" aria-hidden="true" />
+                  <Clock size={12} className="shrink-0 text-sky-300" aria-hidden="true" />
+                  <span>Auto-sync daily on your Mac (6:30 AM &amp; 11:30 AM)</span>
+                </summary>
+                <div className="px-3 pb-3 pt-1 space-y-2 border-t border-slate-800/70">
+                  <p className="text-[11px] text-slate-400">
+                    Runs automatically from your home IP via launchd. Run once in Terminal:
+                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5">
+                    <code className="text-[11px] text-sky-200 font-mono">bash scripts/install_mac_kenpom_sync.sh</code>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText('bash scripts/install_mac_kenpom_sync.sh');
+                          setUploadState({
+                            uploading: false,
+                            status: 'success',
+                            message: 'Install command copied. Run it once in Terminal inside your Basement Bets folder.',
+                          });
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Copy size={11} aria-hidden="true" />
+                      <span>Copy</span>
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="submit"
-                  disabled={uploadState.uploading || (!pastedText.trim() && !selectedFile)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-xs cursor-pointer"
-                >
-                  <Upload size={13} aria-hidden="true" />
-                  <span>{uploadState.uploading ? 'Importing...' : 'Import KenPom'}</span>
-                </button>
-              </div>
-            </form>
+              </details>
+
+              <details className="group rounded-lg border border-slate-800 bg-slate-950/60">
+                <summary className="list-none [&::-webkit-details-marker]:hidden flex items-center gap-1.5 px-3 py-2 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer select-none">
+                  <ChevronRight size={13} className="shrink-0 text-slate-400 transition-transform group-open:rotate-90" aria-hidden="true" />
+                  <Upload size={12} className="shrink-0 text-slate-400" aria-hidden="true" />
+                  <span>Manual paste / CSV or HTML upload</span>
+                </summary>
+                <form onSubmit={handleKenpomUpload} className="px-3 pb-3 pt-1.5 space-y-2.5 border-t border-slate-800/70">
+                  <textarea
+                    id="kenpom-paste-input"
+                    aria-label="Paste KenPom ratings table"
+                    rows={3}
+                    value={pastedText}
+                    onChange={(e) => setPastedText(e.target.value)}
+                    placeholder={"Rk\tTeam\tConf\tW-L\tNetRtg\tORtg\tDRtg\tAdjT\n1\tDuke\tACC\t3-0\t+31.4\t124.2\t92.8\t68.9"}
+                    className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-[11px] font-mono text-slate-100 placeholder:text-slate-600"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <input
+                      id="kenpom-csv-file"
+                      aria-label="Upload KenPom CSV, TSV, or HTML file"
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".csv,.tsv,.txt,.html,.htm"
+                      onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                      className="text-xs text-slate-300 file:mr-2.5 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:bg-slate-800 file:text-slate-100 file:font-semibold hover:file:bg-slate-700"
+                    />
+                    <button
+                      type="submit"
+                      disabled={uploadState.uploading || (!pastedText.trim() && !selectedFile)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold text-xs cursor-pointer"
+                    >
+                      <Upload size={12} aria-hidden="true" />
+                      <span>{uploadState.uploading ? 'Importing...' : 'Import'}</span>
+                    </button>
+                  </div>
+                </form>
+              </details>
+            </div>
 
             <div aria-live="polite">
               {uploadState.message && (
@@ -453,119 +382,10 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
             </div>
           </section>
 
-          <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-2">
-            <h3 className="font-bold uppercase tracking-wider text-indigo-300">
-              2. How Each Bet Is Picked
-            </h3>
-            <p className="text-slate-300">
-              Our model blends independent college basketball ratings from{' '}
-              <strong>BartTorvik</strong>, <strong>KenPom</strong>, and <strong>Haslametrics</strong> and compares them
-              directly against live sportsbook odds. Instead of just copying Vegas, when multiple rating systems agree
-              that a line is off, Basement Bets gives team ratings up to <strong>40%&ndash;60% weight</strong>.
-            </p>
-            <p className="text-slate-400">
-              We also adjust for <strong>schedule strength</strong>, <strong>luck regression</strong>,{' '}
-              <strong>recent form</strong>, <strong>rest/travel</strong>, and <strong>key player injuries</strong>. A
-              play is only posted when our edge clears <strong>+2.0%</strong> on Spreads (with stricter bars early in the
-              season, on 6&ndash;22 pt spreads, and on road favorites), <strong>+3.5% Under / +4.1%+ Over</strong> on
-              Totals (stricter in early season &amp; single-source spots), and <strong>+5.0% &amp; 52%+ win chance</strong>{' '}
-              on Moneylines, while passing safety checks against sharp line moves against us.
-            </p>
-          </section>
-
+          {/* Section 2: Data Sources */}
           <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-2.5">
-            <h3 className="font-bold uppercase tracking-wider text-sky-300">
-              3. How Confidence Is Scored (0&ndash;100)
-            </h3>
-            <p className="text-slate-300">
-              Confidence does <strong>not</strong> chase big longshot payouts &mdash; it measures how reliably the bet
-              wins after accounting for real-game swings and uncertainty:
-            </p>
-            <div className="space-y-2 text-slate-300">
-              <div className="rounded-lg border border-slate-800 bg-slate-900/75 p-2.5">
-                <span className="font-semibold text-white">Step 1 &mdash; Stress-Tested Win Chance:</span>{' '}
-                We calculate how likely a team is to cover or clear the total based on how far our fair line sits from
-                the sportsbook line. Games with fast pace, heavy roster turnover, 18+ point blowout risk, injuries, or
-                conflicting line moves automatically widen our uncertainty buffer so risky bets get downgraded.
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-2.5">
-                  <div className="font-bold text-emerald-300">HIGH (Score 80&ndash;95)</div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">
-                    <strong>55.0%+</strong> win chance with positive value (well above the 52.4% break-even bar at -110
-                    odds).
-                  </div>
-                </div>
-                <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-2.5">
-                  <div className="font-bold text-amber-300">MEDIUM (Score 55&ndash;78)</div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">
-                    <strong>52.0% to 54.9%</strong> win chance with positive value &mdash; solid playable edge with
-                    closer margins.
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-700 bg-slate-900/80 p-2.5">
-                  <div className="font-bold text-slate-300">LOW (Score 15&ndash;49)</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
-                    Under <strong>52.0%</strong> win chance (or negative value) &mdash; held back from top plays.
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-2.5">
-            <h3 className="font-bold uppercase tracking-wider text-rose-300">
-              4. How Live In-Game Trending Works (Winning vs. Losing)
-            </h3>
-            <p className="text-slate-300">
-              While a game is live, Basement Bets tracks the <strong>game clock</strong>, <strong>% played</strong>,
-              and <strong>live scoring speed (pts/min)</strong> to estimate whether a bet is genuinely on pace to win or
-              lose &mdash; instead of just reading the raw scoreboard:
-            </p>
-            <div className="space-y-2 text-slate-300">
-              <div className="rounded-lg border border-slate-800 bg-slate-900/75 p-2.5">
-                <span className="font-semibold text-white">Pace-Blended Final Projection:</span>{' '}
-                Early in a game (first few minutes), we blend current scoring speed lightly (<strong>15% weight</strong>)
-                with our pre-game projection so an early scoring run does not overreact. As the clock winds down toward
-                the finish, live pace takes over up to <strong>80% weight</strong> to project the final score and margin
-                (across NCAAM halves/OTs, NBA/NFL quarters, and soccer halves).
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-2.5">
-                  <div className="font-bold text-emerald-300">Trending to Win (Green)</div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">
-                    Projected final score beats the bet line by <strong>1.5+ pts (Totals)</strong> or{' '}
-                    <strong>1.25+ pts (Spreads/ML)</strong> &mdash; or an Over already passed the target (99% Already
-                    Cashed).
-                  </div>
-                </div>
-                <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-2.5">
-                  <div className="font-bold text-amber-300">Tight / Toss-Up (Amber)</div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">
-                    Projected finish lands within <strong>1.5 pts (Totals)</strong> or <strong>1.25 pts (Spreads)</strong>{' '}
-                    of the line &mdash; too close to call.
-                  </div>
-                </div>
-                <div className="rounded-lg border border-rose-500/30 bg-rose-950/20 p-2.5">
-                  <div className="font-bold text-rose-300">Trending to Lose (Red)</div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">
-                    Projected finish misses the bet line by <strong>1.5+ pts (Totals)</strong> or{' '}
-                    <strong>1.25+ pts (Spreads)</strong> &mdash; or an Under already went over the limit (1% Over
-                    Limit).
-                  </div>
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                <strong>Live Win %:</strong> Converts the projected cushion into a win chance based on time remaining
-                &mdash; small leads stay near 50%&ndash;65% at halftime and climb toward 90%+ late when the clock runs
-                down. Games without a recommended pick still track live pace vs. the sportsbook spread and total.
-              </p>
-            </div>
-          </section>
-
-          <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3">
             <h3 className="font-bold uppercase tracking-wider text-emerald-300">
-              5. Data Sources Overview
+              Data Sources
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {['torvik', 'kenpom', 'haslametrics', 'odds', 'action_splits'].map((src) => {
@@ -576,7 +396,7 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
                   <div key={src} className="rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2">
                     <div className="font-bold text-[11px] text-slate-300">{FEED_LABELS[src] || src}</div>
                     <div className={`mt-0.5 font-semibold ${ok ? 'text-emerald-300' : 'text-amber-300'}`}>
-                      {ok ? 'Active' : src === 'kenpom' ? 'Needs 2026-27 Update' : 'Needs Refresh'}
+                      {ok ? 'Active' : src === 'kenpom' ? 'Needs Update' : 'Needs Refresh'}
                       {cnt != null ? ` (${cnt} rows)` : ''}
                     </div>
                   </div>
@@ -584,6 +404,42 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded, on
               })}
             </div>
           </section>
+
+          {/* Section 3: Model Guide (collapsed on demand) */}
+          <details className="group rounded-xl border border-slate-800 bg-slate-950/70">
+            <summary className="list-none [&::-webkit-details-marker]:hidden flex items-center gap-2 px-4 py-3 text-xs font-bold uppercase tracking-wider text-indigo-300 hover:text-indigo-200 cursor-pointer select-none">
+              <ChevronRight size={14} className="shrink-0 text-indigo-400 transition-transform group-open:rotate-90" aria-hidden="true" />
+              <span>How picks, confidence &amp; live trending work</span>
+            </summary>
+            <div className="px-4 pb-4 pt-1 space-y-3 border-t border-slate-800/70 text-[11px] text-slate-300">
+              <p>
+                <strong>Pick Blending &amp; Edge Bars:</strong> Blends <strong>BartTorvik</strong>, <strong>KenPom</strong>, and{' '}
+                <strong>Haslametrics</strong> (up to 40%&ndash;60% rating weight when sources agree), adjusted for schedule strength,
+                luck regression, recent form, rest/travel, and injuries. Bets require <strong>+2.0%+</strong> EV on Spreads,{' '}
+                <strong>+3.5% Under / +4.1%+ Over</strong> on Totals, and <strong>+5.0% &amp; 52%+ win chance</strong> on Moneylines.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/20 p-2.5">
+                  <div className="font-bold text-emerald-300">HIGH (80&ndash;95)</div>
+                  <div className="text-slate-300 mt-0.5">55.0%+ stress-tested win chance with positive value.</div>
+                </div>
+                <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-2.5">
+                  <div className="font-bold text-amber-300">MEDIUM (55&ndash;78)</div>
+                  <div className="text-slate-300 mt-0.5">52.0%&ndash;54.9% win chance with positive value.</div>
+                </div>
+                <div className="rounded-lg border border-slate-700 bg-slate-900/80 p-2.5">
+                  <div className="font-bold text-slate-300">LOW (15&ndash;49)</div>
+                  <div className="text-slate-400 mt-0.5">Under 52.0% win chance &mdash; held back from top plays.</div>
+                </div>
+              </div>
+              <p className="text-slate-400">
+                <strong>Live Trending:</strong> Blends pre-game projection with live scoring pace (15% early up to 80% late).{' '}
+                <span className="text-emerald-300 font-semibold">Green</span> = beating line by 1.25+ pts (spreads) / 1.5+ pts (totals);{' '}
+                <span className="text-amber-300 font-semibold">Amber</span> = within margin;{' '}
+                <span className="text-rose-300 font-semibold">Red</span> = missing by 1.25+ / 1.5+ pts.
+              </p>
+            </div>
+          </details>
         </div>
       </div>
     </dialog>
