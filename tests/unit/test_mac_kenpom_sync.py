@@ -407,3 +407,29 @@ def test_ingest_kenpom_bundle_bonus_only_preserves_row_count(monkeypatch):
     assert recorded_health[-1]["status"] == "ok"
     assert recorded_health[-1]["row_count"] is None
     assert "Imported bonus tables (2026-12-06)" in (recorded_health[-1]["notes"] or "")
+
+
+def test_build_kenpom_bundle_extracts_valid_table_even_if_register_link_present():
+    sess = MagicMock()
+
+    def fake_fetch(s, path):
+        if path == "/":
+            return "<table id='ratings-table'><thead><tr><th>Rk</th><th>Team</th></tr></thead><tbody>" + "".join(
+                f"<tr><td>{i}</td><td>T{i}</td></tr>" for i in range(1, 13)
+            ) + "</tbody></table>"
+        if path == "/stats.php":
+            return (
+                "<html><body><nav><a href='register-kenpom.php'>Renew Subscription</a></nav>"
+                "<table><thead><tr><th>Team</th><th>eFG%</th></tr></thead><tbody>"
+                + "".join(f"<tr><td>T{i}</td><td>54.{i}</td></tr>" for i in range(1, 5))
+                + "</tbody></table></body></html>"
+            )
+        return '<html><form id="login"></form><a href="register-kenpom.php">Register</a></html>'
+
+    with patch.object(kp_sync, "fetch_html", side_effect=fake_fetch):
+        bundle = kp_sync.build_kenpom_bundle_from_session(sess, sleep_s=0.0)
+
+    assert len(bundle["ratings"].splitlines()) == 13
+    assert len(bundle["stats"].splitlines()) == 5
+    assert "eFG%" in bundle["stats"]
+    assert bundle["height"] == ""

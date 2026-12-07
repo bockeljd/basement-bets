@@ -695,17 +695,25 @@ export const buildKenpomBookmarklet = (appOrigin) => {
           return delay(waitMs).then(function(){return fetchAttempt(url,maxRows,true,label);});
         }
         if(!resp.ok){return {tsv:'',status:'http_'+resp.status};}
+        var finalUrl=(resp.url||'').toLowerCase();
+        if(finalUrl.indexOf('register-kenpom')!==-1||finalUrl.indexOf('user.php')!==-1){
+          return {tsv:'',status:'login_redirect'};
+        }
         return resp.text().then(function(html){
           if(!html){return {tsv:'',status:'empty_html'};}
           var low=html.toLowerCase();
-          if(low.indexOf('register-kenpom')!==-1||(low.indexOf('id="login"')!==-1&&low.indexOf('logout')===-1)){
-            return {tsv:'',status:'login_required'};
-          }
           var doc=new DOMParser().parseFromString(html,'text/html');
           var tsv=grabTsv(doc,maxRows);
           var nRows=tsv?Math.max(0,tsv.split('\\n').length-1):0;
-          if(!nRows){return {tsv:'',status:'empty_table'};}
-          return {tsv:tsv,status:'ok:'+nRows};
+          var hasRealTable=!!doc.querySelector('#ratings-table')||nRows>=5||(nRows>=1&&/Prediction|Thrill|eFG%|Continuity|HCA|Official|ORtg|AdjEM|NetRtg/i.test(tsv));
+          if(hasRealTable&&nRows>0){
+            return {tsv:tsv,status:'ok:'+nRows};
+          }
+          var hasLoginForm=!!doc.querySelector('form#login, form[action*="login"], input[type="password"]');
+          if(hasLoginForm||low.indexOf('register-kenpom')!==-1||low.indexOf('subscribe to kenpom')!==-1){
+            return {tsv:'',status:'login_required'};
+          }
+          return {tsv:'',status:'empty_table'};
         });
       }).catch(function(){return {tsv:'',status:'fetch_err'};});
     }
@@ -717,7 +725,7 @@ export const buildKenpomBookmarklet = (appOrigin) => {
         return fetchAttempt(urls[idx++],maxRows,false,label).then(function(r){
           if(r.tsv){return r;}
           lastStatus=r.status||lastStatus;
-          if(r.status==='login_required'||r.status==='http_429'){return r;}
+          if(r.status==='login_required'||r.status==='login_redirect'||r.status==='http_429'){return r;}
           return delay(400).then(next);
         });
       }

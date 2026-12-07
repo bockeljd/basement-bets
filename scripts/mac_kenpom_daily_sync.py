@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -106,13 +107,38 @@ def build_kenpom_bundle_from_session(sess: requests.Session, sleep_s: float = 2.
         for path in paths:
             try:
                 html = fetch_html(sess, path)
-                if "register-kenpom" in (html or "").lower() or (
-                    key != "ratings" and 'id="login"' in (html or "") and "logout" not in (html or "").lower()
+                candidate_tsv = _html_table_to_tsv(html, max_rows=max_rows)
+                lines = candidate_tsv.splitlines() if candidate_tsv else []
+                html_low = (html or "").lower()
+                has_metric_hdr = bool(
+                    re.search(
+                        r"Prediction|Thrill|eFG%|Continuity|HCA|Official|ORtg|AdjEM|NetRtg",
+                        candidate_tsv or "",
+                        re.IGNORECASE,
+                    )
+                )
+                is_valid_table = bool(
+                    candidate_tsv
+                    and (
+                        (key == "ratings" and len(lines) >= 10)
+                        or (
+                            key != "ratings"
+                            and (
+                                len(lines) >= 6
+                                or 'id="ratings-table"' in html_low
+                                or "id='ratings-table'" in html_low
+                                or (len(lines) >= 2 and has_metric_hdr)
+                            )
+                        )
+                    )
+                )
+                if is_valid_table:
+                    tsv = candidate_tsv
+                    break
+                if "register-kenpom" in html_low or (
+                    key != "ratings" and 'id="login"' in (html or "") and "logout" not in html_low
                 ):
                     print(f"[mac-kenpom] {key} ({path}) requires active subscriber login; skipping fallbacks")
-                    break
-                tsv = _html_table_to_tsv(html, max_rows=max_rows)
-                if tsv and (key != "ratings" or len(tsv.splitlines()) >= 10):
                     break
             except Exception as exc:
                 msg = str(exc)

@@ -897,6 +897,9 @@ describe('KenPom bookmarklet extraction', () => {
     expect(uri).not.toContain("'/home.php'");
     expect(uri).toContain("'/refs.php'");
     expect(uri).toContain('stats.php');
+    expect(uri).toContain("status:'login_redirect'");
+    expect(uri).toContain('var hasRealTable=');
+    expect(uri.indexOf('grabTsv(doc,maxRows)')).toBeLessThan(uri.indexOf("status:'login_required'"));
     expect(uri).toContain('resp.status===429');
     expect(uri).toContain('_kp_meta:meta');
     expect(uri).toContain('input[type="password"]');

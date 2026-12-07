@@ -518,7 +518,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           text: `Only ${rows} KenPom teams were imported (need 300+ for full D1). Re-drag the updated KenPom bookmarklet or press Cmd+A, Cmd+C on kenpom.com and click Paste KenPom.`,
         });
       } else if (!extras.length && warningsList.length > 0) {
-        const hasLoginIssue = warningsList.some((w) => /login_required/i.test(String(w)));
+        const hasLoginIssue = warningsList.some((w) => /login_(required|redirect)/i.test(String(w)));
         const hasRateLimit = warningsList.some((w) => /429/i.test(String(w)));
         const whyHint = hasLoginIssue
           ? 'KenPom asked for subscriber login on bonus tabs — log in on kenpom.com first.'
