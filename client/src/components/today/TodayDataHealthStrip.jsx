@@ -4,6 +4,7 @@ import { CheckCircle2, AlertTriangle, XCircle, Upload, ClipboardPaste, ChevronDo
 const FEED_DEFS = [
   { key: 'torvik', label: 'BartTorvik' },
   { key: 'haslametrics', label: 'Haslametrics' },
+  { key: 'ncaa_net', label: 'NET' },
   { key: 'kenpom', label: 'KenPom' },
   { key: 'odds', label: 'Odds' },
   { key: 'action_splits', label: 'Splits' },
@@ -13,6 +14,7 @@ const MAX_AGE_HOURS_BY_SOURCE = {
   torvik: 36,
   kenpom: 36,
   haslametrics: 36,
+  ncaa_net: 48,
   odds: 12,
   action_splits: 12,
 };
@@ -30,6 +32,7 @@ const FEED_LABEL_MAP = {
   torvik: 'BartTorvik',
   kenpom: 'KenPom',
   haslametrics: 'Haslametrics',
+  ncaa_net: 'NCAA NET',
   odds: 'Sportsbook Odds',
   action_splits: 'Public Betting Money',
   results: 'Game Results',

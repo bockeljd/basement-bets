@@ -40,6 +40,13 @@ jobs:
         run: |
           python src/scripts/ingest_haslametrics.py
 
+      - name: Ingest NCAA NET Rankings
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python src/scripts/ingest_ncaa_net.py
+
       - name: Ingest KenPom Ratings (email/password login or cookie/API)
         continue-on-error: true
         env:

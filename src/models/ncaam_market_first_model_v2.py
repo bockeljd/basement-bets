@@ -139,6 +139,12 @@ class NCAAMMarketFirstModelV2(BaseModel):
             self.haslametrics_client = HaslametricsClient()
         except Exception:
             self.haslametrics_client = None
+        self.net_client = None
+        try:
+            from src.services.ncaa_net_client import NetRatingsClient
+            self.net_client = NetRatingsClient()
+        except Exception:
+            self.net_client = None
         self.injury_service = None
         try:
             from src.services.injury_service import InjuryService
@@ -1122,6 +1128,23 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 print(f"[MODEL] Haslametrics fetch error: {e}")
                 haslametrics_view = None
 
+        # NCAA NET shadow lookup (UI context + future Phase 4 signal audit; no effect on spread/total math)
+        net_context = None
+        if getattr(self, 'net_client', None) is not None:
+            try:
+                net_month = getattr(self._parse_game_datetime(game_date_obj), 'month', None)
+                net_context = self.net_client.get_matchup_context(
+                    event['home_team'],
+                    event['away_team'],
+                    is_neutral=is_neutral,
+                    asof_date=game_date_str,
+                    home_kp_rank=(kenpom_adj.get('home_rank') if isinstance(kenpom_adj, dict) else None),
+                    away_kp_rank=(kenpom_adj.get('away_rank') if isinstance(kenpom_adj, dict) else None),
+                    game_month=net_month,
+                )
+            except Exception:
+                net_context = None
+
         # KenPom player stats (used for injury point impact + UI/debug context)
         kp_players_home = []
         kp_players_away = []
@@ -2080,6 +2103,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "fair_total": round(float(mu_torvik_total), 1) if mu_torvik_total is not None else None,
                 "projected_score": torvik_view.get("projected_score"),
             },
+            "ncaa_net": net_context,
             "public_splits": action_splits or None,
             "injuries": (injury_context or {}).get("injuries") or [],
             "injuries_impact": {
@@ -2218,6 +2242,21 @@ class NCAAMMarketFirstModelV2(BaseModel):
             'total_disagreement': _safe_float(mc.get('total_disagreement')) if mc else None,
             'books_count': (int(mc.get('books_count')) if mc and mc.get('books_count') is not None else None),
             'as_of': (mc.get('as_of') if mc else None),
+            'net_asof_date': (net_context.get('asof_date') if isinstance(net_context, dict) else None),
+            'net_rank_home': ((net_context.get('home') or {}).get('rank') if isinstance(net_context, dict) else None),
+            'net_rank_away': ((net_context.get('away') or {}).get('rank') if isinstance(net_context, dict) else None),
+            'net_game_quad_home': ((net_context.get('home') or {}).get('game_quad') if isinstance(net_context, dict) else None),
+            'net_game_quad_away': ((net_context.get('away') or {}).get('game_quad') if isinstance(net_context, dict) else None),
+            'net_vs_kp_gap_home': ((net_context.get('home') or {}).get('net_vs_kp_gap') if isinstance(net_context, dict) else None),
+            'net_vs_kp_gap_away': ((net_context.get('away') or {}).get('net_vs_kp_gap') if isinstance(net_context, dict) else None),
+            'net_q1_q2_games_home': ((net_context.get('home') or {}).get('q1_q2_games') if isinstance(net_context, dict) else None),
+            'net_q1_q2_games_away': ((net_context.get('away') or {}).get('q1_q2_games') if isinstance(net_context, dict) else None),
+            'net_bubble_urgency_diff': (
+                int((net_context.get('home') or {}).get('bubble_urgency') or 0)
+                - int((net_context.get('away') or {}).get('bubble_urgency') or 0)
+                if isinstance(net_context, dict) and net_context.get('home') and net_context.get('away')
+                else None
+            ),
         }
 
         # 8. Narrative (UI MATCH)

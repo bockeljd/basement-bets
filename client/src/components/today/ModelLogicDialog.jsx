@@ -7,6 +7,7 @@ const FEED_LABELS = {
   torvik: 'BartTorvik',
   kenpom: 'KenPom',
   haslametrics: 'Haslametrics',
+  ncaa_net: 'NCAA NET',
   odds: 'Sportsbook Odds',
   action_splits: 'Public Betting Splits',
 };
@@ -388,7 +389,7 @@ const ModelLogicDialog = ({ open, onClose, dataHealth = [], onKenpomUploaded }) 
               Data Sources
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {['torvik', 'kenpom', 'haslametrics', 'odds', 'action_splits'].map((src) => {
+              {['torvik', 'kenpom', 'haslametrics', 'ncaa_net', 'odds', 'action_splits'].map((src) => {
                 const row = bySource[src];
                 const ok = String(row?.status || '').toLowerCase() === 'ok';
                 const cnt = row?.last_row_count ?? row?.row_count;

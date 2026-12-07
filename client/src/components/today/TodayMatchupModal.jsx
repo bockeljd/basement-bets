@@ -139,6 +139,10 @@ const TodayMatchupModal = ({
   const torvikStats = analysisResult?.torvik_team_stats || {};
   const homeStats = torvikStats.home || matchupProfile?.home_torvik || {};
   const awayStats = torvikStats.away || matchupProfile?.away_torvik || {};
+  const netSig = sig.ncaa_net || {};
+  const awayNet = netSig.away || matchupProfile?.away_net || null;
+  const homeNet = netSig.home || matchupProfile?.home_net || null;
+  const showNetCard = Boolean(awayNet?.rank || homeNet?.rank);
   const injImpact =
     sig.injuries_impact ||
     dbg.injuries_impact ||
@@ -741,6 +745,72 @@ const TodayMatchupModal = ({
                           <td className="py-1.5 font-sans text-slate-300">Pace (possessions / game)</td>
                           <td className="py-1.5 text-right">{fmtStat(awayStats.adj_tempo ?? torvikStats.game_tempo)}</td>
                           <td className="py-1.5 text-right">{fmtStat(homeStats.adj_tempo ?? torvikStats.game_tempo)}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </section>
+                )}
+
+                {modalTab === 'stats' && showNetCard && (
+                  <section className="rounded-xl border border-slate-800 bg-slate-950/65 p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-orange-300">
+                        NCAA NET &amp; Quadrants
+                      </h3>
+                      <span className="text-[11px] text-slate-400">
+                        Resume &amp; Q1&ndash;Q4 splits{netSig?.asof_date ? ` · ${netSig.asof_date}` : ''}
+                      </span>
+                    </div>
+                    <table className="w-full text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-slate-400">
+                          <th scope="col" className="py-1 text-left font-medium">Metric</th>
+                          <th scope="col" className="py-1 text-right font-medium">{game.away_team}</th>
+                          <th scope="col" className="py-1 text-right font-medium">{game.home_team}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70 font-mono">
+                        <tr>
+                          <td className="py-1.5 font-sans text-slate-300">NET Rank</td>
+                          <td className="py-1.5 text-right">{awayNet?.rank ? `#${awayNet.rank}` : '—'}</td>
+                          <td className="py-1.5 text-right">{homeNet?.rank ? `#${homeNet.rank}` : '—'}</td>
+                        </tr>
+                        {(awayNet?.game_quad || homeNet?.game_quad) && (
+                          <tr>
+                            <td className="py-1.5 font-sans text-slate-300">Today&apos;s Game Quad</td>
+                            <td className="py-1.5 text-right">
+                              {awayNet?.game_quad ? (
+                                <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-400/35 text-orange-200 text-[11px] font-bold">
+                                  {awayNet.game_quad}
+                                </span>
+                              ) : '—'}
+                            </td>
+                            <td className="py-1.5 text-right">
+                              {homeNet?.game_quad ? (
+                                <span className="px-1.5 py-0.5 rounded bg-orange-500/15 border border-orange-400/35 text-orange-200 text-[11px] font-bold">
+                                  {homeNet.game_quad}
+                                </span>
+                              ) : '—'}
+                            </td>
+                          </tr>
+                        )}
+                        <tr>
+                          <td className="py-1.5 font-sans text-slate-300">Quad 1 / Quad 2</td>
+                          <td className="py-1.5 text-right">
+                            {awayNet ? `${awayNet.quad1 || '—'} · ${awayNet.quad2 || '—'}` : '—'}
+                          </td>
+                          <td className="py-1.5 text-right">
+                            {homeNet ? `${homeNet.quad1 || '—'} · ${homeNet.quad2 || '—'}` : '—'}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="py-1.5 font-sans text-slate-300">Home / Road Record</td>
+                          <td className="py-1.5 text-right">
+                            {awayNet ? `${awayNet.home || '—'} · ${awayNet.road || '—'}` : '—'}
+                          </td>
+                          <td className="py-1.5 text-right">
+                            {homeNet ? `${homeNet.home || '—'} · ${homeNet.road || '—'}` : '—'}
+                          </td>
                         </tr>
                       </tbody>
                     </table>

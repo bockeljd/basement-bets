@@ -188,6 +188,38 @@ def main():
         hasla_notes = str(e)[:180]
     upsert('haslametrics', status=hasla_status, row_count=hasla_n, notes=hasla_notes)
 
+    # NCAA NET health
+    net_status = 'stale'
+    net_n = 0
+    net_notes = 'no rows in last 48h'
+    try:
+        with get_admin_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT MAX(asof_date) FROM ncaam_net_rankings_daily")
+                max_net_dt = cur.fetchone()[0]
+                if max_net_dt:
+                    cur.execute(
+                        "SELECT COUNT(*) FROM ncaam_net_rankings_daily WHERE asof_date=%s AND created_at > NOW() - INTERVAL '48 hours'",
+                        (max_net_dt,),
+                    )
+                    net_n = cur.fetchone()[0]
+                    if net_n and net_n >= 300:
+                        net_status = 'ok'
+                        net_notes = f'ncaam_net_rankings_daily asof={max_net_dt} rows={net_n}'
+                    else:
+                        cur.execute(
+                            "SELECT COUNT(*) FROM ncaam_net_rankings_daily WHERE asof_date=%s",
+                            (max_net_dt,),
+                        )
+                        latest_n = cur.fetchone()[0]
+                        if latest_n:
+                            net_n = latest_n
+                            net_notes = f'stale snapshot asof={max_net_dt} rows={latest_n}'
+    except Exception as e:
+        net_status = 'error'
+        net_notes = str(e)[:180]
+    upsert('ncaa_net', status=net_status, row_count=net_n, notes=net_notes)
+
     # Action Network public splits health
     splits_status = 'stale'
     splits_n = 0

@@ -65,6 +65,12 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 src/scripts/ingest_haslametrics.py --if-stale-hours 4 || echo "⚠️ Haslametrics warning (continuing)"
 
+      - name: Ingest NCAA NET (if stale > 6h)
+        if: ${{ !inputs.backfill_pending }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python3 src/scripts/ingest_ncaa_net.py --if-stale-hours 6 || echo "⚠️ NCAA NET warning (continuing)"
+
       - name: Ingest Live Enrichment (Action Splits, ESPN Refs, Injuries)
         if: ${{ !inputs.backfill_pending }}
         env:

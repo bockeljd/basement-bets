@@ -4505,57 +4505,14 @@ async def analyze_ncaam_game(request: Request):
 @app.post("/api/ncaam/net/ingest")
 async def ingest_net_rankings():
     """Fetch and persist NCAA NET rankings snapshot from NCAA.com."""
-    from src.services.ncaa_net_client import NcaamNetClient
-    from src.database import upsert_ncaam_net_rankings_daily
+    from src.scripts.ingest_ncaa_net import ingest_ncaa_net
 
-    client = NcaamNetClient()
-    raw = client.fetch()
-    through, rows = client.parse(raw.get('html') or '')
-
-    # Normalize asof_date string for storage
-    asof = None
-    if through:
-        # e.g. "Through Games Feb. 13 2026" -> "2026-02-13"
-        import re
-        from datetime import datetime
-        m = re.search(r"Through Games\s+([A-Za-z]{3,}\.?)\s+(\d{1,2})\s+(\d{4})", through)
-        if m:
-            try:
-                dt = datetime.strptime(f"{m.group(1).replace('.', '')} {m.group(2)} {m.group(3)}", "%b %d %Y")
-                asof = dt.strftime('%Y-%m-%d')
-            except Exception:
-                asof = None
-
-    if not asof:
-        from datetime import datetime
-        asof = datetime.utcnow().strftime('%Y-%m-%d')
-
-    payload = []
-    for r in rows:
-        payload.append({
-            'asof_date': asof,
-            'rank': r.rank,
-            'school': r.school,
-            'record': r.record,
-            'conf': r.conf,
-            'road': r.road,
-            'neutral': r.neutral,
-            'home': r.home,
-            'prev': r.prev,
-            'quad1': r.quad1,
-            'quad2': r.quad2,
-            'quad3': r.quad3,
-            'quad4': r.quad4,
-            'raw': r.raw,
-        })
-
-    upsert_ncaam_net_rankings_daily(payload)
-
+    res = ingest_ncaa_net()
     return {
-        'status': 'success',
-        'asof_date': asof,
-        'through_games': through,
-        'rows': len(payload),
+        'status': 'success' if res.get('status') in ('ok', 'skipped') else res.get('status', 'ok'),
+        'asof_date': res.get('asof_date'),
+        'through_games': res.get('through_games'),
+        'rows': int(res.get('rows') or 0),
     }
 
 
@@ -4714,23 +4671,22 @@ def _build_matchup_profiles_payload(date: str) -> dict:
             except Exception:
                 pass
 
+            from src.services.ncaa_net_client import NetRatingsClient, compute_game_quadrant
+            net_client = NetRatingsClient()
+
             missing_rec_teams = [
                 t for t in teams
                 if not _valid_rec((kenpom_map.get(t) or {}).get('record'), (torvik_map.get(t) or {}).get('record'))
             ]
             if missing_rec_teams:
-                try:
-                    nrows = _exec(conn, """
-                        SELECT team_name, record
-                        FROM ncaam_net_rankings
-                        WHERE team_name = ANY(%s)
-                    """, (missing_rec_teams,)).fetchall()
-                    for r in nrows:
-                        rec_val = _valid_rec(r['record'])
-                        if rec_val:
-                            net_record_map[r['team_name']] = rec_val
-                except Exception:
-                    pass
+                for t in missing_rec_teams:
+                    nr = net_client.get_team_net(t, conn=conn)
+                    rec_val = _valid_rec((nr or {}).get('record'))
+                    if rec_val:
+                        net_record_map[t] = rec_val
+        else:
+            net_client = None
+            compute_game_quadrant = None
 
         matchups = []
         for ev in mapped_events:
@@ -4755,8 +4711,17 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                     ak[k] = str(ak[k])
             home_torvik = dict(torvik_map.get(h_map) or {})
             away_torvik = dict(torvik_map.get(a_map) or {})
-            home_rec = _valid_rec(hk.get('record'), home_torvik.get('record'), net_record_map.get(h_map))
-            away_rec = _valid_rec(ak.get('record'), away_torvik.get('record'), net_record_map.get(a_map))
+            home_net = (net_client.get_team_net(home, conn=conn) or net_client.get_team_net(h_map, conn=conn)) if net_client else None
+            away_net = (net_client.get_team_net(away, conn=conn) or net_client.get_team_net(a_map, conn=conn)) if net_client else None
+            if home_net and away_net and compute_game_quadrant:
+                home_net = {**home_net, 'game_quad': compute_game_quadrant(away_net.get('rank'), 'home')}
+                away_net = {**away_net, 'game_quad': compute_game_quadrant(home_net.get('rank'), 'away')}
+            elif home_net and away_net is None:
+                home_net = dict(home_net)
+            elif away_net and home_net is None:
+                away_net = dict(away_net)
+            home_rec = _valid_rec(hk.get('record'), home_torvik.get('record'), net_record_map.get(h_map), (home_net or {}).get('record'))
+            away_rec = _valid_rec(ak.get('record'), away_torvik.get('record'), net_record_map.get(a_map), (away_net or {}).get('record'))
             matchups.append({
                 'event_id': ev['id'],
                 'home_team': home,
@@ -4769,6 +4734,8 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                 'away_kenpom': ak,
                 'home_torvik': home_torvik,
                 'away_torvik': away_torvik,
+                'home_net': home_net,
+                'away_net': away_net,
             })
 
     return {'date': date, 'matchups': matchups}
