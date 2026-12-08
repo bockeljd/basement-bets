@@ -1150,26 +1150,31 @@ def compute_ncaam_parlays_today(
     try:
         leg_eids = list({str(leg.get("event_id")) for leg in norm_legs if leg.get("event_id")})
         if leg_eids:
-            freshness_sql = "AND captured_at BETWEEN NOW() - interval '90 minutes' AND NOW()" if is_today_et else ""
+            freshness_sql = (
+                "AND o.captured_at BETWEEN NOW() - interval '90 minutes' AND NOW()"
+                if is_today_et
+                else "AND o.captured_at < e.start_time"
+            )
             with get_db_connection() as conn:
                 dk_fd_rows = _exec(
                     conn,
                     f"""
-                    SELECT DISTINCT ON (event_id, market_type, side,
-                      CASE WHEN LOWER(book) LIKE '%%draftkings%%' THEN 'DraftKings' ELSE 'FanDuel' END)
-                      event_id,
-                      market_type,
-                      side,
-                      CASE WHEN LOWER(book) LIKE '%%draftkings%%' THEN 'DraftKings' ELSE 'FanDuel' END AS canon_book,
-                      line_value, captured_at,
-                      price
-                    FROM odds_snapshots
-                    WHERE event_id = ANY(%s)
+                    SELECT DISTINCT ON (o.event_id, o.market_type, o.side,
+                      CASE WHEN LOWER(o.book) LIKE '%%draftkings%%' THEN 'DraftKings' ELSE 'FanDuel' END)
+                      o.event_id,
+                      o.market_type,
+                      o.side,
+                      CASE WHEN LOWER(o.book) LIKE '%%draftkings%%' THEN 'DraftKings' ELSE 'FanDuel' END AS canon_book,
+                      o.line_value, o.captured_at,
+                      o.price
+                    FROM odds_snapshots o
+                    JOIN events e ON e.id = o.event_id
+                    WHERE o.event_id = ANY(%s)
                       {freshness_sql}
-                      AND LOWER(book) IN ('draftkings','fanduel')
-                    ORDER BY event_id, market_type, side,
-                      CASE WHEN LOWER(book) LIKE '%%draftkings%%' THEN 'DraftKings' ELSE 'FanDuel' END,
-                      captured_at DESC, id DESC
+                      AND LOWER(o.book) IN ('draftkings','fanduel')
+                    ORDER BY o.event_id, o.market_type, o.side,
+                      CASE WHEN LOWER(o.book) LIKE '%%draftkings%%' THEN 'DraftKings' ELSE 'FanDuel' END,
+                      o.captured_at DESC, o.id DESC
                     """,
                     (leg_eids,),
                 ).fetchall()

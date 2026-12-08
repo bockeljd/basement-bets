@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import api from '../api/axios';
 import { loadCache } from '../utils/httpCache';
-import { Zap, Target, Home, TrendingUp, Percent, RefreshCw, PlusCircle, Lock, Clock, Eye } from 'lucide-react';
+import { Zap, Target, Home, TrendingUp, Percent, RefreshCw, PlusCircle, Lock, Clock, Eye, ChevronDown } from 'lucide-react';
+import { toEtDay } from '../utils/modelPerformance';
 import {
   formatTeamWithRecord,
   resolveMatchupRecords,
@@ -75,20 +76,25 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
 
   return (
     <div className={`relative overflow-hidden p-4 rounded-xl shadow-lg flex flex-col gap-3 transition-colors ${surface.cardCls}`}>
-      {c?.is_tracked_daily && !c?.is_official_daily && (
+      {c?.is_tracked_daily && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           {c.is_locked ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
               <Lock size={10} aria-hidden="true" />
               <span>
-                LOCKED{c.locked_at ? ` · ${fmtTime(c.locked_at)} ET` : ''} · Tracked Pick
+                LOCKED{c.locked_at ? ` · ${fmtTime(c.locked_at)} ET` : ''}
+                {c.lock_reason === 'bet_now'
+                  ? ' · Bet Now'
+                  : c.lock_reason === 'pre_tip_cutoff'
+                    ? ' · 30m cutoff'
+                    : ' · Tracked Pick'}
               </span>
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10px] font-bold">
               <Clock size={10} aria-hidden="true" />
               <span>
-                Tracked Pick · Locks {c.locks_at ? `at ${fmtTime(c.locks_at)} ET` : '30m before tip'}
+                Locks on Bet Now or {c.locks_at ? `${fmtTime(c.locks_at)} ET` : '30m before tip'}
               </span>
             </span>
           )}
@@ -364,18 +370,58 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
   }, [date]);
 
   const officialParlay = allData?.official_daily_parlay || null;
-  const highConf = (allData?.high_confidence || []).slice(0, 5);
-  const valuePick = (allData?.payout_band || []).slice(0, 5);
-  const threeLeg = (allData?.three_leg_high_payout || []).slice(0, 3);
-  const homeFav = (homeFavData?.high_confidence || []).slice(0, 5);
-  const legsConsidered = Number(allData?.legs_considered ?? 0);
-  const hasAnyCombos =
-    Boolean(officialParlay) ||
-    highConf.length > 0 ||
-    valuePick.length > 0 ||
-    threeLeg.length > 0 ||
-    homeFav.length > 0;
+  const officialValue = allData?.official_value_parlay || null;
+  const officialThreeLeg = allData?.official_three_leg_parlay || null;
   const displayDate = allData?.date_et || date || '';
+  const todayEt = toEtDay(new Date()) || new Date().toISOString().slice(0, 10);
+  const isPastDate = Boolean(displayDate && displayDate < todayEt);
+
+  const rawTrackedSlots = [
+    {
+      key: 'ML2',
+      title: 'Official 2-Leg',
+      subtitle: 'Highest Win Chance',
+      color: 'amber',
+      icon: Zap,
+      combo: officialParlay,
+    },
+    {
+      key: 'VALUE2',
+      title: 'Best Payout Value 2-Leg',
+      subtitle: 'Highest EV Plus-Money',
+      color: 'purple',
+      icon: Target,
+      combo: officialValue,
+    },
+    {
+      key: 'ML3',
+      title: '3-Leg High-Payout',
+      subtitle: '+300 to +1000 Upside',
+      color: 'purple',
+      icon: TrendingUp,
+      combo: officialThreeLeg,
+    },
+  ];
+  const trackedSlots = rawTrackedSlots.filter(
+    (s) => Boolean(s.combo) && (!isPastDate || Boolean(s.combo?.is_locked))
+  );
+
+  const pairKeyOf = (c) =>
+    (c?.legs || [])
+      .map((l) => String(l?.event_id || ''))
+      .filter(Boolean)
+      .sort()
+      .join('|');
+  const trackedPairKeys = new Set(trackedSlots.map((s) => pairKeyOf(s.combo)).filter(Boolean));
+  const isAltCombo = (c) => Boolean(c) && !c.is_tracked_daily && !trackedPairKeys.has(pairKeyOf(c));
+
+  const highConf = (allData?.high_confidence || []).filter(isAltCombo).slice(0, 5);
+  const valuePick = (allData?.payout_band || []).filter(isAltCombo).slice(0, 5);
+  const threeLeg = (allData?.three_leg_high_payout || []).filter(isAltCombo).slice(0, 3);
+  const homeFav = (homeFavData?.high_confidence || []).filter(isAltCombo).slice(0, 5);
+  const altCount = highConf.length + valuePick.length + threeLeg.length + homeFav.length;
+  const legsConsidered = Number(allData?.legs_considered ?? 0);
+  const hasAnyCombos = trackedSlots.length > 0 || altCount > 0;
 
   return (
     <div className="mb-6 space-y-5">
@@ -455,116 +501,127 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
         </div>
       ) : (
         <div className="space-y-5">
-          {officialParlay && (() => {
-            const officialSurface = getOutcomeOutlineClasses(officialParlay.outcome, 'bet');
-            const officialSectionCls =
-              officialSurface.outcome === 'LOST'
-                ? 'border-rose-500/45 bg-rose-950/15'
-                : officialSurface.outcome === 'PUSH'
-                  ? 'border-slate-500/45 bg-slate-900/35'
-                  : 'border-emerald-500/35 bg-emerald-950/15';
-            return (
-              <section className={`rounded-2xl border p-4 space-y-3 ${officialSectionCls}`}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`text-xs font-black uppercase tracking-wider ${
-                        officialSurface.outcome === 'LOST'
-                          ? 'text-rose-300'
-                          : officialSurface.outcome === 'PUSH'
-                            ? 'text-slate-300'
-                            : 'text-emerald-300'
-                      }`}
-                    >
-                      Official Daily Parlay
-                    </span>
-                    {officialParlay.is_locked ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
-                        <Lock size={10} aria-hidden="true" />
-                        <span>
-                          LOCKED{officialParlay.locked_at ? ` · ${fmtTime(officialParlay.locked_at)} ET` : ''}
-                          {officialParlay.lock_reason === 'bet_now'
-                            ? ' · Bet Now'
-                            : officialParlay.lock_reason === 'pre_tip_cutoff'
-                              ? ' · 30m cutoff'
-                              : ''}
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10px] font-bold">
-                        <Clock size={10} aria-hidden="true" />
-                        <span>
-                          Locks on Bet Now or 30m before tip{officialParlay.locks_at ? ` (${fmtTime(officialParlay.locks_at)} ET)` : ''}
-                        </span>
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[11px] text-slate-400">
-                    Pinned daily pick graded in Model Performance · Combined odds calculated from leg prices
-                  </span>
-                </div>
-                <ComboCard c={officialParlay} color="amber" bankroll={bankroll} matchupProfiles={matchupProfiles} onAddBet={onAddBet} />
-              </section>
-            );
-          })()}
-
-          <div className="space-y-3">
-            <p className="text-[11px] text-slate-400">
-              The top pick in each tracked tier (Official 2-Leg, Best Payout Value 2-Leg, and 3-Leg High-Payout) locks 30 min before tip and is graded in Model Performance.
-            </p>
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            <ParlayColumn
-              title="Highest Win Chance"
-              icon={Zap}
-              color="amber"
-              combos={highConf}
-              loading={loading}
-              bankroll={bankroll}
-              matchupProfiles={matchupProfiles}
-              onAddBet={onAddBet}
-            />
-            <ParlayColumn
-              title="Best Payout Value"
-              icon={Target}
-              color="purple"
-              combos={valuePick}
-              loading={loading}
-              bankroll={bankroll}
-              matchupProfiles={matchupProfiles}
-              onAddBet={onAddBet}
-            />
-            <ParlayColumn
-              title="Home Favorites (~7pt ML)"
-              icon={Home}
-              color="orange"
-              combos={homeFav}
-              loading={loading}
-              bankroll={bankroll}
-              matchupProfiles={matchupProfiles}
-              onAddBet={onAddBet}
-            />
-            </div>
-          </div>
-
-          {threeLeg.length > 0 && (
-            <section className="rounded-2xl border border-purple-500/30 bg-purple-950/10 p-4 space-y-3">
+          {trackedSlots.length > 0 ? (
+            <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <TrendingUp size={14} className="text-purple-300" aria-hidden="true" />
-                  <span className="text-xs font-black uppercase tracking-wider text-purple-300">
-                    3-Leg High-Payout Parlays (+300 to +1000)
+                  <Lock size={13} className="text-emerald-400" aria-hidden="true" />
+                  <span className="text-xs font-black uppercase tracking-wider text-emerald-300">
+                    Tracked Daily Parlays ({trackedSlots.length})
                   </span>
                 </div>
                 <span className="text-[11px] text-slate-400">
-                  Higher-upside 3-leg mixes from separate games · Sized smaller (0.25u–0.5u)
+                  Locked 30 min before tip and graded 1:1 in Model Performance
                 </span>
               </div>
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                {threeLeg.map((c, i) => (
-                  <ComboCard key={`3leg-${i}`} c={c} color="purple" bankroll={bankroll} matchupProfiles={matchupProfiles} onAddBet={onAddBet} />
-                ))}
+              <div className={`grid grid-cols-1 gap-5 ${trackedSlots.length >= 3 ? 'lg:grid-cols-3' : trackedSlots.length === 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-1 max-w-2xl'}`}>
+                {trackedSlots.map((slot) => {
+                  const SlotIcon = slot.icon;
+                  const ac = ACCENT[slot.color] || ACCENT.amber;
+                  return (
+                    <div key={slot.key} className="flex flex-col gap-2.5">
+                      <div className={`flex items-center justify-between gap-2 px-1 pb-1.5 border-b ${ac.head}`}>
+                        <div className="flex items-center gap-1.5">
+                          <SlotIcon size={13} className={ac.text} aria-hidden="true" />
+                          <span className={`text-xs font-black uppercase tracking-wider ${ac.text}`}>
+                            {slot.title}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 font-medium">{slot.subtitle}</span>
+                      </div>
+                      <ComboCard
+                        c={slot.combo}
+                        color={slot.color}
+                        bankroll={bankroll}
+                        matchupProfiles={matchupProfiles}
+                        onAddBet={onAddBet}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </section>
+          ) : (
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-1.5">
+              <h4 className="text-sm font-bold text-white">
+                {isPastDate
+                  ? `No Tracked Parlays Locked for ${displayDate}`
+                  : `No Tracked Parlays Qualified Yet for ${displayDate || 'Today'}`}
+              </h4>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                {isPastDate
+                  ? 'None of the candidate combos on this date met the strict pre-tip lock requirements, matching Model Performance (0 graded parlays).'
+                  : 'Tracked daily parlays require >=2 non-fallback Best Bet or Value Underdog legs on DraftKings/FanDuel locking 30m before tip.'}
+              </p>
+            </div>
+          )}
+
+          {altCount > 0 && (
+            <details className="group rounded-2xl border border-slate-800/90 bg-slate-950/50">
+              <summary className="flex items-center justify-between gap-3 px-4 py-3 cursor-pointer list-none select-none text-xs font-semibold text-slate-300 hover:text-white">
+                <span>
+                  More Parlay Ideas ({altCount} unlocked alternate{altCount === 1 ? '' : 's'} — not graded in Model Performance)
+                </span>
+                <ChevronDown size={15} className="text-slate-400 transition-transform group-open:rotate-180 shrink-0" aria-hidden="true" />
+              </summary>
+              <div className="px-4 pb-4 pt-2 border-t border-slate-800/80 space-y-4">
+                <p className="text-[11px] text-slate-400">
+                  Exploration ideas only (includes Close-Call leans and extra combinations). Not locked before tip and excluded from Model Performance.
+                </p>
+                {(highConf.length > 0 || valuePick.length > 0 || homeFav.length > 0) && (
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                    <ParlayColumn
+                      title="Highest Win Chance"
+                      icon={Zap}
+                      color="amber"
+                      combos={highConf}
+                      loading={loading}
+                      bankroll={bankroll}
+                      matchupProfiles={matchupProfiles}
+                      onAddBet={onAddBet}
+                    />
+                    <ParlayColumn
+                      title="Best Payout Value"
+                      icon={Target}
+                      color="purple"
+                      combos={valuePick}
+                      loading={loading}
+                      bankroll={bankroll}
+                      matchupProfiles={matchupProfiles}
+                      onAddBet={onAddBet}
+                    />
+                    <ParlayColumn
+                      title="Home Favorites (~7pt ML)"
+                      icon={Home}
+                      color="orange"
+                      combos={homeFav}
+                      loading={loading}
+                      bankroll={bankroll}
+                      matchupProfiles={matchupProfiles}
+                      onAddBet={onAddBet}
+                    />
+                  </div>
+                )}
+                {threeLeg.length > 0 && (
+                  <section className="rounded-xl border border-purple-500/25 bg-purple-950/10 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <TrendingUp size={13} className="text-purple-300" aria-hidden="true" />
+                        <span className="text-xs font-black uppercase tracking-wider text-purple-300">
+                          Alternate 3-Leg High-Payouts (+300 to +1000)
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-400">Unlocked alternates · Sized smaller (0.25u–0.5u)</span>
+                    </div>
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                      {threeLeg.map((c, i) => (
+                        <ComboCard key={`3leg-${i}`} c={c} color="purple" bankroll={bankroll} matchupProfiles={matchupProfiles} onAddBet={onAddBet} />
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            </details>
           )}
         </div>
       )}

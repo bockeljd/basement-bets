@@ -1539,3 +1539,35 @@ def test_parlay_performance_report_includes_and_grades_value2_and_ml3(monkeypatc
     assert by_id["p_val2"]["kind"] == "VALUE2"
     assert by_id["p_val2"]["outcome"] == "WON"
 
+
+def test_historical_parlay_alternate_odds_enforce_pre_tip_cutoff(monkeypatch):
+    import src.database as db
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
+
+    past_day = "2026-11-20"
+    tip = datetime(2026, 11, 21, 0, 0, tzinfo=timezone.utc)
+    seen_odds_sql = []
+
+    ml_rows = [
+        {"event_id": "evt_p1", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "Duke", "selection": "Duke ML", "outcome": "WON", "bet_line": None, "price": -145, "win_prob": 0.66, "ev_per_unit": 0.10, "away_team": "Wake", "home_team": "Duke", "start_time": tip.isoformat()},
+        {"event_id": "evt_p2", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "UConn", "selection": "UConn ML", "outcome": "WON", "bet_line": None, "price": -145, "win_prob": 0.65, "ev_per_unit": 0.10, "away_team": "Xavier", "home_team": "UConn", "start_time": tip.isoformat()},
+    ]
+
+    def fake_exec(_conn, sql, params=None):
+        s = " ".join(sql.split()).lower()
+        if "with latest_preds as" in s:
+            return _FakeCursor(ml_rows)
+        if "from odds_snapshots" in s and "canon_book" in s:
+            seen_odds_sql.append(s)
+            return _FakeCursor([])
+        return _FakeCursor([])
+
+    monkeypatch.setattr(db, "get_db_connection", lambda: _FakeConn())
+    monkeypatch.setattr(db, "_exec", fake_exec)
+
+    compute_ncaam_parlays_today(date=past_day, persist=False)
+    assert len(seen_odds_sql) == 1
+    assert "join events e on e.id = o.event_id" in seen_odds_sql[0]
+    assert "o.captured_at < e.start_time" in seen_odds_sql[0]
+
+
