@@ -13,6 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import api from '../api/axios';
+import { loadCache } from '../utils/httpCache';
 import {
   computeClvStats,
   computeRecordStats,
@@ -111,14 +112,18 @@ function BetTypeTooltip({ active, payload }) {
 export default function Picks({ onAddBet }) {
   const season = getCurrentNcaamSeasonShort();
   const historyParams = { sport: 'NCAAM', season, limit: 20000, lookback_days: 400 };
-  const [history, setHistory] = useState([]);
+  const initialCachedHistory = loadCache('/api/research/history', historyParams)?.payload;
+  const initialHistory = Array.isArray(initialCachedHistory) ? initialCachedHistory : [];
+  const initialCachedParlays = loadCache('/api/ncaam/parlays/performance-report', { days: 400, season })?.payload;
+  const initialParlays = Array.isArray(initialCachedParlays?.items) ? initialCachedParlays : null;
+  const [history, setHistory] = useState(initialHistory);
   const [version, setVersion] = useState(null);
   const [updated, setUpdated] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialHistory.length === 0);
   const [err, setErr] = useState(null);
   const [isGrading, setIsGrading] = useState(false);
   const [gradeMessage, setGradeMessage] = useState(null);
-  const [rawParlays, setRawParlays] = useState(null);
+  const [rawParlays, setRawParlays] = useState(initialParlays);
   const [parlayError, setParlayError] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
   const [historyTab, setHistoryTab] = useState('all'); // all | main | risk | parlays
@@ -127,7 +132,7 @@ export default function Picks({ onAddBet }) {
 
   const load = async ({ checkPending = true } = {}) => {
     const request = ++historyRequest.current;
-    setLoading(true);
+    if (history.length === 0) setLoading(true);
     setErr(null);
 
     try {

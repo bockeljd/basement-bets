@@ -438,3 +438,49 @@ def test_kenpom_client_caches_asof_player_agg_and_team_players(monkeypatch):
     assert sum("SELECT player_name" in q and "FROM bt_player_stats_daily" in q for q in queries) == 1
     assert sum("SELECT MAX(asof_date)" in q and "bt_player_stats_daily" in q for q in queries) == 1
 
+
+def test_financials_and_history_server_caches_and_invalidation(monkeypatch):
+    from src import api as api_mod
+    from src import database as db_mod
+
+    monkeypatch.setenv("REQUIRE_DATABASE", "1")
+    api_mod._FINANCIALS_CACHE.clear()
+    api_mod._PERF_RESPONSE_CACHE.clear()
+    client = TestClient(api_mod.app)
+
+    fake_engine = MagicMock()
+    fake_engine.get_financial_summary.return_value = {"total_in_play": 50.0, "realized_profit": 12.5}
+    api_mod.app.dependency_overrides[api_mod.get_current_user] = lambda: {"sub": "u1"}
+    try:
+        with patch("src.api.get_analytics_engine", return_value=fake_engine) as mock_eng:
+            r1 = client.get("/api/financials", headers={"X-BASEMENT-KEY": os.environ.get("BASEMENT_PASSWORD", "Xavier")})
+            r2 = client.get("/api/financials", headers={"X-BASEMENT-KEY": os.environ.get("BASEMENT_PASSWORD", "Xavier")})
+            assert r1.status_code == 200 and r2.status_code == 200
+            assert r1.headers.get("cache-control") == "private, max-age=30, stale-while-revalidate=120"
+            assert mock_eng.call_count == 1
+            assert fake_engine.get_financial_summary.call_count == 1
+
+            api_mod.invalidate_analytics_cache("u1")
+            r3 = client.get("/api/financials", headers={"X-BASEMENT-KEY": os.environ.get("BASEMENT_PASSWORD", "Xavier")})
+            assert r3.status_code == 200
+            assert fake_engine.get_financial_summary.call_count == 2
+
+        hist_row = {"id": "p1", "sport": "NCAAM", "day_et": "2026-12-07", "selection": "Duke -4.5"}
+        with patch.object(
+            db_mod, "fetch_recommended_history_canonical", return_value=[hist_row]
+        ) as mock_hist, patch.object(db_mod, "fetch_model_history", return_value=[]):
+            h1 = client.get(
+                "/api/research/history?sport=NCAAM&season=2026-27&limit=20000&lookback_days=400",
+                headers={"X-BASEMENT-KEY": os.environ.get("BASEMENT_PASSWORD", "Xavier")},
+            )
+            h2 = client.get(
+                "/api/research/history?sport=NCAAM&season=2026-27&limit=20000&lookback_days=400",
+                headers={"X-BASEMENT-KEY": os.environ.get("BASEMENT_PASSWORD", "Xavier")},
+            )
+            assert h1.status_code == 200 and h2.status_code == 200
+            assert h1.headers.get("cache-control") == "no-store, max-age=0"
+            assert mock_hist.call_count == 1
+    finally:
+        api_mod.app.dependency_overrides.clear()
+
+

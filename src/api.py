@@ -389,6 +389,9 @@ RESEARCH_TTL = timedelta(minutes=5)
 # --- Top Picks Cache (avoid N client-side analyze calls) ---
 _top_picks_cache = {}
 TOP_PICKS_TTL = timedelta(seconds=90)
+_FINANCIALS_CACHE: Dict[str, Tuple[float, Any]] = {}
+_PERF_RESPONSE_CACHE: Dict[str, Tuple[float, Any]] = {}
+
 
 def invalidate_analytics_cache(user_id=None):
     """Invalidate cached AnalyticsEngine so edits to bets immediately reflect in UI."""
@@ -397,6 +400,10 @@ def invalidate_analytics_cache(user_id=None):
             _analytics_engines.pop(user_id, None)
         if user_id in _analytics_refresh_times:
             _analytics_refresh_times.pop(user_id, None)
+        if user_id is None:
+            _FINANCIALS_CACHE.clear()
+        else:
+            _FINANCIALS_CACHE.pop(str(user_id), None)
     except Exception:
         pass
 
@@ -580,10 +587,20 @@ async def get_period_stats(days: Optional[int] = None, year: Optional[int] = Non
     return engine.get_period_stats(days=days, year=year, user_id=user_id)
 
 @app.get("/api/financials")
-async def get_financials(user: dict = Depends(get_current_user)):
+def get_financials(response: Response, user: dict = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "private, max-age=30, stale-while-revalidate=120"
     user_id = user.get("sub")
+    use_cache = os.getenv("REQUIRE_DATABASE") != "0"
+    cache_key = str(user_id or "default")
+    if use_cache:
+        hit = _FINANCIALS_CACHE.get(cache_key)
+        if hit and (time.time() - float(hit[0])) < 30.0:
+            return hit[1]
     engine = get_analytics_engine(user_id=user_id)
-    return engine.get_financial_summary(user_id=user_id)
+    summary = engine.get_financial_summary(user_id=user_id)
+    if use_cache:
+        _FINANCIALS_CACHE[cache_key] = (time.time(), summary)
+    return summary
 
 @app.get("/api/financials/reconciliation")
 async def get_reconciliation(user: dict = Depends(get_current_user)):
@@ -2001,11 +2018,13 @@ async def grade_research_history(
 
     from src.services.grading_service import GradingService
     service = GradingService()
-    return service.grade_predictions(
+    res = service.grade_predictions(
         backfill_days=backfill_days,
         backfill_pending=backfill_pending,
         max_grade_rows=max_grade_rows,
     )
+    _PERF_RESPONSE_CACHE.clear()
+    return res
 
 
 @app.get("/api/research/history")
@@ -2055,6 +2074,13 @@ async def get_history(
     if season is not None and str(season).strip() and str(season).strip().upper() != "ALL":
         season_filter = str(season).strip()
 
+    use_cache = os.getenv("REQUIRE_DATABASE") != "0"
+    cache_key = f"history:{user_id or ''}:{sport_filter or ''}:{season_filter or ''}:{limit}:{lookback_days}"
+    if use_cache:
+        hit = _PERF_RESPONSE_CACHE.get(cache_key)
+        if hit and (time.time() - float(hit[0])) < 30.0:
+            return hit[1]
+
     canonical_rows = fetch_recommended_history_canonical(limit=limit, league=sport_filter, lookback_days=lookback_days, user_id=user_id)
     user_rows = fetch_model_history(user_id=user_id, league=sport_filter, recommended_only=True, limit=limit, lookback_days=lookback_days)
     for r in user_rows:
@@ -2094,7 +2120,10 @@ async def get_history(
         return (day, ts)
 
     rows.sort(key=sort_key, reverse=True)
-    return rows[:limit]
+    out = rows[:limit]
+    if use_cache:
+        _PERF_RESPONSE_CACHE[cache_key] = (time.time(), out)
+    return out
 
 
 @app.get("/api/schedule")
@@ -6349,6 +6378,13 @@ async def ncaam_parlay_performance_report(
         else None
     )
 
+    use_cache = os.getenv("REQUIRE_DATABASE") != "0"
+    cache_key = f"parlay_perf:{days}:{season_filter or ''}"
+    if use_cache:
+        hit = _PERF_RESPONSE_CACHE.get(cache_key)
+        if hit and (time.time() - float(hit[0])) < 30.0:
+            return hit[1]
+
     rows = []
     with get_db_connection() as conn:
         try:
@@ -6633,7 +6669,7 @@ async def ncaam_parlay_performance_report(
     profit_units = round(sum(roi_vals), 2)
     roi_pct = round((sum(roi_vals) / settled) * 100.0, 2) if settled > 0 else 0.0
 
-    return {
+    payload = {
         "generated_at": datetime.utcnow().isoformat() + "Z",
         "league": "NCAAM",
         "kind": "ALL",
@@ -6654,6 +6690,9 @@ async def ncaam_parlay_performance_report(
         "items": items,
         "audit_items": audit_items[:100],
     }
+    if use_cache:
+        _PERF_RESPONSE_CACHE[cache_key] = (time.time(), payload)
+    return payload
 
 
 @app.get("/api/ncaam/model-performance/series")

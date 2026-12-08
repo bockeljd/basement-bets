@@ -10,6 +10,7 @@ const PasteSlipContainer = lazyWithRetry(() => import('./components/PasteSlipCon
 const ManualAddBetModal = lazyWithRetry(() => import('./components/ManualAddBetModal'));
 const PerformanceView = lazyWithRetry(() => import('./components/ActualsPerformanceView'));
 import { decodeSportsbookHashImport } from './utils/sportsbookBookmarklets';
+import { getCurrentNcaamSeasonShort } from './utils/ncaamSeason';
 
 const Picks = lazyWithRetry(() => import('./pages/Picks'));
 const Bankroll = lazyWithRetry(() => import('./pages/Bankroll'));
@@ -20,9 +21,16 @@ const SportsbookSyncHub = lazyWithRetry(() => import('./components/SportsbookSyn
 
 const prefetchModelTab = () => {
     import('./pages/Picks').catch(() => {});
-    const cached = loadCache('/api/research/history', { limit: 20000, lookback_days: 400 });
+    const season = getCurrentNcaamSeasonShort();
+    const historyParams = { sport: 'NCAAM', season, limit: 20000, lookback_days: 400 };
+    const cached = loadCache('/api/research/history', historyParams);
     if (!isCacheFresh(cached, 60000)) {
-        api.get('/api/research/history', { params: { limit: 20000, lookback_days: 400 } }).catch(() => {});
+        api.get('/api/research/history', { params: historyParams, timeout: 15000 }).catch(() => {});
+    }
+    const parlayParams = { days: 400, season };
+    const cachedParlays = loadCache('/api/ncaam/parlays/performance-report', parlayParams);
+    if (!isCacheFresh(cachedParlays, 60000)) {
+        api.get('/api/ncaam/parlays/performance-report', { params: parlayParams, timeout: 15000 }).catch(() => {});
     }
 };
 const prefetchActualsTab = () => {
@@ -345,18 +353,24 @@ function App() {
         } catch (e) { }
     }, []);
 
+    // StrictMode guard - prevents double initial fetch in development
+    const didLoad = useRef(false);
+    const didLoadFinancials = useRef(false);
+
     // Today uses the bankroll for stake sizing. The full Actuals dashboard can wait.
     useEffect(() => {
-        if (showLogin || page !== 'today' || didLoad.current) return;
+        if (showLogin || page !== 'today' || didLoad.current || didLoadFinancials.current) return;
+        if (isCacheFresh(loadCache('/api/financials'), 60000)) {
+            didLoadFinancials.current = true;
+            return;
+        }
+        didLoadFinancials.current = true;
         const controller = new AbortController();
-        api.get('/api/financials', { signal: controller.signal })
+        api.get('/api/financials', { signal: controller.signal, timeout: 8000 })
             .then(({ data }) => { if (!controller.signal.aborted && data) setFinancials(data); })
             .catch(() => {});
         return () => controller.abort();
     }, [showLogin, page]);
-
-    // StrictMode guard - prevents double initial fetch in development
-    const didLoad = useRef(false);
 
     useEffect(() => {
         // If user is not authenticated, don't fetch dashboard yet.
