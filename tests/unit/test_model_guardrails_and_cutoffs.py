@@ -1440,3 +1440,210 @@ def test_306_contra_sharp_heavy_handle_big_dog_steam_smart_risk_venue_bias_and_t
     )
     assert "lagging behind market consensus" in lag_timing["reason"]
     assert "sharp books" not in lag_timing["reason"]
+
+
+def test_307_fav_compression_total_script_td_sigma_adaptive_and_conv0_guards(monkeypatch):
+    monkeypatch.delenv("NCAAM_GATE_HOME_FAV", raising=False)
+    monkeypatch.delenv("NCAAM_GATE_LIVE_TOTALS", raising=False)
+
+    def _build_model(
+        *,
+        torvik_margin: float,
+        kp_margin: float,
+        adaptive_adj: dict | None = None,
+    ) -> NCAAMMarketFirstModelV2:
+        m = NCAAMMarketFirstModelV2()
+        m.torvik_service = MagicMock()
+        m.torvik_service.get_projection.return_value = {
+            "margin": torvik_margin,
+            "official_margin": torvik_margin,
+            "total": 145.0,
+            "lean": "Home" if torvik_margin >= 0 else "Away",
+        }
+        m.torvik_service.get_matchup_team_stats.return_value = {
+            "game_tempo": 68.0,
+            "home": {"luck": 0.0, "continuity": 0.65, "record": "6-2"},
+            "away": {"luck": 0.0, "continuity": 0.65, "record": "6-2"},
+        }
+        m.kenpom_client = MagicMock()
+        m.kenpom_client.calculate_kenpom_adjustment.return_value = {
+            "spread_adj": kp_margin,
+            "fair_margin": kp_margin,
+            "fair_total": 145.0,
+            "total_adj": 0.0,
+            "summary": "KP",
+        }
+        m.kenpom_client.get_team_player_agg.return_value = None
+        m.kenpom_client.get_team_rating.return_value = None
+        m.kenpom_client.get_home_court.return_value = None
+        m.kenpom_client.get_player_stats_for_team.return_value = []
+        m.haslametrics_client = MagicMock()
+        m.haslametrics_client.calculate_projection.return_value = {"available": False}
+        m.geo_service = MagicMock()
+        m.geo_service.get_altitude_adjustment.return_value = 0.0
+        m.geo_service.calculate_distance.return_value = 100.0
+        m.injury_service = MagicMock()
+        m.injury_service.get_matchup_injuries.return_value = {"has_injuries": False, "injuries": []}
+        m.news_service = MagicMock()
+        m.news_service.fetch_game_context.return_value = {}
+        m.news_service.summarize_impact.return_value = ""
+        monkeypatch.setattr(m, "_get_council_verdict", lambda eid: None)
+        monkeypatch.setattr(m, "_apply_referee_signal", lambda eid, tot, avg_ftr=None: tot)
+        monkeypatch.setattr(m, "_load_winprob_calibration", lambda: {"points": []})
+        monkeypatch.setattr(m, "_load_adaptive_learning", lambda: {"learned_adjustments": adaptive_adj or {}})
+        monkeypatch.setattr(m, "_get_archetype_stats", lambda key: {"n": 80, "mean": 0.04, "sd": 0.10})
+        monkeypatch.setattr(m, "_calculate_shooting_regression", lambda t, as_of_date=None: 0.0)
+        monkeypatch.setattr(m, "_calculate_situational_spots", lambda t, ev_arg: 0.0)
+        monkeypatch.setattr(m, "_calculate_fatigue_penalty", lambda t, eid, gd: 0.0)
+        return m
+
+    dec_dt = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
+    ev = {"id": "evt_307", "home_team": "Home", "away_team": "Away", "start_time": dec_dt}
+
+    # 1. Early-season favorite compression de-biasing on 12+ pt mismatches:
+    # Market -18.5 vs compressed ratings (+13.5 margin -> -13.5 spread) pulls toward market (-18.5),
+    # while ratings favoring the favorite (+22.0 -> -22.0) stay untouched (fav_compression_adj == 0.0).
+    res_comp = _build_model(torvik_margin=13.5, kp_margin=13.5).analyze(
+        "evt_307",
+        event_context=ev,
+        market_snapshot={"spread_home": -18.5, "spread_price_home": -110, "total": 145.0, "_quote_as_of": dec_dt},
+        relax_gates=True,
+        persist=False,
+    )
+    assert res_comp["debug"]["fav_compression_adj"] < 0.0
+    assert res_comp["debug"]["mu_spread_final"] < -17.5
+
+    res_fav_lean = _build_model(torvik_margin=22.0, kp_margin=22.0).analyze(
+        "evt_307",
+        event_context=ev,
+        market_snapshot={"spread_home": -18.5, "spread_price_home": -110, "total": 145.0, "_quote_as_of": dec_dt},
+        relax_gates=True,
+        persist=False,
+    )
+    assert res_fav_lean["debug"]["fav_compression_adj"] == 0.0
+
+    # 2 & 3. Game-script total physics, blowout_total_sigma_add, and calibrated td_sigma_spread:
+    res_close = _build_model(torvik_margin=2.5, kp_margin=2.5).analyze(
+        "evt_307",
+        event_context=ev,
+        market_snapshot={"spread_home": -2.5, "spread_price_home": -110, "total": 145.0, "_quote_as_of": dec_dt},
+        relax_gates=True,
+        persist=False,
+    )
+    res_blow = _build_model(
+        torvik_margin=22.0,
+        kp_margin=22.0,
+        adaptive_adj={"spread_sigma_scale": 1.08},
+    ).analyze(
+        "evt_307",
+        event_context=ev,
+        market_snapshot={"spread_home": -22.0, "spread_price_home": -110, "total": 145.0, "_quote_as_of": dec_dt},
+        relax_gates=True,
+        persist=False,
+    )
+    assert res_close["debug"]["total_script_adj"] == 0.0
+    assert res_close["debug"]["blowout_total_sigma_add"] == 0.0
+    assert res_blow["debug"]["total_script_adj"] == -1.12
+    assert res_blow["debug"]["blowout_total_sigma_add"] == 2.0
+    assert res_blow["debug"]["sigma_total"] > res_close["debug"]["sigma_total"] + 1.5
+    assert res_blow["debug"]["td_sigma_spread"] > res_close["debug"]["td_sigma_spread"] + 2.5
+
+    # 4. Top-down quality + calibrated blowout td_sigma + heavy vig + adaptive learning + NO 15-pt exclusion ban:
+    gate_model = _build_model(torvik_margin=18.5, kp_margin=18.5)
+    snap_big_thin = {
+        "spread_home": -18.5,
+        "spread_price_home": -110,
+        "spread_price_away": -110,
+        "total": 145.0,
+        "_quote_as_of": dec_dt,
+        "_sharp_spread_book": "Pinnacle",
+        "_sharp_spread_home": -18.5,
+        "_best_spread_home": {"line_value": -17.5, "price": -110, "book": "DraftKings", "captured_at": dec_dt},
+        "_best_spread_away": {"line_value": 18.5, "price": -110, "book": "DraftKings", "captured_at": dec_dt},
+        "_raw_snaps": [
+            {"market_type": "SPREAD", "side": "HOME", "book": "Pinnacle", "line_value": -18.5, "price": -110, "captured_at": dec_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "Pinnacle", "line_value": 18.5, "price": -110, "captured_at": dec_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "DraftKings", "line_value": -17.5, "price": -110, "captured_at": dec_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "DraftKings", "line_value": 17.5, "price": -110, "captured_at": dec_dt},
+            {"market_type": "SPREAD", "side": "HOME", "book": "FanDuel", "line_value": -18.5, "price": -110, "captured_at": dec_dt},
+            {"market_type": "SPREAD", "side": "AWAY", "book": "FanDuel", "line_value": 18.5, "price": -110, "captured_at": dec_dt},
+        ],
+    }
+    # Thin +1.0-pt discrepancy (-17.5 vs Pinnacle -18.5) on high-variance -18.5 game (td_sigma_spread=12.5)
+    # yields only +1.54% EV (< 2.0%), so calibrated td_sigma_spread blocks it as a phantom edge!
+    recs_big_thin = gate_model._generate_recommendations(
+        mu_s=-18.5, sig_s=12.5, mu_t=145.0, sig_t=16.5, snap=snap_big_thin, event=ev,
+        torvik_view={"lean": "Home"}, relax_gates=False,
+        model_ctx={"game_month": 12, "min_rec_games": 8, "agree_count": 2, "agree_count_total": 0, "td_sigma_spread": 12.5},
+    )
+    assert not any(r["market"] == "SPREAD" and r.get("top_down_edge") for r in recs_big_thin)
+
+    # Genuine +1.5-pt edge (-17.0 vs Pinnacle -18.5 @ -110, ~+4.5% EV) with aligned fair line (-18.5) STILL qualifies!
+    snap_big_real = {
+        **snap_big_thin,
+        "_best_spread_home": {"line_value": -17.0, "price": -110, "book": "DraftKings", "captured_at": dec_dt},
+        "_raw_snaps": [
+            {"**": None, **s, "line_value": -17.0} if (s["book"] == "DraftKings" and s["side"] == "HOME") else s
+            for s in snap_big_thin["_raw_snaps"]
+        ],
+    }
+    snap_big_real["_raw_snaps"] = [
+        {k: v for k, v in s.items() if k != "**"} for s in snap_big_real["_raw_snaps"]
+    ]
+    recs_big_pass = gate_model._generate_recommendations(
+        mu_s=-18.5, sig_s=12.5, mu_t=145.0, sig_t=16.5, snap=snap_big_real, event=ev,
+        torvik_view={"lean": "Home"}, relax_gates=False,
+        model_ctx={"game_month": 12, "min_rec_games": 8, "agree_count": 2, "agree_count_total": 0, "td_sigma_spread": 12.5},
+    )
+    assert any(r["market"] == "SPREAD" and r["side"] == "home" and r["top_down_edge"] for r in recs_big_pass)
+
+    # Model disagreeing (-16.5 vs -17.0 -> -0.5 < 0.0 on 12+ pt spread) blocks top-down on 18.5
+    recs_big_disagree = gate_model._generate_recommendations(
+        mu_s=-16.5, sig_s=12.5, mu_t=145.0, sig_t=16.5, snap=snap_big_real, event=ev,
+        torvik_view={"lean": "Home"}, relax_gates=False,
+        model_ctx={"game_month": 12, "min_rec_games": 8, "agree_count": 2, "agree_count_total": 0, "td_sigma_spread": 12.5},
+    )
+    assert not any(r.get("top_down_edge") for r in recs_big_disagree)
+
+    # Retail-only lag (no Pinnacle/Circa) on 18.5 spread is rejected
+    snap_big_retail_only = {
+        **snap_big_real,
+        "_sharp_spread_book": None,
+        "_sharp_spread_home": None,
+        "_raw_snaps": [s for s in snap_big_real["_raw_snaps"] if s["book"] != "Pinnacle"],
+    }
+    recs_big_retail = gate_model._generate_recommendations(
+        mu_s=-18.5, sig_s=12.5, mu_t=145.0, sig_t=16.5, snap=snap_big_retail_only, event=ev,
+        torvik_view={"lean": "Home"}, relax_gates=False,
+        model_ctx={"game_month": 12, "min_rec_games": 8, "agree_count": 2, "agree_count_total": 0, "td_sigma_spread": 12.5},
+    )
+    assert not any(r.get("top_down_edge") for r in recs_big_retail)
+
+    # Heavy vig (-120) requires >= 3.0% EV, and adaptive learning raises top_down cutoff
+    monkeypatch.setattr(
+        gate_model,
+        "_load_adaptive_learning",
+        lambda: {"learned_adjustments": {"spread_role_ev_bump": {"home_fav": 0.015}}},
+    )
+    td_heavy_vig = {
+        "market": "SPREAD", "side": "home", "line": -15.5, "price": -120,
+        "ev": 0.024, "edge_points": 1.0, "win_prob_lb10": 0.54,
+        "top_down_edge": True, "top_down_verified_sharp": True, "sharp_edge_pts": 1.0,
+    }
+    assert gate_model._passes_publish_gates(dict(td_heavy_vig), market_line_home=-16.5, torvik_ok=True) is False
+    td_adaptive_fail = {**td_heavy_vig, "price": -110, "ev": 0.025}  # cutoff = 0.020 + 0.0075 = 0.0275
+    assert gate_model._passes_publish_gates(dict(td_adaptive_fail), market_line_home=-16.5, torvik_ok=True) is False
+    td_adaptive_pass = {**td_adaptive_fail, "ev": 0.031}
+    assert gate_model._passes_publish_gates(td_adaptive_pass, market_line_home=-16.5, torvik_ok=True) is True
+    assert td_adaptive_pass["ev_cutoff"] == 0.0275
+
+    # 5. Proportional sharp_edge_pts & conv == 0 guard (NJIT +25.5 @ -114 with sharp_edge_pts=1.0 blocked)
+    njit_trap = {
+        "market": "SPREAD", "side": "away", "line": 25.5, "price": -114,
+        "ev": 0.048, "edge_points": 2.0, "win_prob_lb10": 0.535,
+        "_agree_count": 0, "sharp_edge_pts": 1.0, "movement_tags": ["sharp_price_edge"],
+    }
+    assert gate_model._passes_publish_gates(dict(njit_trap), market_line_home=-25.5, torvik_ok=True) is False
+    njit_strong_sharp = {**njit_trap, "price": -110, "sharp_edge_pts": 1.5}
+    assert gate_model._passes_publish_gates(dict(njit_strong_sharp), market_line_home=-25.5, torvik_ok=True) is True
+

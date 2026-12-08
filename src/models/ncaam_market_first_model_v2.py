@@ -45,7 +45,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
     - Structured narratives.
     """
     
-    VERSION = "3.0.6-dk-fd"
+    VERSION = "3.0.7-dk-fd"
     
     # Optimized Model Weights (2026-02-01 Sniper Plan)
     # Target: 75% Market / 25% Torvik+KenPom
@@ -1436,12 +1436,27 @@ class NCAAMMarketFirstModelV2(BaseModel):
             + (w_hasla * diff_hasla)
             + luck_adjustment
         )
+        # Early-season Bayesian priors compress 12+ pt mismatches toward D1 average (~0),
+        # manufacturing fake underdog edges when raw efficiency ratings pull toward the underdog.
+        fav_compression_adj = 0.0
+        if (
+            os.getenv('NCAAM_DISABLE_FAV_COMPRESSION_FIX') is None
+            and is_early_season
+            and mu_market_spread is not None
+            and abs(float(mu_market_spread)) >= 12.0
+            and abs(float(mu_spread_final)) < abs(float(mu_market_spread))
+        ):
+            _raw_pull = float(mu_spread_final) - float(mu_market_spread)
+            _debiased_mu = float(mu_market_spread) + (_raw_pull * 0.35)
+            fav_compression_adj = round(_debiased_mu - float(mu_spread_final), 3)
+            mu_spread_final = _debiased_mu
         self._last_spread_components = {
             "mu_market_spread": float(mu_market_spread),
             "diff_torvik": float(diff_torvik),
             "diff_kenpom": float(diff_kenpom),
             "diff_hasla": float(diff_hasla),
-            "other_adj": float((self.W_SCHED * diff_sched) + luck_adjustment),
+            "other_adj": float((self.W_SCHED * diff_sched) + luck_adjustment + fav_compression_adj),
+            "fav_compression_adj": float(fav_compression_adj),
             "w_base": float(w_base),
             "w_kp": float(w_kp),
             "w_hasla": float(w_hasla),
@@ -1618,6 +1633,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
         kp_total_ff_adj = (_safe_float(kenpom_adj.get('total_four_factors_adj')) if isinstance(kenpom_adj, dict) else None) or 0.0
         eff_cap_tot_use = effective_cap_total
+        total_script_adj = 0.0
 
         if has_total and mu_market_total is not None:
             mu_total_final = (
@@ -1643,6 +1659,14 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     mu_total_final += 0.5 * learned_tot_bias
             except Exception:
                 pass
+
+            # Game-script total physics: 16+ pt blowouts experience late-game pace drag
+            # from bench units, pushing realized totals below standard efficiency estimates.
+            if os.getenv('NCAAM_DISABLE_TOTAL_SCRIPT_ADJ') is None and mu_market_spread is not None:
+                _abs_sp_tot = abs(float(mu_market_spread))
+                if _abs_sp_tot >= 16.0:
+                    total_script_adj = -round(min(2.5, (_abs_sp_tot - 14.0) * 0.14), 3)
+                    mu_total_final += total_script_adj
 
             # Empirical TOTAL OVER calibration: live & 569-game history show strong Over inflation
             # vs market (especially Nov/Dec small-sample rosters), so damp Over projections harder.
@@ -1696,7 +1720,6 @@ class NCAAMMarketFirstModelV2(BaseModel):
         
         base_sigma_spread = 10.5
         base_sigma_total = 15.0  # Restored D1 total scoring sigma to curb marginal O/U false positives
-        td_sigma_spread = round(base_sigma_spread * tempo_factor, 2)
 
         early_season_sigma_mult = 1.05 if game_month == 11 else (1.02 if game_month == 12 else 1.0)
         if min_rec_games is not None and min_rec_games < 5:
@@ -1706,11 +1729,14 @@ class NCAAMMarketFirstModelV2(BaseModel):
         early_season_sigma_mult = min(early_season_sigma_mult, 1.10)
 
         blowout_sigma_add = 0.0
-        if mu_market_spread is not None and abs(float(mu_market_spread)) >= 14.0:
-            blowout_sigma_add = min(3.0, (abs(float(mu_market_spread)) - 14.0) * 0.14)
+        blowout_total_sigma_add = 0.0
+        if mu_market_spread is not None and abs(float(mu_market_spread)) >= 12.0:
+            _abs_sp_sig = abs(float(mu_market_spread))
+            blowout_sigma_add = min(4.0, (_abs_sp_sig - 12.0) * 0.22)
+            blowout_total_sigma_add = min(3.5, (_abs_sp_sig - 12.0) * 0.20)
 
         sigma_spread = (((base_sigma_spread + blowout_sigma_add) * tempo_factor) + 0.07 * abs(diff_torvik)) * early_season_sigma_mult
-        sigma_total = ((base_sigma_total * tempo_factor) + 0.08 * (abs(mu_torvik_total - mu_market_total) if (mu_torvik_total is not None and mu_market_total is not None) else 0.0)) * early_season_sigma_mult
+        sigma_total = (((base_sigma_total + blowout_total_sigma_add) * tempo_factor) + 0.08 * (abs(mu_torvik_total - mu_market_total) if (mu_torvik_total is not None and mu_market_total is not None) else 0.0)) * early_season_sigma_mult
         if game_month == 11 and agree_count == 0:
             sigma_spread *= 1.02
         elif is_early_season and abs(diff_torvik) >= 5.0:
@@ -1728,16 +1754,25 @@ class NCAAMMarketFirstModelV2(BaseModel):
             sigma_total *= (1.0 + min(0.18, (mean_tot_gap - 6.0) * 0.035))
 
         # Apply bounded full-slate learned sigma calibration (from all completed daily_top_picks)
+        applied_sp_sig_scale = 1.0
         try:
             learned_adj = (self._load_adaptive_learning() or {}).get("learned_adjustments") or {}
             sp_sig_scale = float(learned_adj.get("spread_sigma_scale") or 1.0)
             tot_sig_scale = float(learned_adj.get("total_sigma_scale") or 1.0)
             if 0.88 <= sp_sig_scale <= 1.12 and sp_sig_scale != 1.0:
                 sigma_spread *= sp_sig_scale
+                applied_sp_sig_scale = sp_sig_scale
             if 0.88 <= tot_sig_scale <= 1.12 and tot_sig_scale != 1.0:
                 sigma_total *= tot_sig_scale
         except Exception:
             pass
+
+        td_sigma_spread = round(
+            ((base_sigma_spread + blowout_sigma_add) * tempo_factor)
+            * early_season_sigma_mult
+            * applied_sp_sig_scale,
+            2,
+        )
 
         # --- Feature: Dynamic Sigma Inflation ---
         # If the Council identifies roster instability or significant red flags, 
@@ -2143,7 +2178,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "shooting_adj": round(float(shooting_adj), 2),
                 "injury_spread_adj": round(float(inj_spread_adj), 2),
                 "injury_total_adj": round(float(inj_total_adj), 2),
+                "fav_compression_adj": round(float(fav_compression_adj), 3),
+                "total_script_adj": round(float(total_script_adj), 3),
                 "blowout_sigma_add": round(float(blowout_sigma_add), 2),
+                "blowout_total_sigma_add": round(float(blowout_total_sigma_add), 2),
                 "conviction_sources": int(agree_count),
                 "conviction_sources_total": int(agree_count_total),
                 "efficiency_weight": round(float(w_base + w_kp + w_hasla), 3),
@@ -2155,6 +2193,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
             "mu_total_final": mu_total_final,
             "sigma_spread": sigma_spread,
             "sigma_total": sigma_total,
+            "td_sigma_spread": td_sigma_spread,
+            "fav_compression_adj": round(float(fav_compression_adj), 3),
+            "total_script_adj": round(float(total_script_adj), 3),
+            "blowout_total_sigma_add": round(float(blowout_total_sigma_add), 2),
             "tempo_factor": tempo_factor,
             "luck_adj": luck_adjustment,
             "geo_adj": altitude_adj if 'altitude_adj' in locals() else 0.0,
@@ -2222,7 +2264,11 @@ class NCAAMMarketFirstModelV2(BaseModel):
             'projected_home_score': proj_home_score,
             'projected_away_score': proj_away_score,
             'projected_score': (projected_score_info or {}).get('formatted'),
+            'fav_compression_adj': round(float(fav_compression_adj), 3),
+            'total_script_adj': round(float(total_script_adj), 3),
             'blowout_sigma_add': round(float(blowout_sigma_add), 2),
+            'blowout_total_sigma_add': round(float(blowout_total_sigma_add), 2),
+            'td_sigma_spread': td_sigma_spread,
             'sigma_spread': float(sigma_spread) if sigma_spread is not None else None,
             'sigma_total': float(sigma_total) if sigma_total is not None else None,
             'line_at_prediction_spread_home': (float(market_snapshot.get('spread_home')) if market_snapshot.get('spread_home') is not None else None) if isinstance(market_snapshot, dict) else None,
@@ -3462,7 +3508,11 @@ class NCAAMMarketFirstModelV2(BaseModel):
         min_n = self.PUBLISH_MIN_N_TORVIK_OK if torvik_ok else self.PUBLISH_MIN_N_TORVIK_MISSING
         tags = [str(t or "").strip().lower() for t in (rec.get("movement_tags") or [])]
         sharp_edge_pts = rec.get("sharp_edge_pts")
-        sharp_price_min_pts = 1.5 if market == "TOTAL" else 0.5
+        if market == "TOTAL":
+            sharp_price_min_pts = 1.5
+        else:
+            _abs_ml = abs(float(market_line_home)) if market_line_home is not None else 0.0
+            sharp_price_min_pts = 1.5 if _abs_ml >= 18.0 else (1.0 if _abs_ml >= 12.0 else 0.5)
         has_sharp_price = False
         try:
             has_sharp_price = (sharp_edge_pts is not None and float(sharp_edge_pts) >= sharp_price_min_pts)
@@ -3472,7 +3522,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             ("sharp_backing" in tags)
             or ("rlm_confirmed" in tags)
             or ("lagging_book_edge" in tags)
-            or ("sharp_price_edge" in tags)
+            or (("sharp_price_edge" in tags) and (sharp_edge_pts is None or has_sharp_price))
             or has_sharp_price
         )
         has_contra_sharp_line = False
@@ -3501,16 +3551,52 @@ class NCAAMMarketFirstModelV2(BaseModel):
             except Exception:
                 pass
 
+        def _lookup_adaptive_ev_bump() -> float:
+            try:
+                learned_adj = (self._load_adaptive_learning() or {}).get("learned_adjustments") or {}
+                ms_bumps = learned_adj.get("market_side_ev_bump") or {}
+                sr_bumps = learned_adj.get("spread_role_ev_bump") or {}
+                if market == "SPREAD" and market_line_home is not None and sr_bumps:
+                    mkt_home_f = float(market_line_home)
+                    role_key = None
+                    if side_lower == "home" and mkt_home_f < 0.0:
+                        role_key = "home_fav"
+                    elif side_lower == "home" and mkt_home_f > 0.0:
+                        role_key = "home_dog"
+                    elif side_lower == "away" and mkt_home_f > 0.0:
+                        role_key = "away_fav"
+                    elif side_lower == "away" and mkt_home_f < 0.0:
+                        role_key = "away_dog"
+                    if role_key is not None:
+                        return float(sr_bumps.get(role_key) or 0.0)
+                ms_key = f"{market}:{side_lower}"
+                if ms_key in ms_bumps:
+                    return float(ms_bumps[ms_key])
+            except Exception:
+                pass
+            return 0.0
+
         # Top-down line-shopping path: verified sharp/market line discrepancy
-        # with non-veto by ratings model publishes as CORE across SPREAD (all sides) and TOTAL.
+        # with non-veto by ratings model publishes as CORE across SPREAD (all sides) and TOTAL,
+        # while respecting heavy-vig discipline, big-spread sharp verification, and adaptive EV learning.
+        _td_price = int(rec.get("price") or -110)
+        _td_big_spread_ok = not (
+            market == "SPREAD"
+            and market_line_home is not None
+            and abs(float(market_line_home)) >= 12.0
+            and not bool(rec.get("top_down_verified_sharp"))
+        )
+        _td_adaptive_bump = min(0.015, max(0.0, _lookup_adaptive_ev_bump() * 0.5))
+        _td_cutoff = (0.030 if _td_price <= -116 else float(self.PUBLISH_MIN_EV)) + _td_adaptive_bump
         if (
             market in ("SPREAD", "TOTAL")
             and bool(rec.get("top_down_edge"))
             and not has_contra
-            and ev >= self.PUBLISH_MIN_EV
-            and int(rec.get("price") or -110) >= -125
+            and _td_big_spread_ok
+            and ev >= _td_cutoff
+            and _td_price >= -125
         ):
-            rec["ev_cutoff"] = self.PUBLISH_MIN_EV
+            rec["ev_cutoff"] = round(_td_cutoff, 4)
             rec["gate_ev"] = ev
             rec["is_smart_risk"] = False
             rec["risk_tier"] = "CORE"
@@ -3531,6 +3617,20 @@ class NCAAMMarketFirstModelV2(BaseModel):
         if market in ("SPREAD", "TOTAL") and not has_sharp and agree_for_mkt is not None and int(agree_for_mkt) < 2:
             rec["_publish_pass_reason"] = "Needs at least 2 agreeing models or sharp-book support"
             return False
+
+        # When zero models agree, block marginal line blips unless backed by RLM/sharp money or strong sharp edge
+        has_steam_or_money_sharp = ("sharp_backing" in tags) or ("rlm_confirmed" in tags)
+        if (
+            market in ("SPREAD", "TOTAL")
+            and agree_for_mkt is not None
+            and int(agree_for_mkt) == 0
+            and not has_steam_or_money_sharp
+        ):
+            _se_val = _safe_float(sharp_edge_pts)
+            _p_val = int(rec.get("price") or -110)
+            if not (has_sharp_price and _se_val is not None and _se_val >= 1.5 and _p_val >= -112):
+                rec["_publish_pass_reason"] = "Zero model agreement requires stronger sharp confirmation"
+                return False
 
         if market == "TOTAL":
             if has_sharp:
@@ -3595,35 +3695,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     min_ev += 0.008
             except Exception:
                 pass
-        try:
-            learned_adj = (self._load_adaptive_learning() or {}).get("learned_adjustments") or {}
-            ms_bumps = learned_adj.get("market_side_ev_bump") or {}
-            sr_bumps = learned_adj.get("spread_role_ev_bump") or {}
-            applied_role_bump = False
-            if market == "SPREAD" and market_line_home is not None and sr_bumps:
-                try:
-                    mkt_home_f = float(market_line_home)
-                    role_key = None
-                    if side_lower == "home" and mkt_home_f < 0.0:
-                        role_key = "home_fav"
-                    elif side_lower == "home" and mkt_home_f > 0.0:
-                        role_key = "home_dog"
-                    elif side_lower == "away" and mkt_home_f > 0.0:
-                        role_key = "away_fav"
-                    elif side_lower == "away" and mkt_home_f < 0.0:
-                        role_key = "away_dog"
-                    if role_key is not None:
-                        applied_role_bump = True
-                        if role_key in sr_bumps:
-                            min_ev += float(sr_bumps[role_key])
-                except Exception:
-                    applied_role_bump = False
-            if not applied_role_bump:
-                ms_key = f"{market}:{side_lower}"
-                if ms_key in ms_bumps:
-                    min_ev += float(ms_bumps[ms_key])
-        except Exception:
-            pass
+        min_ev += _lookup_adaptive_ev_bump()
 
         # Prevent early-season + adaptive penalties from stacking above 4.5% on non-blowout consensus spreads
         if (
@@ -4450,7 +4522,9 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 q_price = int(q['price'])
                 if q_price < -125:
                     return None
-                if (q_line - float(fair_side_line)) < -1.5:
+                _abs_mkt_s = abs(float(market_line_s))
+                min_model_align = 0.0 if _abs_mkt_s >= 12.0 else -0.5
+                if (q_line - float(fair_side_line)) < min_model_align:
                     return None
 
                 side_up = side_low.upper()
@@ -4478,21 +4552,22 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
                 line_qual = (q_price >= -120) and ((s_le is not None and s_le >= 1.0) or (m_le is not None and m_le >= 1.0))
                 ev_qual = (s_ev is not None and s_ev >= self.PUBLISH_MIN_EV)
-                if abs(float(market_line_s)) >= 15.0:
-                    if not line_qual:
+                used_sharp = bool(
+                    sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= self.PUBLISH_MIN_EV))
+                )
+                if _abs_mkt_s >= 12.0:
+                    if not (used_sharp and q_price >= -120 and s_le is not None and s_le >= 1.0):
                         return None
                 elif not (line_qual or ev_qual):
                     return None
 
-                used_sharp = bool(
-                    sharp_res and ((s_le is not None and s_le >= 1.0 and q_price >= -120) or (s_ev is not None and s_ev >= self.PUBLISH_MIN_EV))
-                )
                 if used_sharp:
                     td_prob = float(s_p)
                 else:
                     td_prob = float(m_p)
                 td_ev = self._calculate_ev(td_prob, q_price, self._push_probability(q_line))
-                if td_ev < self.PUBLISH_MIN_EV:
+                td_min_ev = 0.030 if q_price <= -116 else self.PUBLISH_MIN_EV
+                if td_ev < td_min_ev:
                     return None
                 best_le = max([v for v in (s_le, m_le) if v is not None], default=0.0)
                 return {
@@ -4900,7 +4975,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     return None
 
                 td_ev = self._calculate_ev(s_p, q_price, self._push_probability(q_line))
-                if td_ev < self.PUBLISH_MIN_EV:
+                td_min_ev = 0.030 if q_price <= -116 else self.PUBLISH_MIN_EV
+                if td_ev < td_min_ev:
                     return None
                 return {
                     'top_down_ev': round(td_ev, 4),
@@ -5107,7 +5183,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                     best_passed = True
                 else:
                     for cand in sorted_choices:
-                        if self._passes_publish_gates(cand, market_line_home=None, torvik_ok=torvik_ok):
+                        if self._passes_publish_gates(cand, market_line_home=_safe_float(snap.get('spread_home')), torvik_ok=torvik_ok):
                             best = cand
                             best_passed = True
                             break
@@ -5197,7 +5273,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                                 pass
 
                             out['ev'] = float(round(ev_adj, 4))
-                            if relax_gates or self._passes_publish_gates(out, market_line_home=None, torvik_ok=torvik_ok):
+                            if relax_gates or self._passes_publish_gates(out, market_line_home=_safe_float(snap.get('spread_home')), torvik_ok=torvik_ok):
                                 recs.append(out)
                     else:
                         recs.append({**best, 'steam_blocked': False})
