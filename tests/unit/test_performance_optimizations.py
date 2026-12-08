@@ -233,3 +233,208 @@ def test_live_board_matches_american_eagles_to_espn():
 
     assert _norm_live_team_key("American Eagles") == _norm_live_team_key("American University Eagles")
     assert _norm_live_team_key("Maryland Terrapins") != _norm_live_team_key("Loyola Maryland Greyhounds")
+
+
+def test_prefetch_recent_odds_and_distinct_on_dedup(monkeypatch):
+    from contextlib import contextmanager
+    from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+
+    monkeypatch.setenv("REQUIRE_DATABASE", "1")
+    queries = []
+    batch_rows = [
+        {"event_id": "ev_1", "book": "DraftKings", "market_type": "SPREAD", "side": "HOME", "line_value": -4.5, "price": -110, "captured_at": "2026-12-07T18:00:00Z"},
+        {"event_id": "ev_2", "book": "FanDuel", "market_type": "TOTAL", "side": "OVER", "line_value": 144.5, "price": -108, "captured_at": "2026-12-07T18:00:00Z"},
+    ]
+    fallback_rows = [
+        {"book": "DraftKings", "market_type": "SPREAD", "side": "AWAY", "line_value": 3.5, "price": -110, "captured_at": "2026-12-07T18:00:00Z"},
+    ]
+
+    class _Cur:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def fetchall(self):
+            return self._rows
+
+    @contextmanager
+    def _conn():
+        yield object()
+
+    def _fake_exec(_c, sql, params=None):
+        queries.append((sql, params))
+        return _Cur(batch_rows if len(queries) == 1 else fallback_rows)
+
+    monkeypatch.setattr("src.models.ncaam_market_first_model_v2.get_db_connection", _conn)
+    monkeypatch.setattr("src.models.ncaam_market_first_model_v2._exec", _fake_exec)
+
+    model = NCAAMMarketFirstModelV2()
+    assert model.prefetch_recent_odds(["ev_1", "ev_2", "ev_1", "ev_3"]) == 3
+    assert len(queries) == 1
+    assert "SELECT DISTINCT ON (event_id, lower(book), market_type, side)" in queries[0][0]
+    assert queries[0][1] == (["ev_1", "ev_2", "ev_3"],)
+
+    # Prefetched hits (including empty event ev_3) make zero DB calls
+    assert len(model._get_all_recent_odds("ev_1")) == 1
+    assert len(model._get_all_recent_odds("ev_2")) == 1
+    assert model._get_all_recent_odds("ev_3") == []
+    assert len(queries) == 1
+
+    # Unprefetched fallback uses per-event DISTINCT ON
+    uncached = model._get_all_recent_odds("ev_uncached")
+    assert len(uncached) == 1
+    assert len(queries) == 2
+    assert "SELECT DISTINCT ON (lower(book), market_type, side)" in queries[1][0]
+
+
+def test_odds_client_timestamp_only_cache_fresh_and_active_window_first(monkeypatch):
+    from src.models.odds_client import OddsAPIClient
+
+    monkeypatch.setenv("REQUIRE_DATABASE", "1")
+    oac = OddsAPIClient()
+    ts_calls = []
+
+    monkeypatch.setattr(oac, "_load_quota_state", lambda: {"month_credits_used": 0, "day_credits_used": 0})
+    monkeypatch.setattr(oac, "get_budget_status", lambda: {"month_credits_used": 0, "monthly_budget": 460})
+    monkeypatch.setattr(oac, "_read_cache_entry", lambda k: (_ for _ in ()).throw(AssertionError("Should not read full cache blob")))
+    monkeypatch.setattr(oac, "_read_cache_timestamp", lambda k: (ts_calls.append(k), time.time() - 1200.0)[1])
+
+    # 1. No upcoming games returns immediately before checking api_cache
+    monkeypatch.setattr(oac, "_active_ncaam_tip_window", lambda horizon_hours=10: (0, None))
+    res_idle = oac.fetch_ncaam_sharp_odds_budgeted()
+    assert res_idle["status"] == "no_upcoming_games"
+    assert ts_calls == []
+
+    # 2. Fresh cache uses timestamp-only check without reading api_cache.response
+    monkeypatch.setattr(oac, "_active_ncaam_tip_window", lambda horizon_hours=10: (4, 120.0))
+    res_fresh = oac.fetch_ncaam_sharp_odds_budgeted()
+    assert res_fresh["status"] == "cache_fresh"
+    assert res_fresh["events"] == []
+    assert len(ts_calls) == 1
+
+
+def test_grading_skips_calibration_rebuild_when_zero_graded_and_fresh(monkeypatch):
+    from src.services.grading_service import GradingService
+
+    svc = GradingService()
+    monkeypatch.setattr("src.services.grading_service.find_pending_backfill_dates", lambda conn, max_dates=10: {})
+    monkeypatch.setattr(svc, "_ingest_latest_scores", lambda *a, **kw: 0)
+    monkeypatch.setattr(svc, "_compute_clv_for_started_games", lambda **kw: 0)
+    monkeypatch.setattr(svc, "_repair_invalid_zero_zero_results", lambda: None)
+    monkeypatch.setattr(svc, "_fetch_unreflected_graded_results", lambda **kw: [])
+    monkeypatch.setattr("src.services.live_calibration_service.grade_pending_live_snapshots", lambda: 0)
+    monkeypatch.setattr("src.services.live_calibration_service.get_active_live_calibration", lambda: {"active": True})
+
+    cal_calls = []
+    adapt_calls = []
+    monkeypatch.setattr("scripts.build_winprob_calibration_ncaam.rebuild_pregame_winprob_calibration", lambda **kw: cal_calls.append(kw))
+    monkeypatch.setattr("src.services.archetype_learning_service.rebuild_adaptive_model_learning", lambda **kw: adapt_calls.append(kw))
+
+    # Case A: graded=0 & cache fresh -> skip both heavy rebuilds
+    monkeypatch.setattr(svc, "_evaluate_db_predictions", lambda **kw: (0, []))
+    monkeypatch.setattr(svc, "_is_adaptive_learning_stale", lambda max_age_hours=6: False)
+    svc.grade_predictions(skip_clv=True)
+    assert cal_calls == [] and adapt_calls == []
+
+    # Case B: graded=0 & cache stale -> run rebuilds
+    monkeypatch.setattr(svc, "_is_adaptive_learning_stale", lambda max_age_hours=6: True)
+    svc.grade_predictions(skip_clv=True)
+    assert len(cal_calls) == 1 and len(adapt_calls) == 1
+
+    # Case C: graded=1 -> run rebuilds
+    monkeypatch.setattr(svc, "_evaluate_db_predictions", lambda **kw: (1, [{"event_id": "e1"}]))
+    svc.grade_predictions(skip_clv=True)
+    assert len(cal_calls) == 2 and len(adapt_calls) == 2
+
+
+def test_archetype_learning_q_all_games_projects_compact_jsonb(monkeypatch):
+    from contextlib import contextmanager
+    from src.services.archetype_learning_service import rebuild_adaptive_model_learning
+
+    monkeypatch.setenv("REQUIRE_DATABASE", "1")
+    seen_sql = []
+
+    class _Cur:
+        def fetchall(self):
+            return []
+
+    @contextmanager
+    def _conn():
+        yield object()
+
+    def _fake_exec(_c, sql, params=None):
+        seen_sql.append(sql)
+        return _Cur()
+
+    monkeypatch.setattr("src.database.get_db_connection", _conn)
+    monkeypatch.setattr("src.database._exec", _fake_exec)
+    rebuild_adaptive_model_learning(persist=False)
+
+    all_games_sql = [s for s in seen_sql if "FROM daily_top_picks" in s]
+    assert len(all_games_sql) == 1
+    assert "jsonb_build_object(" in all_games_sql[0]
+    assert "d.context_json," not in all_games_sql[0]
+
+
+def test_kenpom_client_caches_asof_player_agg_and_team_players(monkeypatch):
+    from contextlib import contextmanager
+    from src.services.kenpom_client import KenPomClient
+
+    KenPomClient._ASOF_DATE_CACHE.clear()
+    KenPomClient._ALL_PLAYER_AGG_CACHE.clear()
+    KenPomClient._TEAM_BT_PLAYERS_CACHE.clear()
+    KenPomClient._TEAM_KP_PLAYERS_CACHE.clear()
+
+    queries = []
+
+    class _Cur:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self):
+            return self._rows
+
+    @contextmanager
+    def _conn():
+        yield object()
+
+    def _fake_exec(_c, sql, params=None):
+        queries.append(sql)
+        if "SELECT MAX(asof_date)" in sql:
+            return _Cur([{"d": "2026-12-07"}])
+        if "FROM kenpom_team_player_agg_daily" in sql:
+            return _Cur([
+                {"team_name": "Duke", "asof_date": "2026-12-07", "n_players": 9, "minutes_weight_sum": 200.0,
+                 "ortg_w": 115.0, "usage_w": 20.0, "efg_w": 55.0, "ts_w": 58.0, "ast_rate_w": 18.0,
+                 "reb_rate_w": 12.0, "tov_rate_w": 15.0, "ft_rate_w": 34.0, "three_par_w": 40.0, "top7_minutes_pct": 88.0},
+                {"team_name": "North Carolina", "asof_date": "2026-12-07", "n_players": 9, "minutes_weight_sum": 200.0,
+                 "ortg_w": 112.0, "usage_w": 20.0, "efg_w": 53.0, "ts_w": 56.0, "ast_rate_w": 17.0,
+                 "reb_rate_w": 13.0, "tov_rate_w": 16.0, "ft_rate_w": 32.0, "three_par_w": 38.0, "top7_minutes_pct": 86.0},
+            ])
+        if "FROM bt_player_stats_daily" in sql:
+            return _Cur([
+                {"player_name": "P1", "team_text": "Duke", "gp": 8, "min_pct": 75.0, "ortg": 120.0, "usg": 24.0, "porpag": 4.2, "bpm": 8.0},
+            ])
+        return _Cur([])
+
+    monkeypatch.setattr("src.services.kenpom_client.get_db_connection", _conn)
+    monkeypatch.setattr("src.services.kenpom_client._exec", _fake_exec)
+
+    kp = KenPomClient()
+    monkeypatch.setattr(kp.matcher, "find_source_name", lambda nm, tbl, col: nm)
+
+    # 4 calls across 2 teams -> only 1 asof lookup + 1 bulk player_agg query
+    assert kp.get_team_player_agg("Duke")["ortg_w"] == 115.0
+    assert kp.get_team_player_agg("North Carolina")["ortg_w"] == 112.0
+    assert kp.get_team_player_agg("Duke")["ortg_w"] == 115.0
+    assert kp.get_team_player_agg("North Carolina")["ortg_w"] == 112.0
+    assert sum("kenpom_team_player_agg_daily" in q for q in queries) == 2  # MAX(asof) + 1 bulk SELECT
+
+    # Repeated team player stats lookup hits cache after first call
+    assert len(kp.get_player_stats_for_team("Duke", limit=15)) == 1
+    assert len(kp.get_player_stats_for_team("Duke", limit=15)) == 1
+    assert sum("SELECT player_name" in q and "FROM bt_player_stats_daily" in q for q in queries) == 1
+    assert sum("SELECT MAX(asof_date)" in q and "bt_player_stats_daily" in q for q in queries) == 1
+

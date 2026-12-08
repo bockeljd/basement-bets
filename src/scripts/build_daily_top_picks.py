@@ -358,6 +358,10 @@ def main():
         print(f"[build_daily_top_picks] Torvik check failed (continuing): {e}")
 
     model = NCAAMMarketFirstModelV2()
+    try:
+        model.prefetch_recent_odds([item[0] if isinstance(item, tuple) else item for item in event_rows])
+    except Exception as e:
+        print(f"[build_daily_top_picks] odds prefetch skipped: {e}")
 
     ok = 0
     err = 0

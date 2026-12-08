@@ -598,7 +598,17 @@ def rebuild_adaptive_model_learning(
     q_all_games = """
     SELECT DISTINCT ON (d.event_id)
       d.event_id,
-      d.context_json,
+      jsonb_build_object(
+        'current_spread_home', d.context_json->>'current_spread_home',
+        'fair_spread_home', d.context_json->>'fair_spread_home',
+        'torvik_spread_home', d.context_json->>'torvik_spread_home',
+        'kenpom_spread_home', d.context_json->>'kenpom_spread_home',
+        'hasla_spread_home', d.context_json->>'hasla_spread_home',
+        'current_total', d.context_json->>'current_total',
+        'fair_total', d.context_json->>'fair_total',
+        'sigma_spread', d.context_json->>'sigma_spread',
+        'sigma_total', d.context_json->>'sigma_total'
+      ) AS context_json,
       gr.home_score,
       gr.away_score
     FROM daily_top_picks d

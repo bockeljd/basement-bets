@@ -158,6 +158,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
         self.tournament_features = NCAAMTournamentFeatures()
 
         self.manual_adjustments = manual_adjustments or {}
+        self._prefetched_recent_odds: Dict[str, List[Dict]] = {}
 
         # Set weights (defaults)
         self.W_BASE = self.DEFAULT_W_BASE
@@ -6001,10 +6002,50 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
         return None
 
+    def prefetch_recent_odds(self, event_ids: List[str]) -> int:
+        """Batch-fetch and Postgres-deduplicate recent odds across an entire slate in 1 query."""
+        unique_ids = list(dict.fromkeys(str(eid) for eid in (event_ids or []) if eid))
+        if not unique_ids or os.environ.get("REQUIRE_DATABASE") == "0":
+            return 0
+        query = """
+            SELECT DISTINCT ON (event_id, lower(book), market_type, side)
+                event_id, market_type, side, line_value, price, book, captured_at
+            FROM odds_snapshots
+            WHERE event_id = ANY(%s)
+              AND captured_at <= statement_timestamp()
+              AND (
+                    captured_at >= statement_timestamp() - interval '90 minutes'
+                    OR lower(book) IN ('open','action_open')
+                    OR (
+                        captured_at >= statement_timestamp() - interval '360 minutes'
+                        AND lower(book) IN ('pinnacle','circa','circa sports','lowvig','bookmaker','betonline','betonlineag')
+                    )
+              )
+            ORDER BY event_id, lower(book), market_type, side, captured_at DESC, id DESC
+        """
+        by_event: Dict[str, List[Dict]] = {eid: [] for eid in unique_ids}
+        try:
+            with get_db_connection() as conn:
+                rows = _exec(conn, query, (unique_ids,)).fetchall()
+            for row in rows or []:
+                d = dict(row)
+                eid = str(d.pop("event_id", "") or "")
+                if eid in by_event:
+                    by_event[eid].append(d)
+            self._prefetched_recent_odds = by_event
+            return len(by_event)
+        except Exception as e:
+            print(f"[MODEL] prefetch_recent_odds warning (falling back per-game): {e}")
+            return 0
+
     def _get_all_recent_odds(self, event_id: str) -> List[Dict]:
+        prefetched = getattr(self, "_prefetched_recent_odds", None)
+        if isinstance(prefetched, dict) and str(event_id) in prefetched:
+            return list(prefetched[str(event_id)])
 
         query = """
-            SELECT market_type, side, line_value, price, book, captured_at
+            SELECT DISTINCT ON (lower(book), market_type, side)
+                market_type, side, line_value, price, book, captured_at
             FROM odds_snapshots
             WHERE event_id = %s
               AND captured_at <= statement_timestamp()
@@ -6016,7 +6057,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                         AND lower(book) IN ('pinnacle','circa','circa sports','lowvig','bookmaker','betonline','betonlineag')
                     )
               )
-            ORDER BY captured_at DESC, id DESC
+            ORDER BY lower(book), market_type, side, captured_at DESC, id DESC
         """
         with get_db_connection() as conn:
             rows = _exec(conn, query, (event_id,)).fetchall()

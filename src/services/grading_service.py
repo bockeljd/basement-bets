@@ -165,24 +165,32 @@ class GradingService:
         except Exception as e:
             print(f"[GRADING] Live snapshot calibration warning: {e}")
 
-        try:
-            from scripts.build_winprob_calibration_ncaam import rebuild_pregame_winprob_calibration
-            from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+        max_cal_age_hours = int(os.getenv("ADAPTIVE_REBUILD_MAX_AGE_HOURS", "6"))
+        should_rebuild_models = bool(graded_count > 0 or backfill_pending)
+        if not should_rebuild_models:
+            should_rebuild_models = self._is_adaptive_learning_stale(max_age_hours=max_cal_age_hours)
 
-            rebuild_pregame_winprob_calibration(write_files=False)
-            NCAAMMarketFirstModelV2._winprob_calibration = None
-        except Exception as e:
-            print(f"[GRADING] Pregame winprob calibration warning: {e}")
+        if should_rebuild_models:
+            try:
+                from scripts.build_winprob_calibration_ncaam import rebuild_pregame_winprob_calibration
+                from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
 
-        try:
-            from src.services.archetype_learning_service import rebuild_adaptive_model_learning
-            from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+                rebuild_pregame_winprob_calibration(write_files=False)
+                NCAAMMarketFirstModelV2._winprob_calibration = None
+            except Exception as e:
+                print(f"[GRADING] Pregame winprob calibration warning: {e}")
 
-            rebuild_adaptive_model_learning(persist=True)
-            NCAAMMarketFirstModelV2._adaptive_learning_cache = None
-            NCAAMMarketFirstModelV2._action_network_stats = None
-        except Exception as e:
-            print(f"[GRADING] Adaptive model learning warning: {e}")
+            try:
+                from src.services.archetype_learning_service import rebuild_adaptive_model_learning
+                from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+
+                rebuild_adaptive_model_learning(persist=True)
+                NCAAMMarketFirstModelV2._adaptive_learning_cache = None
+                NCAAMMarketFirstModelV2._action_network_stats = None
+            except Exception as e:
+                print(f"[GRADING] Adaptive model learning warning: {e}")
+        else:
+            print("[GRADING] Skipping calibration/adaptive rebuild (graded=0, cache fresh)")
 
         return {
             "status": "Success",
@@ -195,6 +203,29 @@ class GradingService:
             "backfill_pending": bool(backfill_pending),
             "pending_dates_checked": sum(len(v) for v in pending_dates_by_league.values()),
         }
+
+    def _is_adaptive_learning_stale(self, max_age_hours: int = 6) -> bool:
+        """Return True when adaptive_learning_ncaam is missing or older than max_age_hours."""
+        if os.environ.get("REQUIRE_DATABASE") == "0":
+            return False
+        try:
+            with get_db_connection() as conn:
+                row = _exec(
+                    conn,
+                    """
+                    SELECT (updated_at IS NULL OR updated_at < NOW() - make_interval(hours => %s)) AS is_stale
+                    FROM model_params_store
+                    WHERE param_key = 'adaptive_learning_ncaam'
+                    LIMIT 1
+                    """,
+                    (int(max_age_hours),),
+                ).fetchone()
+            if not row:
+                return True
+            val = row["is_stale"] if isinstance(row, dict) else row[0]
+            return bool(val)
+        except Exception:
+            return True
 
     def _ingest_latest_scores(
         self,

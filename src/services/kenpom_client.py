@@ -17,6 +17,10 @@ class KenPomClient:
     _ALL_HCA_CACHE: Dict[str, Dict[str, Dict]] = {}
     _ALL_FANMATCH_CACHE: Dict[str, List[Dict]] = {}
     _LEAGUE_AVG_CACHE: Dict[str, Dict[str, float]] = {}
+    _ASOF_DATE_CACHE: Dict[tuple, str] = {}
+    _ALL_PLAYER_AGG_CACHE: Dict[str, Dict[str, Dict]] = {}
+    _TEAM_BT_PLAYERS_CACHE: Dict[tuple, List[Dict]] = {}
+    _TEAM_KP_PLAYERS_CACHE: Dict[tuple, List[Dict]] = {}
 
     def get_league_averages(self, asof_date: Optional[str] = None) -> Dict[str, float]:
         """Compute live current-season D1 mean efficiency, tempo, and four factors from loaded ratings."""
@@ -302,12 +306,18 @@ class KenPomClient:
 
     def _latest_asof_date_internal(self, conn, table: str, asof_date: Optional[str] = None) -> Optional[str]:
         season_start = season_start_date_for_game(asof_date)
+        cache_key = (str(table), str(season_start))
+        if cache_key in KenPomClient._ASOF_DATE_CACHE:
+            return KenPomClient._ASOF_DATE_CACHE[cache_key]
         row = _exec(
             conn,
             f"SELECT MAX(asof_date)::text AS d FROM {table} WHERE asof_date >= %s",
             (season_start,),
         ).fetchone()
-        return row['d'] if row and row.get('d') else None
+        val = row['d'] if row and row.get('d') else None
+        if val:
+            KenPomClient._ASOF_DATE_CACHE[cache_key] = val
+        return val
 
     def estimate_crew_avg_fouls(self, ref_names: List[str], conn=None) -> Optional[float]:
         """Best-effort: derive a crew avg fouls number from kenpom ref metrics, if headers exist."""
@@ -379,6 +389,35 @@ class KenPomClient:
         if not asof:
             return None
 
+        agg_map = KenPomClient._ALL_PLAYER_AGG_CACHE.get(asof)
+        if agg_map is None:
+            loaded: Dict[str, Dict] = {}
+            try:
+                bulk_rows = _exec(
+                    conn,
+                    """
+                    SELECT team_name, asof_date, n_players, minutes_weight_sum,
+                           ortg_w, usage_w, efg_w, ts_w, ast_rate_w, reb_rate_w,
+                           tov_rate_w, ft_rate_w, three_par_w, top7_minutes_pct
+                    FROM kenpom_team_player_agg_daily
+                    WHERE asof_date=%s
+                    """,
+                    (asof,),
+                ).fetchall()
+                for r in bulk_rows or []:
+                    d = dict(r)
+                    tname = d.get("team_name")
+                    if tname:
+                        loaded[str(tname)] = d
+            except Exception:
+                loaded = {}
+            if len(loaded) > 1:
+                KenPomClient._ALL_PLAYER_AGG_CACHE[asof] = loaded
+                agg_map = loaded
+
+        if agg_map is not None:
+            return agg_map.get(matched)
+
         row = _exec(conn, """
             SELECT team_name, asof_date, n_players, minutes_weight_sum,
                    ortg_w, usage_w, efg_w, ts_w, ast_rate_w, reb_rate_w,
@@ -428,6 +467,10 @@ class KenPomClient:
         asof = self._latest_asof_date_internal(conn, 'bt_player_stats_daily')
         if not asof:
             return []
+        cache_key = (asof, matched, int(limit))
+        cached = KenPomClient._TEAM_BT_PLAYERS_CACHE.get(cache_key)
+        if cached is not None:
+            return list(cached)
         rows = _exec(conn, """
             SELECT player_name, team_text, gp, min_pct, ortg, usg, porpag, bpm
             FROM bt_player_stats_daily
@@ -449,12 +492,17 @@ class KenPomClient:
                     "bpm": row["bpm"],
                 },
             })
-        return out
+        KenPomClient._TEAM_BT_PLAYERS_CACHE[cache_key] = out
+        return list(out)
 
     def _exec_player_stats(self, conn, matched, limit):
         asof = self._latest_asof_date_internal(conn, 'kenpom_player_stats_daily')
         if not asof:
             return []
+        cache_key = (asof, matched, int(limit))
+        cached = KenPomClient._TEAM_KP_PLAYERS_CACHE.get(cache_key)
+        if cached is not None:
+            return list(cached)
 
         rows = _exec(conn, """
             SELECT player_name, team_name, metrics
@@ -465,7 +513,8 @@ class KenPomClient:
         out = []
         for row in rows or []:
             out.append({"player_name": row["player_name"], "team_name": row["team_name"], "metrics": row["metrics"]})
-        return out
+        KenPomClient._TEAM_KP_PLAYERS_CACHE[cache_key] = out
+        return list(out)
 
     def get_fanmatch_prediction(self, home_team: str, away_team: str, conn=None) -> Optional[Dict]:
         """Best-effort lookup of KenPom FanMatch daily prediction for home_team vs away_team."""

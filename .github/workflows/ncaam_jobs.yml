@@ -7,8 +7,8 @@ on:
     # 30m cadence across active daytime & evening slate (15:00-03:59 UTC / 10am-11pm EST)
     - cron: '13,43 15-23 * * *'
     - cron: '13,43 0-3 * * *'
-    - cron: '12,42 11-14 * * *'
-    - cron: '17 4-10 * * *'
+    - cron: '12 11-14 * * *'
+    - cron: '17 5,9 * * *'
   workflow_dispatch:
     inputs:
       backfill_pending:
@@ -89,7 +89,20 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DB_REUSE_CONNECTION: "1"
-        run: python3 src/scripts/build_daily_top_picks.py
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            export TOP_PICKS_DAYS=3
+          else
+            utc_h=$((10#$(date -u +%H)))
+            utc_m=$((10#$(date -u +%M)))
+            if [ "$utc_h" -eq 11 ] || { [ "$utc_h" -eq 16 ] && [ "$utc_m" -lt 30 ]; } || { [ "$utc_h" -eq 22 ] && [ "$utc_m" -lt 30 ]; }; then
+              export TOP_PICKS_DAYS=3
+            else
+              export TOP_PICKS_DAYS=1
+            fi
+          fi
+          echo "Running build_daily_top_picks with TOP_PICKS_DAYS=${TOP_PICKS_DAYS}"
+          python3 src/scripts/build_daily_top_picks.py
 
       - name: Refresh rolling Top 6
         if: ${{ !inputs.backfill_pending }}
@@ -120,6 +133,11 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
+          utc_h=$((10#$(date -u +%H)))
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ "$utc_h" -ge 5 ] && [ "$utc_h" -le 10 ]; then
+            echo "[PARLAY_SYNC] Overnight quiet window; skipping."
+            exit 0
+          fi
           python3 - <<'PY' || echo "⚠️ Official parlay sync warning (continuing)"
           import json
           from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
@@ -176,16 +194,20 @@ jobs:
 
           cur.execute("""
             SELECT d.event_id, e.away_team, e.home_team, e.start_time::text AS start_time,
-                   d.is_actionable, d.reason, d.rec_json
+                   d.is_actionable, d.reason,
+                   d.rec_json->>'selection' AS sel,
+                   d.rec_json->>'price' AS price,
+                   d.rec_json->>'book' AS book,
+                   d.rec_json->>'edge' AS edge,
+                   d.rec_json->>'top6_eligible' AS top6_eligible
             FROM daily_top_picks d
             JOIN events e ON e.id = d.event_id
             WHERE d.date_et=%s AND d.league='NCAAM'
             ORDER BY d.is_actionable DESC, e.start_time ASC
           """, (today,))
           for r in cur.fetchall():
-            rec = r['rec_json'] if isinstance(r['rec_json'], dict) else (json.loads(r['rec_json']) if r['rec_json'] else {})
             if r['is_actionable']:
-              print(f"  [ACTIONABLE] {r['away_team']} @ {r['home_team']} ({r['start_time']}) -> {rec.get('selection')} ({rec.get('price')}) book={rec.get('book')} ev={rec.get('edge')} top6_eligible={rec.get('top6_eligible')}")
+              print(f"  [ACTIONABLE] {r['away_team']} @ {r['home_team']} ({r['start_time']}) -> {r['sel']} ({r['price']}) book={r['book']} ev={r['edge']} top6_eligible={r['top6_eligible']}")
             else:
               print(f"  [PASS/HOLD]  {r['away_team']} @ {r['home_team']} ({r['start_time']}) -> reason={r['reason']}")
 

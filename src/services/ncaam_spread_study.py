@@ -89,6 +89,10 @@ def capture():
             ORDER BY e.start_time""").fetchall()
         conn.commit()
     model = SpreadStudy()
+    try:
+        model.prefetch_recent_odds([g['event_id'] for g in games])
+    except Exception:
+        pass
     saved = 0
     for game in games:
         model.opener, model.entries = game, []

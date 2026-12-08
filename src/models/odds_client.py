@@ -65,6 +65,23 @@ class OddsAPIClient:
         param_str = json.dumps(clean_params, sort_keys=True)
         return f"{endpoint}:{param_str}"
 
+    def _read_cache_timestamp(self, key: str) -> Optional[float]:
+        """Read only the cache entry timestamp to avoid transferring multi-MB api_cache JSON blobs."""
+        if self._db_disabled():
+            entry = self._read_cache_entry(key)
+            return float(entry[1]) if entry else None
+        query = "SELECT timestamp FROM api_cache WHERE key = :k"
+        try:
+            with get_db_connection() as conn:
+                row = _exec(conn, query, {"k": key}).fetchone()
+                if row:
+                    ts_raw = row["timestamp"] if isinstance(row, dict) else row[0]
+                    return float(ts_raw) if ts_raw is not None else None
+        except Exception as e:
+            print(f"[OddsAPI] Cache Timestamp Read Error: {e}")
+        mem = self._mem_cache.get(key)
+        return float(mem[1]) if mem else None
+
     def _read_cache_entry(self, key: str) -> Optional[Tuple[Any, float]]:
         """Read (parsed_payload, timestamp) from DB cache (or memory fallback)."""
         if self._db_disabled():
@@ -294,10 +311,6 @@ class OddsAPIClient:
         cost = self.estimate_credit_cost(mkts, bookmakers=books)
         state = self._load_quota_state()
 
-        cached_entry = self._read_cache_entry(self.SHARP_CACHE_KEY)
-        cached_events = cached_entry[0] if (cached_entry and isinstance(cached_entry[0], list)) else []
-        cache_age = (time.time() - float(cached_entry[1])) if cached_entry else None
-
         active_games, mins_to_next = self._active_ncaam_tip_window(horizon_hours=10)
         if not force and active_games <= 0:
             return {
@@ -308,16 +321,19 @@ class OddsAPIClient:
                 "budget": self.get_budget_status(),
             }
 
+        cache_ts = self._read_cache_timestamp(self.SHARP_CACHE_KEY)
+        cache_age = (time.time() - float(cache_ts)) if cache_ts is not None else None
+
         # Peak pre-tip TTL (90m within 3.5h lock window), else 6h quiet TTL -> covers morning, afternoon & evening slates within 14 cr/day
         peak_ttl = self._env_int("ODDS_API_PEAK_TTL_SECONDS", 5400)
         quiet_ttl = self._env_int("ODDS_API_QUIET_TTL_SECONDS", 21600)
         eff_ttl = peak_ttl if (mins_to_next is not None and mins_to_next <= 210.0) else quiet_ttl
 
-        if not force and cached_entry is not None and cache_age is not None and cache_age < eff_ttl:
+        if not force and cache_age is not None and cache_age < eff_ttl:
             return {
                 "status": "cache_fresh",
                 "source": "cache",
-                "events": cached_events,
+                "events": [],
                 "credits_spent": 0,
                 "cache_age_seconds": int(cache_age),
                 "ttl_seconds": int(eff_ttl),
@@ -328,8 +344,8 @@ class OddsAPIClient:
         if not ok:
             return {
                 "status": reason,
-                "source": "stale_cache" if cached_events else "skipped",
-                "events": cached_events,
+                "source": "skipped",
+                "events": [],
                 "credits_spent": 0,
                 "budget": self.get_budget_status(),
             }
@@ -352,8 +368,8 @@ class OddsAPIClient:
                 )
                 return {
                     "status": f"http_{resp.status_code}",
-                    "source": "stale_cache" if cached_events else "error",
-                    "events": cached_events,
+                    "source": "error",
+                    "events": [],
                     "credits_spent": 0,
                     "budget": self.get_budget_status(),
                 }
@@ -374,8 +390,8 @@ class OddsAPIClient:
             self._record_api_response(state, cost, error=str(e))
             return {
                 "status": "request_error",
-                "source": "stale_cache" if cached_events else "error",
-                "events": cached_events,
+                "source": "error",
+                "events": [],
                 "credits_spent": 0,
                 "budget": self.get_budget_status(),
             }

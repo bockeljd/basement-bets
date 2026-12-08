@@ -1,9 +1,8 @@
 name: NCAAM Prospective Spread Study
 on:
-  workflow_run:
-    workflows: ["NCAAM Frequent Jobs"]
-    branches: [main]
-    types: [completed]
+  schedule:
+    # Run during pregame slate windows instead of firing after every 30m job
+    - cron: '25 14,17,20,23,2 * * *'
   workflow_dispatch:
 concurrency:
   group: ncaam-prospective-spread-study
@@ -23,36 +22,3 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DB_REUSE_CONNECTION: "1"
         run: python3 -m src.services.ncaam_spread_study
-
-  dec01-release-comparison:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.workflow_run.created_at, '2026-12-01') || startsWith(github.event.workflow_run.created_at, '2026-12-02') || startsWith(github.event.workflow_run.created_at, '2026-12-03')
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - name: Check experiment window
-        id: window
-        run: |
-          day=$(TZ=America/New_York date +%F)
-          if [[ "$day" == 2026-12-01 || "$day" == 2026-12-02 ]]; then echo "active=true" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/checkout@v4
-        if: steps.window.outputs.active == 'true'
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        if: steps.window.outputs.active == 'true'
-        with:
-          python-version: '3.11'
-      - if: steps.window.outputs.active == 'true'
-        run: pip install -r requirements-worker.txt
-      - name: Capture release decisions and grade changed tickets
-        if: steps.window.outputs.active == 'true'
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          BACKTEST_NO_NETWORK: '1'
-          DB_REUSE_CONNECTION: '1'
-        run: python -m scripts.ncaam_dec01_release_comparison --capture --near-lock --track
-      - uses: actions/upload-artifact@v4
-        if: steps.window.outputs.active == 'true'
-        with:
-          name: dec01-release-lock-comparison
-          path: NCAAM Dec 1 release lock comparison.json
