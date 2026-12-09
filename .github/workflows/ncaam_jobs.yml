@@ -4,9 +4,9 @@ name: NCAAM Frequent Jobs
 on:
   schedule:
     # Jittered off-minute crons avoid GitHub's :00/:15/:30/:45 queue throttling ($0 free)
-    # 30m cadence across active daytime & evening slate (15:00-03:59 UTC / 10am-11pm EST)
-    - cron: '13,43 15-23 * * *'
-    - cron: '13,43 0-3 * * *'
+    # Hourly cadence across active daytime & evening slate (15:00-03:59 UTC / 10am-11pm EST)
+    - cron: '13 15-23 * * *'
+    - cron: '13 0-3 * * *'
     - cron: '12 11-14 * * *'
     - cron: '17 5,9 * * *'
   workflow_dispatch:
@@ -15,6 +15,11 @@ on:
         description: 'Backfill and grade all historical pending predictions'
         required: false
         default: 'false'
+        type: boolean
+      full_horizon:
+        description: 'Refresh 3-day horizon instead of today only'
+        required: false
+        default: false
         type: boolean
 
 concurrency:
@@ -90,7 +95,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DB_REUSE_CONNECTION: "1"
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ inputs.full_horizon }}" = "true" ]; then
             export TOP_PICKS_DAYS=3
           else
             utc_h=$((10#$(date -u +%H)))
@@ -134,7 +139,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           utc_h=$((10#$(date -u +%H)))
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ "$utc_h" -ge 5 ] && [ "$utc_h" -le 10 ]; then
+          if [ "${{ inputs.full_horizon }}" != "true" ] && [ "$utc_h" -ge 5 ] && [ "$utc_h" -le 10 ]; then
             echo "[PARLAY_SYNC] Overnight quiet window; skipping."
             exit 0
           fi

@@ -449,7 +449,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leagueFilter, selectedDate]);
 
-  // Quietly poll live in-game scores every 60s when viewing today's active slate
+  // Quietly poll live in-game scores every 3m when viewing today's active slate (skip when tab hidden)
   useEffect(() => {
     if (selectedDate !== getTodayEtStr()) return undefined;
     const nowMs = Date.now();
@@ -464,6 +464,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
 
     let active = true;
     const timer = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await api.get('/api/board', {
           params: { league: leagueFilter, date: selectedDate, days: BOARD_DAYS_DEFAULT, live: true },
@@ -474,7 +475,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       } catch {
         // Ignore silent live-poll errors
       }
-    }, 60000);
+    }, 180000);
     return () => { active = false; clearInterval(timer); };
   }, [edges, leagueFilter, selectedDate, BOARD_DAYS_DEFAULT]);
 

@@ -495,7 +495,7 @@ class NetRatingsClient:
                 if resolved_date:
                     fetched = _exec(
                         db_conn,
-                        "SELECT * FROM ncaam_net_rankings_daily WHERE asof_date = :d ORDER BY rank ASC NULLS LAST",
+                        "SELECT school, rank, prev, record, conf, home, road, neutral, quad1, quad2, quad3, quad4, asof_date FROM ncaam_net_rankings_daily WHERE asof_date = :d ORDER BY rank ASC NULLS LAST",
                         {"d": resolved_date},
                     ).fetchall()
                     raw_rows = [dict(r) for r in fetched]
