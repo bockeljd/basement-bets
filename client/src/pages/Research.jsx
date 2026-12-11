@@ -49,6 +49,7 @@ import {
   getProjectedScore,
   getLiveGameStatus,
   dedupeBoardGames,
+  mergeLiveScoresIntoBoard,
   getOutcomeOutlineClasses,
   buildCachedAnalysisResult,
   fetchWithRetry,
@@ -449,35 +450,69 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leagueFilter, selectedDate]);
 
-  // Quietly poll live in-game scores every 3m when viewing today's active slate (skip when tab hidden)
-  useEffect(() => {
-    if (selectedDate !== getTodayEtStr()) return undefined;
+  const hasActiveLiveWindow = useMemo(() => {
+    if (selectedDate !== getTodayEtStr()) return false;
     const nowMs = Date.now();
-    const hasActiveWindow = (edges || []).some((g) => {
+    return (edges || []).some((g) => {
       const liveInfo = getLiveGameStatus(g);
       if (liveInfo.isLive) return true;
       if (liveInfo.isFinal) return false;
       const st = g?.start_time ? new Date(g.start_time).getTime() : 0;
-      return st > 0 && st <= nowMs + 10 * 60 * 1000 && st >= nowMs - 4 * 3600 * 1000;
+      return st > 0 && st <= nowMs + 15 * 60 * 1000 && st >= nowMs - 5 * 3600 * 1000;
     });
-    if (!hasActiveWindow) return undefined;
+  }, [edges, selectedDate]);
+
+  const lastLivePollAtRef = useRef(0);
+
+  // Quietly poll live scores (zero-DB ESPN feed every 45s for NCAAM; 3m fallback for other leagues)
+  useEffect(() => {
+    if (!hasActiveLiveWindow) return undefined;
 
     let active = true;
-    const timer = setInterval(async () => {
+    const pollScores = async ({ checkCooldown = false } = {}) => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      const nowMs = Date.now();
+      if (checkCooldown && nowMs - lastLivePollAtRef.current < 20000) return;
+      lastLivePollAtRef.current = nowMs;
       try {
-        const res = await api.get('/api/board', {
-          params: { league: leagueFilter, date: selectedDate, days: BOARD_DAYS_DEFAULT, live: true },
-        });
-        if (active && Array.isArray(res?.data)) {
-          setEdges(dedupeBoardGames(res.data));
+        if (leagueFilter === 'NCAAM') {
+          const res = await api.get('/api/ncaam/live-scores', {
+            params: { date: selectedDate, days: 1, _t: nowMs },
+          });
+          if (active && Array.isArray(res?.data?.games)) {
+            setEdges((prev) => mergeLiveScoresIntoBoard(prev, res.data.games));
+          }
+        } else {
+          const res = await api.get('/api/board', {
+            params: { league: leagueFilter, date: selectedDate, days: BOARD_DAYS_DEFAULT, live: true },
+          });
+          if (active && Array.isArray(res?.data)) {
+            setEdges(dedupeBoardGames(res.data));
+          }
         }
       } catch {
         // Ignore silent live-poll errors
       }
-    }, 180000);
-    return () => { active = false; clearInterval(timer); };
-  }, [edges, leagueFilter, selectedDate, BOARD_DAYS_DEFAULT]);
+    };
+
+    const intervalMs = leagueFilter === 'NCAAM' ? 45000 : 180000;
+    const timer = setInterval(() => {
+      void pollScores();
+    }, intervalMs);
+
+    const onResume = () => {
+      void pollScores({ checkCooldown: true });
+    };
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('focus', onResume);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('focus', onResume);
+    };
+  }, [hasActiveLiveWindow, leagueFilter, selectedDate, BOARD_DAYS_DEFAULT]);
 
   useEffect(() => {
     if (leagueFilter !== 'NCAAM' && activeSubTab === 'parlays') {

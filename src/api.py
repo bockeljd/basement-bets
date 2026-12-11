@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.security.api_key import APIKeyHeader
 import os
+import re
 
 from src.models.odds_client import OddsAPIClient
 from src.sync_jobs import queue_draftkings_job
@@ -103,6 +104,7 @@ async def check_access_key(request: Request, call_next):
             "/api/ncaam/publication-status",
             "/api/ncaam/matchup-profiles",
             "/api/ncaam/today-bundle",
+            "/api/ncaam/live-scores",
             "/api/ncaam/bracket/current",
             "/api/ncaam/bracket/current/debug",
             f"/api/ncaam/bracket/{active_bracket_year}",
@@ -2898,6 +2900,18 @@ def _norm_live_team_key(name: Optional[str]) -> str:
         ("U.S.C. Upstate", "USC Upstate"),
         ("Long Island University", "LIU"),
         ("L.I.U.", "LIU"),
+        ("Long Beach State 49ers", "Long Beach State Beach"),
+        ("Long Beach St. 49ers", "Long Beach State Beach"),
+        ("Long Beach St 49ers", "Long Beach State Beach"),
+        ("Loyola (IL)", "Loyola Chicago"),
+        ("Loyola IL", "Loyola Chicago"),
+        ("Loyola (MD)", "Loyola Maryland"),
+        ("Loyola MD", "Loyola Maryland"),
+        ("Loyola (LA)", "Loyola New Orleans"),
+        ("California Bears", "California Golden Bears"),
+        ("Cal Bears", "California Golden Bears"),
+        ("Hawai'i", "Hawaii"),
+        ("San José State", "San Jose State"),
         ("St. Francis", "Saint Francis"),
         ("UConn", "Connecticut"),
         ("Ole Miss", "Mississippi"),
@@ -2907,8 +2921,28 @@ def _norm_live_team_key(name: Optional[str]) -> str:
         ("St. ", "St "),
     ]
     for a, b in replacements:
-        s = s.replace(a, b)
+        s = re.sub(re.escape(a), b, s, flags=re.IGNORECASE)
     return normalize_ncaam_team_key(s)
+
+
+def _live_team_candidate_keys(name: Optional[str]) -> list[str]:
+    """Return ordered live-matching keys (full normalized key, then 1-2 word mascot-trimmed school prefixes)."""
+    if not name:
+        return []
+    raw = str(name).strip()
+    if not raw:
+        return []
+    keys: list[str] = []
+    full_key = _norm_live_team_key(raw)
+    if full_key:
+        keys.append(full_key)
+    words = raw.split()
+    for drop in (1, 2):
+        if len(words) - drop >= 2:
+            prefix_key = _norm_live_team_key(" ".join(words[:-drop]))
+            if prefix_key and prefix_key not in keys:
+                keys.append(prefix_key)
+    return keys
 
 
 def _fetch_espn_live_scoreboard_date(yyyymmdd: str) -> list[dict]:
@@ -3311,6 +3345,20 @@ def _enrich_ncaam_board_with_live_scores(items: list[dict], start_date, end_date
             if len(direct) + len(reverse) == 1:
                 swapped = bool(reverse)
                 matched = (direct or reverse)[0]
+            else:
+                home_cands = _live_team_candidate_keys(item.get("home_team"))
+                away_cands = _live_team_candidate_keys(item.get("away_team"))
+                uniq_matches: dict[str, tuple[dict, bool]] = {}
+                for hc in home_cands:
+                    for ac in away_cands:
+                        for cand in by_pair.get((day, hc, ac), []):
+                            cid = str(cand.get("espn_id") or id(cand))
+                            uniq_matches.setdefault(cid, (cand, False))
+                        for cand in by_pair.get((day, ac, hc), []):
+                            cid = str(cand.get("espn_id") or id(cand))
+                            uniq_matches.setdefault(cid, (cand, True))
+                if len(uniq_matches) == 1:
+                    matched, swapped = next(iter(uniq_matches.values()))
 
         if not matched:
             continue
@@ -3397,6 +3445,55 @@ def _ensure_events_venue_columns() -> None:
     except Exception:
         pass
     _EVENTS_VENUE_COLS_ENSURED = True
+
+
+@app.get("/api/ncaam/live-scores")
+async def get_ncaam_live_scores(date: Optional[str] = None, days: int = 1):
+    """Lightweight live-scoreboard feed from ESPN with zero database queries."""
+    from zoneinfo import ZoneInfo
+
+    if date:
+        try:
+            start_date = datetime.strptime(str(date).strip()[:10], "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Expected YYYY-MM-DD")
+    else:
+        start_date = datetime.now(ZoneInfo("America/New_York")).date()
+
+    try:
+        days_clamped = max(1, min(int(days), 2))
+    except Exception:
+        days_clamped = 1
+
+    games: list[dict] = []
+    for offset in range(days_clamped):
+        d = start_date + timedelta(days=offset)
+        day_iso = d.isoformat()
+        for g in _fetch_espn_live_scoreboard_date(d.strftime("%Y%m%d")):
+            games.append({
+                "espn_id": g.get("espn_id"),
+                "day_et": day_iso,
+                "home_variants": sorted(g.get("home_variants") or ()),
+                "away_variants": sorted(g.get("away_variants") or ()),
+                "live_status": g.get("live_status"),
+                "final": bool(g.get("final")),
+                "home_score": g.get("home_score"),
+                "away_score": g.get("away_score"),
+                "home_score_1h": g.get("home_score_1h"),
+                "away_score_1h": g.get("away_score_1h"),
+                "period": g.get("period"),
+                "clock": g.get("clock"),
+                "status_detail": g.get("status_detail") or "",
+            })
+
+    return JSONResponse(
+        content={
+            "date": start_date.isoformat(),
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "games": games,
+        },
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
 
 
 def _build_board_data(league: str, date: Optional[str] = None, days: int = 1, live: bool = True):

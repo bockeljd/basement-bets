@@ -20,6 +20,8 @@ import {
   lookupTopPickForGame,
   makeMatchupKey,
   mapTopPicksPayload,
+  mergeLiveScoresIntoBoard,
+  normLiveTeamKey,
   officialSlatePlays,
   normalizeBoardTeamKey,
   normalizeMovementTag,
@@ -922,5 +924,79 @@ describe('Cover-probability quality weighting & retail-lag timing copy', () => {
     expect(retailLag.action).toBe('BET_NOW');
     expect(retailLag.reason).toContain('lagging behind market consensus');
     expect(retailLag.reason).not.toContain('sharp books');
+  });
+});
+
+describe('Live scoreboard merging and alias normalization', () => {
+  it('merges live scores across ESPN aliases and preserves identity when unchanged', () => {
+    expect(normLiveTeamKey('Long Beach State 49ers')).toBe(normLiveTeamKey('Long Beach State Beach'));
+    expect(normLiveTeamKey('Loyola (IL) Ramblers')).toBe(normLiveTeamKey('Loyola Chicago Ramblers'));
+
+    const board = [
+      {
+        id: 'action:ncaam:10',
+        day_et: '2026-12-10',
+        home_team: 'Illinois State Redbirds',
+        away_team: 'Long Beach State 49ers',
+        status: 'inprogress',
+        home_score: null,
+        away_score: null,
+        final: null,
+      },
+      {
+        id: 'action:ncaam:11',
+        day_et: '2026-12-10',
+        home_team: 'Howard Bison',
+        away_team: 'Loyola (IL) Ramblers',
+        status: 'scheduled',
+        home_score: null,
+        away_score: null,
+        final: null,
+      },
+    ];
+
+    const liveGames = [
+      {
+        espn_id: '401001',
+        day_et: '2026-12-10',
+        home_variants: ['illinoisstateredbirds', 'illinoisstate'],
+        away_variants: ['longbeachstatebeach', 'longbeachstate'],
+        live_status: 'IN_PROGRESS',
+        final: false,
+        home_score: 48,
+        away_score: 44,
+        period: 2,
+        clock: '11:05',
+        status_detail: '11:05 - 2nd',
+      },
+      {
+        espn_id: '401002',
+        day_et: '2026-12-10',
+        home_variants: ['loyolachicagoramblers', 'loyolachicago'],
+        away_variants: ['howardbison', 'howard'],
+        live_status: 'HALFTIME',
+        final: false,
+        home_score: 36,
+        away_score: 29,
+        period: 1,
+        clock: '0:00',
+        status_detail: 'Halftime',
+      },
+    ];
+
+    const merged = mergeLiveScoresIntoBoard(board, liveGames);
+    expect(merged[0].home_score).toBe(48);
+    expect(merged[0].away_score).toBe(44);
+    expect(merged[0].status).toBe('IN_PROGRESS');
+    expect(merged[0].clock).toBe('11:05');
+
+    // Neutral-site orientation flip: Howard is home on board, away in ESPN -> scores flipped cleanly
+    expect(merged[1].home_score).toBe(29);
+    expect(merged[1].away_score).toBe(36);
+    expect(merged[1].status).toBe('HALFTIME');
+
+    // Repeating with identical payload returns the exact same reference
+    const repeat = mergeLiveScoresIntoBoard(merged, liveGames);
+    expect(repeat).toBe(merged);
   });
 });

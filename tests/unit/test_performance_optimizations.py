@@ -484,3 +484,90 @@ def test_financials_and_history_server_caches_and_invalidation(monkeypatch):
         api_mod.app.dependency_overrides.clear()
 
 
+def test_live_scores_endpoint_zero_db_and_espn_name_matching(monkeypatch):
+    from src import api as api_mod
+    from src import database as db_mod
+
+    assert api_mod._norm_live_team_key("Long Beach State 49ers") == api_mod._norm_live_team_key("Long Beach State Beach")
+    assert api_mod._norm_live_team_key("Loyola (IL) Ramblers") == api_mod._norm_live_team_key("Loyola Chicago Ramblers")
+
+    fake_espn = [
+        {
+            "espn_id": "401001",
+            "home_variants": {"illinoisstateredbirds", "illinoisstate"},
+            "away_variants": {"longbeachstatebeach", "longbeachstate"},
+            "live_status": "IN_PROGRESS",
+            "final": False,
+            "home_score": 41,
+            "away_score": 38,
+            "home_score_1h": 35,
+            "away_score_1h": 31,
+            "period": 2,
+            "clock": "14:22",
+            "status_detail": "14:22 - 2nd",
+        },
+        {
+            "espn_id": "401002",
+            "home_variants": {"howardbison", "howard"},
+            "away_variants": {"loyolachicagoramblers", "loyolachicago"},
+            "live_status": "HALFTIME",
+            "final": False,
+            "home_score": 30,
+            "away_score": 33,
+            "home_score_1h": 30,
+            "away_score_1h": 33,
+            "period": 1,
+            "clock": "0:00",
+            "status_detail": "Halftime",
+        },
+    ]
+
+    board = [
+        {
+            "id": "action:ncaam:1",
+            "day_et": "2026-12-10",
+            "home_team": "Illinois State Redbirds",
+            "away_team": "Long Beach State 49ers",
+            "start_time": datetime.now(timezone.utc).isoformat(),
+            "status": "inprogress",
+            "final": None,
+            "total_line": 144.5,
+            "home_spread": -6.5,
+        },
+        {
+            "id": "action:ncaam:2",
+            "day_et": "2026-12-10",
+            "home_team": "Howard Bison",
+            "away_team": "Loyola (IL) Ramblers",
+            "start_time": datetime.now(timezone.utc).isoformat(),
+            "status": "inprogress",
+            "final": None,
+            "total_line": 140.5,
+            "home_spread": 4.5,
+        },
+    ]
+
+    with patch("src.api._fetch_espn_live_scoreboard_date", return_value=fake_espn), patch(
+        "src.services.live_calibration_service.maybe_record_live_snapshots", return_value=None
+    ):
+        api_mod._enrich_ncaam_board_with_live_scores(board, date(2026, 12, 10), date(2026, 12, 10))
+
+    assert board[0]["home_score"] == 41 and board[0]["away_score"] == 38
+    assert board[0]["live_status"] == "IN_PROGRESS" and board[0]["clock"] == "14:22"
+    assert board[1]["home_score"] == 30 and board[1]["away_score"] == 33
+    assert board[1]["live_status"] == "HALFTIME"
+
+    client = TestClient(api_mod.app)
+    with patch.object(db_mod, "get_db_connection", side_effect=AssertionError("DB must not be called")), patch(
+        "src.api._fetch_espn_live_scoreboard_date", return_value=fake_espn
+    ):
+        resp = client.get("/api/ncaam/live-scores?date=2026-12-10")
+        assert resp.status_code == 200
+        assert resp.headers.get("cache-control") == "no-store, max-age=0"
+        data = resp.json()
+        assert data["date"] == "2026-12-10"
+        assert len(data["games"]) == 2
+        assert sorted(data["games"][0]["away_variants"]) == ["longbeachstate", "longbeachstatebeach"]
+
+
+

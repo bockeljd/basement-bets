@@ -2989,3 +2989,174 @@ export function officialSlatePlays(tickets, games, forecasts, provisional = []) 
 
   return [...lockedList, ...provisionalList];
 }
+
+const LIVE_TEAM_REPLACEMENTS = [
+  [/\blong beach st(?:ate)?\.?\s*49ers\b/gi, 'Long Beach State Beach'],
+  [/\bloyola\s*\(?\s*il\s*\)?\b/gi, 'Loyola Chicago'],
+  [/\bloyola\s*\(?\s*md\s*\)?\b/gi, 'Loyola Maryland'],
+  [/\bloyola\s*\(?\s*la\s*\)?\b/gi, 'Loyola New Orleans'],
+  [/\b(?:california|cal)\s+bears\b/gi, 'California Golden Bears'],
+  [/hawai['’]?i/gi, 'Hawaii'],
+  [/\buconn\b/gi, 'Connecticut'],
+  [/\bole miss\b/gi, 'Mississippi'],
+  [/\bmiami\s*\(\s*oh\s*\)/gi, 'Miami OH'],
+  [/\bmiami\s*\(\s*fl\s*\)/gi, 'Miami FL'],
+];
+
+export function normLiveTeamKey(name) {
+  if (!name) return '';
+  let s = String(name).trim();
+  for (const [pattern, replacement] of LIVE_TEAM_REPLACEMENTS) {
+    s = s.replace(pattern, replacement);
+  }
+  return normalizeBoardTeamKey(s);
+}
+
+export function liveTeamCandidateKeys(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return [];
+  const keys = [];
+  const fullKey = normLiveTeamKey(raw);
+  if (fullKey) keys.push(fullKey);
+  const words = raw.split(/\s+/).filter(Boolean);
+  for (const drop of [1, 2]) {
+    if (words.length - drop >= 2) {
+      const prefixKey = normLiveTeamKey(words.slice(0, words.length - drop).join(' '));
+      if (prefixKey && !keys.includes(prefixKey)) {
+        keys.push(prefixKey);
+      }
+    }
+  }
+  return keys;
+}
+
+/**
+ * Merge lightweight `/api/ncaam/live-scores` records into the current board array
+ * without triggering DB queries or unnecessary re-renders when nothing changed.
+ */
+export function mergeLiveScoresIntoBoard(boardGames, liveGames) {
+  if (!Array.isArray(boardGames) || boardGames.length === 0) return boardGames;
+  if (!Array.isArray(liveGames) || liveGames.length === 0) return boardGames;
+
+  const byEspnId = new Map();
+  const byPair = new Map();
+  for (const g of liveGames) {
+    if (!g || typeof g !== 'object') continue;
+    const eid = g.espn_id ? String(g.espn_id) : '';
+    if (eid) byEspnId.set(eid, g);
+    const day = String(g.day_et || '');
+    const hVars = Array.isArray(g.home_variants) ? g.home_variants : [];
+    const aVars = Array.isArray(g.away_variants) ? g.away_variants : [];
+    for (const hk of hVars) {
+      for (const ak of aVars) {
+        const key = `${day}|${hk}|${ak}`;
+        const list = byPair.get(key) || [];
+        list.push(g);
+        byPair.set(key, list);
+      }
+    }
+  }
+
+  let anyChanged = false;
+  const nextBoard = boardGames.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    let matched = null;
+    let swapped = false;
+
+    const itemId = String(item.id || '');
+    if (itemId.startsWith('espn:ncaam:')) {
+      matched = byEspnId.get(itemId.split(':').pop()) || null;
+    }
+
+    if (!matched) {
+      const day = String(item.day_et || '').slice(0, 10);
+      const hk = normLiveTeamKey(item.home_team);
+      const ak = normLiveTeamKey(item.away_team);
+      const direct = byPair.get(`${day}|${hk}|${ak}`) || [];
+      const reverse = byPair.get(`${day}|${ak}|${hk}`) || [];
+      if (direct.length + reverse.length === 1) {
+        swapped = reverse.length === 1 && direct.length === 0;
+        matched = (direct.length ? direct : reverse)[0];
+      } else {
+        const homeCands = liveTeamCandidateKeys(item.home_team);
+        const awayCands = liveTeamCandidateKeys(item.away_team);
+        const uniq = new Map();
+        for (const hc of homeCands) {
+          for (const ac of awayCands) {
+            for (const cand of byPair.get(`${day}|${hc}|${ac}`) || []) {
+              const cid = String(cand.espn_id || `${cand.home_score}:${cand.away_score}`);
+              if (!uniq.has(cid)) uniq.set(cid, { cand, swapped: false });
+            }
+            for (const cand of byPair.get(`${day}|${ac}|${hc}`) || []) {
+              const cid = String(cand.espn_id || `${cand.home_score}:${cand.away_score}`);
+              if (!uniq.has(cid)) uniq.set(cid, { cand, swapped: true });
+            }
+          }
+        }
+        if (uniq.size === 1) {
+          const hit = Array.from(uniq.values())[0];
+          matched = hit.cand;
+          swapped = hit.swapped;
+        }
+      }
+    }
+
+    if (!matched) return item;
+
+    const nextLiveStatus = matched.live_status ?? item.live_status;
+    const nextStatus =
+      matched.live_status === 'IN_PROGRESS' || matched.live_status === 'HALFTIME' || matched.live_status === 'FINAL'
+        ? matched.live_status
+        : item.status;
+    const nextStatusDetail = matched.status_detail || item.status_detail || '';
+    const nextClock = matched.clock !== undefined ? matched.clock : item.clock;
+    const nextPeriod = matched.period !== undefined ? matched.period : item.period;
+
+    const hasMatchedScores = matched.home_score != null && matched.away_score != null;
+    const nextHomeScore =
+      hasMatchedScores && !item.final
+        ? (swapped ? matched.away_score : matched.home_score)
+        : item.home_score;
+    const nextAwayScore =
+      hasMatchedScores && !item.final
+        ? (swapped ? matched.home_score : matched.away_score)
+        : item.away_score;
+    const nextFinal = hasMatchedScores && matched.final ? true : item.final;
+
+    const has1H = matched.home_score_1h != null && matched.away_score_1h != null;
+    const nextHome1H = has1H ? (swapped ? matched.away_score_1h : matched.home_score_1h) : item.home_score_1h;
+    const nextAway1H = has1H ? (swapped ? matched.home_score_1h : matched.away_score_1h) : item.away_score_1h;
+
+    if (
+      nextLiveStatus === item.live_status &&
+      nextStatus === item.status &&
+      nextStatusDetail === (item.status_detail || '') &&
+      nextClock === item.clock &&
+      nextPeriod === item.period &&
+      nextHomeScore === item.home_score &&
+      nextAwayScore === item.away_score &&
+      nextFinal === item.final &&
+      nextHome1H === item.home_score_1h &&
+      nextAway1H === item.away_score_1h
+    ) {
+      return item;
+    }
+
+    anyChanged = true;
+    return {
+      ...item,
+      live_status: nextLiveStatus,
+      status: nextStatus,
+      status_detail: nextStatusDetail,
+      clock: nextClock,
+      period: nextPeriod,
+      home_score: nextHomeScore,
+      away_score: nextAwayScore,
+      final: nextFinal,
+      home_score_1h: nextHome1H,
+      away_score_1h: nextAway1H,
+    };
+  });
+
+  return anyChanged ? nextBoard : boardGames;
+}
