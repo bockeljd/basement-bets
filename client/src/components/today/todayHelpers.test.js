@@ -23,6 +23,7 @@ import {
   mergeLiveScoresIntoBoard,
   normLiveTeamKey,
   officialSlatePlays,
+  summarizeParlayLiveStatus,
   normalizeBoardTeamKey,
   normalizeMovementTag,
   resolveMatchupRecords,
@@ -998,5 +999,201 @@ describe('Live scoreboard merging and alias normalization', () => {
     // Repeating with identical payload returns the exact same reference
     const repeat = mergeLiveScoresIntoBoard(merged, liveGames);
     expect(repeat).toBe(merged);
+  });
+});
+
+describe('summarizeParlayLiveStatus', () => {
+  it('computes parlay trending win/loss, live scores, win prob, settled outcomes, and matchup fallback', () => {
+    const gamesById = new Map([
+      [
+        'g1',
+        {
+          id: 'g1',
+          day_et: '2026-12-10',
+          home_team: 'Fordham Rams',
+          away_team: 'Bryant Bulldogs',
+          status: 'IN_PROGRESS',
+          home_score: 62,
+          away_score: 48,
+          period: 2,
+          clock: '8:00',
+          total_line: 138.5,
+          home_spread: -12.5,
+        },
+      ],
+      [
+        'g2',
+        {
+          id: 'g2',
+          day_et: '2026-12-10',
+          home_team: 'Iowa Hawkeyes',
+          away_team: 'Iowa State Cyclones',
+          status: 'IN_PROGRESS',
+          home_score: 45,
+          away_score: 52,
+          period: 2,
+          clock: '10:00',
+          total_line: 146.5,
+          home_spread: 4.5,
+        },
+      ],
+      [
+        'g3',
+        {
+          id: 'g3',
+          day_et: '2026-12-10',
+          home_team: 'Portland Pilots',
+          away_team: 'Lamar Cardinals',
+          status: 'FINAL',
+          final: true,
+          home_score: 88,
+          away_score: 79,
+        },
+      ],
+    ]);
+
+    const gamesByMatchup = new Map([
+      [
+        makeMatchupKey('2026-12-10', 'Virginia Tech Hokies', 'Maryland-Eastern Shore Hawks'),
+        {
+          id: 'g4',
+          day_et: '2026-12-10',
+          home_team: 'Virginia Tech Hokies',
+          away_team: 'Maryland-Eastern Shore Hawks',
+          status: 'IN_PROGRESS',
+          home_score: 30,
+          away_score: 52,
+          period: 2,
+          clock: '6:00',
+          total_line: 142.5,
+          home_spread: -22.5,
+        },
+      ],
+    ]);
+
+    // 1. Both live legs ahead -> Trending Win
+    const winParlay = summarizeParlayLiveStatus(
+      [
+        {
+          event_id: 'g1',
+          away_team: 'Bryant Bulldogs',
+          home_team: 'Fordham Rams',
+          team_pick: 'Fordham Rams -12.5',
+          market_type: 'SPREAD',
+          side: 'HOME',
+          market_line: -12.5,
+          win_prob: 0.56,
+        },
+        {
+          event_id: 'g2',
+          away_team: 'Iowa State Cyclones',
+          home_team: 'Iowa Hawkeyes',
+          team_pick: 'Iowa State Cyclones ML',
+          market_type: 'MONEYLINE',
+          side: 'AWAY',
+          win_prob: 0.65,
+        },
+      ],
+      gamesById,
+      gamesByMatchup
+    );
+    expect(winParlay.hasLive).toBe(true);
+    expect(winParlay.settledOutcome).toBeNull();
+    expect(winParlay.trendTone).toBe('win');
+    expect(winParlay.trendLabel).toBe('Trending Win');
+    expect(winParlay.liveParlayWinProb).toBeGreaterThan(0.3);
+    expect(winParlay.legs[0].liveInfo.pointsPerMinute).toBeGreaterThan(2);
+
+    // 2. Matchup fallback + one leg losing -> Trending Loss
+    const lossParlay = summarizeParlayLiveStatus(
+      [
+        {
+          event_id: 'different-id',
+          away_team: 'Maryland-Eastern Shore Hawks',
+          home_team: 'Virginia Tech Hokies',
+          start_time: '2026-12-11T00:00:00+00:00',
+          team_pick: 'UNDER 142.5',
+          market_type: 'TOTAL',
+          side: 'UNDER',
+          market_line: 142.5,
+          win_prob: 0.55,
+        },
+        {
+          event_id: 'g1',
+          away_team: 'Bryant Bulldogs',
+          home_team: 'Fordham Rams',
+          team_pick: 'Bryant Bulldogs +12.5',
+          market_type: 'SPREAD',
+          side: 'AWAY',
+          market_line: 12.5,
+          win_prob: 0.52,
+        },
+      ],
+      gamesById,
+      gamesByMatchup
+    );
+    expect(lossParlay.legs[0].liveGame?.id).toBe('g4');
+    expect(lossParlay.trendTone).toBe('loss');
+    expect(lossParlay.trendLabel).toBe('Trending Loss');
+
+    // 3. Settled WON leg + live leg -> 1 won · 1 live, combined prob reflects settled 1st leg
+    const partialWon = summarizeParlayLiveStatus(
+      [
+        {
+          event_id: 'g3',
+          away_team: 'Lamar Cardinals',
+          home_team: 'Portland Pilots',
+          team_pick: 'Portland Pilots ML',
+          market_type: 'MONEYLINE',
+          side: 'HOME',
+          win_prob: 0.6,
+        },
+        {
+          event_id: 'g2',
+          away_team: 'Iowa State Cyclones',
+          home_team: 'Iowa Hawkeyes',
+          team_pick: 'Iowa State Cyclones ML',
+          market_type: 'MONEYLINE',
+          side: 'AWAY',
+          win_prob: 0.65,
+        },
+      ],
+      gamesById,
+      gamesByMatchup
+    );
+    expect(partialWon.wonCount).toBe(1);
+    expect(partialWon.liveCount).toBe(1);
+    expect(partialWon.settledOutcome).toBeNull();
+    expect(partialWon.trendLabel).toBe('Trending Win');
+
+    // 4. Settled LOST leg immediately settles the parlay as LOST
+    const settledLoss = summarizeParlayLiveStatus(
+      [
+        {
+          event_id: 'g3',
+          away_team: 'Lamar Cardinals',
+          home_team: 'Portland Pilots',
+          team_pick: 'Lamar Cardinals ML',
+          market_type: 'MONEYLINE',
+          side: 'AWAY',
+          win_prob: 0.45,
+        },
+        {
+          event_id: 'g1',
+          away_team: 'Bryant Bulldogs',
+          home_team: 'Fordham Rams',
+          team_pick: 'Fordham Rams -12.5',
+          market_type: 'SPREAD',
+          side: 'HOME',
+          market_line: -12.5,
+          win_prob: 0.56,
+        },
+      ],
+      gamesById,
+      gamesByMatchup
+    );
+    expect(settledLoss.settledOutcome).toBe('LOST');
+    expect(settledLoss.liveParlayWinProb).toBe(0);
+    expect(settledLoss.lostCount).toBe(1);
   });
 });

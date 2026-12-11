@@ -3160,3 +3160,150 @@ export function mergeLiveScoresIntoBoard(boardGames, liveGames) {
 
   return anyChanged ? nextBoard : boardGames;
 }
+
+const toEtDayKey = (ts) => {
+  if (!ts) return '';
+  try {
+    const dt = new Date(ts);
+    if (!Number.isFinite(dt.getTime())) return String(ts).slice(0, 10);
+    return dt.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  } catch {
+    return String(ts).slice(0, 10);
+  }
+};
+
+const normParlayOutcome = (raw) => {
+  const up = String(raw || '').toUpperCase().trim();
+  if (up === 'WIN' || up === 'WON') return 'WON';
+  if (up === 'LOSS' || up === 'LOST') return 'LOST';
+  if (up === 'PUSH' || up === 'VOID') return 'PUSH';
+  return null;
+};
+
+/**
+ * Compute live scoreboard, pace, projected finish, and trending win/loss status
+ * for a parlay and each of its legs using the live-updated board map.
+ */
+export function summarizeParlayLiveStatus(legs, gamesById, gamesByMatchup, combo = null) {
+  const list = Array.isArray(legs) ? legs : [];
+  const comboDay = combo?.date_et ? String(combo.date_et).slice(0, 10) : '';
+
+  const legSummaries = list.map((leg) => {
+    const eid = leg?.event_id ? String(leg.event_id) : '';
+    let liveGame = eid && gamesById instanceof Map ? gamesById.get(eid) || null : null;
+
+    if (!liveGame && gamesByMatchup instanceof Map && leg?.away_team && leg?.home_team) {
+      const dayEt = toEtDayKey(leg.start_time) || comboDay;
+      if (dayEt) {
+        const directKey = makeMatchupKey(dayEt, leg.away_team, leg.home_team);
+        const reverseKey = makeMatchupKey(dayEt, leg.home_team, leg.away_team);
+        liveGame = (directKey && gamesByMatchup.get(directKey)) || (reverseKey && gamesByMatchup.get(reverseKey)) || null;
+      }
+    }
+
+    const selection = String(leg?.selection || leg?.team_pick || leg?.pick || '').trim();
+    const betType = leg?.market_type || leg?.bet_type || leg?.market || undefined;
+    const side =
+      leg?.side ||
+      (leg?.is_home_pick === true ? 'HOME' : leg?.is_home_pick === false ? 'AWAY' : undefined);
+    const legRec = {
+      ...leg,
+      selection,
+      pick: leg?.pick || selection,
+      bet_type: betType,
+      market_type: betType,
+      side,
+      market_line: leg?.market_line ?? leg?.line ?? leg?.bet_line ?? null,
+    };
+
+    const liveInfo = liveGame ? getLiveGameStatus(liveGame, legRec) : { state: 'UPCOMING', hasScore: false };
+    const storedOutcome = normParlayOutcome(leg?.outcome);
+    const liveVerdict = normParlayOutcome(liveInfo?.trendVerdict);
+    const effectiveOutcome = storedOutcome || liveVerdict || null;
+
+    return {
+      liveGame,
+      liveInfo,
+      effectiveOutcome,
+      legRec,
+    };
+  });
+
+  const wonCount = legSummaries.filter((l) => l.effectiveOutcome === 'WON').length;
+  const lostCount = legSummaries.filter((l) => l.effectiveOutcome === 'LOST').length;
+  const pushCount = legSummaries.filter((l) => l.effectiveOutcome === 'PUSH').length;
+  const liveCount = legSummaries.filter((l) => l.liveInfo?.isLive && !l.effectiveOutcome).length;
+  const upcomingCount = Math.max(0, legSummaries.length - wonCount - lostCount - pushCount - liveCount);
+
+  const hasLive = liveCount > 0;
+  const hasAnyScore = legSummaries.some((l) => l.liveInfo?.hasScore);
+
+  let settledOutcome = null;
+  if (lostCount > 0) {
+    settledOutcome = 'LOST';
+  } else if (legSummaries.length > 0 && wonCount + pushCount === legSummaries.length) {
+    settledOutcome = wonCount > 0 ? 'WON' : 'PUSH';
+  }
+
+  let liveParlayWinProb = null;
+  if (settledOutcome === 'LOST') {
+    liveParlayWinProb = 0;
+  } else if (settledOutcome === 'WON') {
+    liveParlayWinProb = 1;
+  } else if (legSummaries.length > 0 && (hasLive || hasAnyScore || wonCount > 0)) {
+    let prod = 1;
+    let usedAny = false;
+    for (let i = 0; i < legSummaries.length; i += 1) {
+      const ls = legSummaries[i];
+      const leg = list[i];
+      if (ls.effectiveOutcome === 'PUSH') continue;
+      usedAny = true;
+      if (ls.effectiveOutcome === 'WON') {
+        prod *= 1;
+      } else if (ls.liveInfo?.isLive && Number.isFinite(Number(ls.liveInfo?.liveWinProb))) {
+        prod *= clamp(Number(ls.liveInfo.liveWinProb), 0.01, 0.99);
+      } else {
+        const preWp = Number(leg?.win_prob);
+        prod *= Number.isFinite(preWp) && preWp > 0 && preWp < 1 ? preWp : 0.5;
+      }
+    }
+    if (usedAny) {
+      liveParlayWinProb = Number(clamp(prod, 0.01, 0.99).toFixed(4));
+    }
+  }
+
+  let trendTone = null;
+  let trendLabel = '';
+  if (!settledOutcome && (hasLive || hasAnyScore)) {
+    const startedLegs = legSummaries.filter(
+      (l) => l.effectiveOutcome || l.liveInfo?.isLive || l.liveInfo?.hasScore
+    );
+    if (startedLegs.some((l) => l.liveInfo?.coverTone === 'loss')) {
+      trendTone = 'loss';
+      trendLabel = 'Trending Loss';
+    } else if (
+      startedLegs.length > 0 &&
+      startedLegs.every((l) => l.effectiveOutcome === 'WON' || l.liveInfo?.coverTone === 'win')
+    ) {
+      trendTone = 'win';
+      trendLabel = 'Trending Win';
+    } else if (startedLegs.length > 0) {
+      trendTone = 'tossup';
+      trendLabel = 'Toss-up';
+    }
+  }
+
+  return {
+    legs: legSummaries,
+    hasLive,
+    hasAnyScore,
+    settledOutcome,
+    liveParlayWinProb,
+    trendTone,
+    trendLabel,
+    wonCount,
+    lostCount,
+    liveCount,
+    upcomingCount,
+  };
+}

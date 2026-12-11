@@ -1703,6 +1703,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           <Suspense fallback={<div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">Loading parlays...</div>}>
             <ParlayRecommendations
               date={selectedDate}
+              games={edges}
               onSelectDate={setSelectedDate}
               bankroll={bankroll}
               matchupProfiles={matchupProfiles}

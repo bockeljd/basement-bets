@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api/axios';
 import { loadCache } from '../utils/httpCache';
-import { Zap, Target, Home, TrendingUp, Percent, RefreshCw, PlusCircle, Lock, Clock, Eye, ChevronDown } from 'lucide-react';
+import { Zap, Target, Home, TrendingUp, TrendingDown, Activity, Percent, RefreshCw, PlusCircle, Lock, Clock, Eye, ChevronDown } from 'lucide-react';
 import { toEtDay } from '../utils/modelPerformance';
 import {
   formatTeamWithRecord,
@@ -9,6 +9,8 @@ import {
   getRecommendedBetSize,
   getOutcomeOutlineClasses,
   getParlayTimingGuidance,
+  makeMatchupKey,
+  summarizeParlayLiveStatus,
 } from './today/todayHelpers';
 
 const fmtPct = (x) => {
@@ -54,7 +56,15 @@ const PARLAY_TIMING_STYLE = {
   },
 };
 
-function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null, onAddBet = null }) {
+function ComboCard({
+  c,
+  color = 'amber',
+  bankroll = null,
+  matchupProfiles = null,
+  gamesById = null,
+  gamesByMatchup = null,
+  onAddBet = null,
+}) {
   const legs = c?.legs || [];
   const ac = ACCENT[color] || ACCENT.amber;
   const sizeInfo = getRecommendedBetSize(
@@ -69,10 +79,22 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
     bankroll
   );
 
-  const out = c?.outcome;
+  const parlayLive = summarizeParlayLiveStatus(legs, gamesById, gamesByMatchup, c);
+  const storedOut = c?.outcome && String(c.outcome).toUpperCase() !== 'PENDING' ? String(c.outcome).toUpperCase() : null;
+  const out = storedOut || parlayLive.settledOutcome;
   const surface = getOutcomeOutlineClasses(out, 'bet');
-  const timing = getParlayTimingGuidance(c);
+  const timing = !out && !parlayLive.hasLive && !parlayLive.hasAnyScore ? getParlayTimingGuidance(c) : null;
   const timingUi = timing ? PARLAY_TIMING_STYLE[timing.action] || PARLAY_TIMING_STYLE.BET_NOW : null;
+
+  const legStatusParts = [];
+  if (parlayLive.wonCount > 0) legStatusParts.push(`${parlayLive.wonCount} won`);
+  if (parlayLive.lostCount > 0) legStatusParts.push(`${parlayLive.lostCount} lost`);
+  if (parlayLive.liveCount > 0) legStatusParts.push(`${parlayLive.liveCount} live`);
+  if (parlayLive.upcomingCount > 0 && (parlayLive.hasLive || parlayLive.hasAnyScore)) {
+    legStatusParts.push(`${parlayLive.upcomingCount} upcoming`);
+  }
+  const liveProbText =
+    parlayLive.liveParlayWinProb != null ? ` (${Math.round(parlayLive.liveParlayWinProb * 100)}%)` : '';
 
   return (
     <div className={`relative overflow-hidden p-4 rounded-xl shadow-lg flex flex-col gap-3 transition-colors ${surface.cardCls}`}>
@@ -98,6 +120,11 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
               </span>
             </span>
           )}
+          {legStatusParts.length > 0 && (
+            <span className="text-[10px] font-semibold text-slate-300">
+              {legStatusParts.join(' · ')}
+            </span>
+          )}
         </div>
       )}
       {/* Header row */}
@@ -115,12 +142,38 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-2">
-          {out && out !== 'PENDING' && (
+        <div className="flex flex-wrap items-center gap-2">
+          {out && out !== 'PENDING' ? (
             <div className={`flex items-center gap-1 px-2 py-1 rounded-md border font-black text-[10px] uppercase tracking-wider ${surface.badgeCls}`}>
               {out}
             </div>
-          )}
+          ) : (parlayLive.hasLive || parlayLive.hasAnyScore) && parlayLive.trendLabel ? (
+            <div
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-bold ${
+                parlayLive.trendTone === 'win'
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                  : parlayLive.trendTone === 'loss'
+                    ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                    : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+              }`}
+            >
+              {parlayLive.hasLive && (
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
+              )}
+              {parlayLive.trendTone === 'win' ? (
+                <TrendingUp size={12} aria-hidden="true" />
+              ) : parlayLive.trendTone === 'loss' ? (
+                <TrendingDown size={12} aria-hidden="true" />
+              ) : (
+                <Activity size={12} aria-hidden="true" />
+              )}
+              <span>
+                {parlayLive.hasLive ? 'LIVE · ' : ''}
+                {parlayLive.trendLabel}
+                {liveProbText}
+              </span>
+            </div>
+          ) : null}
           <div className={`flex items-center gap-1 px-2 py-1 rounded-md border ${ac.bg} ${ac.border}`}>
             <TrendingUp size={13} className={ac.text} />
             <span className={`text-xs font-bold ${ac.text}`}>+{fmtPct(c?.ev)} Edge</span>
@@ -153,7 +206,13 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
       {/* Legs */}
       <div className="flex flex-col gap-3">
         {legs.map((leg, li) => {
-          const lOut = leg.outcome ? String(leg.outcome).toUpperCase() : 'PENDING';
+          const legLive = parlayLive.legs[li] || {};
+          const liveGame = legLive.liveGame || null;
+          const liveInfo = legLive.liveInfo || { state: 'UPCOMING', hasScore: false };
+          const storedLegOut = leg.outcome && String(leg.outcome).toUpperCase() !== 'PENDING'
+            ? String(leg.outcome).toUpperCase()
+            : null;
+          const lOut = storedLegOut || legLive.effectiveOutcome || 'PENDING';
           const price = Number(leg.price);
           const legEv = leg.win_prob != null && Math.abs(price) >= 100
             ? Number(leg.win_prob) * (1 + (price > 0 ? price / 100 : -100 / price)) - 1
@@ -161,7 +220,9 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
           const legSurface = getOutcomeOutlineClasses(lOut, 'bet');
           const lWon = legSurface.outcome === 'WON';
           const lLoss = legSurface.outcome === 'LOST';
-          const legAct = !legSurface.outcome && leg?.bet_timing?.action ? String(leg.bet_timing.action).toUpperCase() : '';
+          const legAct = !legSurface.outcome && !liveInfo.isLive && !liveInfo.hasScore && leg?.bet_timing?.action
+            ? String(leg.bet_timing.action).toUpperCase()
+            : '';
           const legTimingUi = legAct ? PARLAY_TIMING_STYLE[legAct] : null;
 
           const legProf = matchupProfiles?.[leg.event_id];
@@ -171,63 +232,176 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
               ? `${formatTeamWithRecord(leg.away_team, legAwayRec)} @ ${formatTeamWithRecord(leg.home_team, legHomeRec)}`
               : leg.matchup;
 
+          const awayShort = leg.away_team || liveGame?.away_team || 'Away';
+          const homeShort = leg.home_team || liveGame?.home_team || 'Home';
+          const legLiveBadgeText = legSurface.outcome
+            ? liveInfo.coverText || (lWon ? 'Leg Won' : lLoss ? 'Leg Lost' : 'Push')
+            : liveInfo.isLive && liveInfo.trendLabel
+              ? `${liveInfo.trendLabel}${liveInfo.liveWinProb != null ? ` (${Math.round(liveInfo.liveWinProb * 100)}%)` : ''}`
+              : liveInfo.coverText;
+          const legProjLine =
+            liveInfo.liveProjAwayScore != null && liveInfo.liveProjHomeScore != null
+              ? `${liveInfo.isFinal ? 'Final' : (liveInfo.isFirstHalfBet ? 'Proj. 1H Finish' : 'Proj. Finish')}: ${awayShort} ${liveInfo.liveProjAwayScore} – ${homeShort} ${liveInfo.liveProjHomeScore}`
+              : liveInfo.gameTrendText;
+
           return (
             <div
               key={li}
-              className={`flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5 sm:gap-3 ${legSurface.outcome ? `${legSurface.stripeCls} pl-2` : ''}`}
+              className={`flex flex-col gap-2 ${legSurface.outcome ? `${legSurface.stripeCls} pl-2` : ''}`}
             >
-              <div className="flex flex-col min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[10px] text-slate-500 font-bold uppercase">{fmtTime(leg.start_time)}</span>
-                  <span className="text-xs text-slate-400 font-medium break-words">{legMatchupDisplay}</span>
-                  {leg.home_spread != null && (
-                    <span className="text-[9px] font-mono font-bold text-sky-300 bg-sky-500/10 border border-sky-400/25 px-1.5 py-0.5 rounded-full">
-                      Home Spread {Number(leg.home_spread) > 0 ? `+${Number(leg.home_spread).toFixed(1)}` : Number(leg.home_spread).toFixed(1)}
-                    </span>
-                  )}
-                  {(leg.is_sweet_spot_7pt || (color === 'orange' && leg.is_home_pick)) && (
-                    <span className="text-[9px] font-bold text-orange-300 bg-orange-400/10 border border-orange-400/25 px-1.5 py-0.5 rounded-full uppercase tracking-wider">
-                      {leg.is_sweet_spot_7pt ? 'Strong home favorite' : 'Home Favorite'}
-                    </span>
-                  )}
-                  {(leg.is_smart_risk || String(leg.risk_tier || '').toUpperCase() === 'SMART_RISK') && (
-                    <span className="text-[9px] font-bold text-indigo-200 bg-indigo-500/15 border border-indigo-400/35 px-1.5 py-0.5 rounded-full uppercase tracking-wider">
-                      Higher risk
-                    </span>
-                  )}
-                  {leg.is_value_underdog && (
-                    <span className="text-[9px] font-bold text-emerald-200 bg-emerald-500/15 border border-emerald-400/35 px-1.5 py-0.5 rounded-full uppercase tracking-wider">
-                      Value underdog
-                    </span>
-                  )}
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5 sm:gap-3">
+                <div className="flex flex-col min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] text-slate-500 font-bold uppercase">{fmtTime(leg.start_time)}</span>
+                    <span className="text-xs text-slate-400 font-medium break-words">{legMatchupDisplay}</span>
+                    {leg.home_spread != null && (
+                      <span className="text-[9px] font-mono font-bold text-sky-300 bg-sky-500/10 border border-sky-400/25 px-1.5 py-0.5 rounded-full">
+                        Home Spread {Number(leg.home_spread) > 0 ? `+${Number(leg.home_spread).toFixed(1)}` : Number(leg.home_spread).toFixed(1)}
+                      </span>
+                    )}
+                    {(leg.is_sweet_spot_7pt || (color === 'orange' && leg.is_home_pick)) && (
+                      <span className="text-[9px] font-bold text-orange-300 bg-orange-400/10 border border-orange-400/25 px-1.5 py-0.5 rounded-full uppercase tracking-wider">
+                        {leg.is_sweet_spot_7pt ? 'Strong home favorite' : 'Home Favorite'}
+                      </span>
+                    )}
+                    {(leg.is_smart_risk || String(leg.risk_tier || '').toUpperCase() === 'SMART_RISK') && (
+                      <span className="text-[9px] font-bold text-indigo-200 bg-indigo-500/15 border border-indigo-400/35 px-1.5 py-0.5 rounded-full uppercase tracking-wider">
+                        Higher risk
+                      </span>
+                    )}
+                    {leg.is_value_underdog && (
+                      <span className="text-[9px] font-bold text-emerald-200 bg-emerald-500/15 border border-emerald-400/35 px-1.5 py-0.5 rounded-full uppercase tracking-wider">
+                        Value underdog
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    {Number.isFinite(legEv) && <span className="text-xs text-slate-400">{(legEv * 100).toFixed(1)}% edge</span>}
+                    <span className={`text-sm font-bold leading-snug break-words ${lWon ? 'text-emerald-300' : lLoss ? 'text-rose-300' : 'text-slate-200'}`}>{leg.team_pick}</span>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  {Number.isFinite(legEv) && <span className="text-xs text-slate-400">{(legEv * 100).toFixed(1)}% edge</span>}
-                  <span className={`text-sm font-bold leading-snug break-words ${lWon ? 'text-emerald-300' : lLoss ? 'text-rose-300' : 'text-slate-200'}`}>{leg.team_pick}</span>
+                <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                  {legTimingUi && (
+                    <span
+                      title={leg.bet_timing.reason || leg.bet_timing.label}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[9px] font-bold uppercase tracking-wider ${legTimingUi.badgeCls}`}
+                    >
+                      <legTimingUi.Icon size={10} aria-hidden="true" />
+                      <span>{leg.bet_timing.short_label || leg.bet_timing.label}</span>
+                    </span>
+                  )}
+                  {legSurface.outcome && (
+                    <span className={`px-1.5 py-0.5 rounded border text-[9px] font-black uppercase tracking-wider ${legSurface.badgeCls}`}>
+                      {legSurface.outcome}
+                    </span>
+                  )}
+                  {!c?.parlay_book && leg.book && String(leg.book).toLowerCase() !== 'consensus' && (
+                    <span className="text-[10px] font-semibold text-slate-400">
+                      {leg.book}
+                    </span>
+                  )}
+                  <span className="text-sm font-mono font-bold text-slate-400">{fmtOdds(leg.price)}</span>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
-                {legTimingUi && (
-                  <span
-                    title={leg.bet_timing.reason || leg.bet_timing.label}
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[9px] font-bold uppercase tracking-wider ${legTimingUi.badgeCls}`}
-                  >
-                    <legTimingUi.Icon size={10} aria-hidden="true" />
-                    <span>{leg.bet_timing.short_label || leg.bet_timing.label}</span>
-                  </span>
-                )}
-                {legSurface.outcome && (
-                  <span className={`px-1.5 py-0.5 rounded border text-[9px] font-black uppercase tracking-wider ${legSurface.badgeCls}`}>
-                    {legSurface.outcome}
-                  </span>
-                )}
-                {!c?.parlay_book && leg.book && String(leg.book).toLowerCase() !== 'consensus' && (
-                  <span className="text-[10px] font-semibold text-slate-400">
-                    {leg.book}
-                  </span>
-                )}
-                <span className="text-sm font-mono font-bold text-slate-400">{fmtOdds(leg.price)}</span>
-              </div>
+
+              {liveInfo.hasScore && (
+                <div
+                  className={`rounded-lg border px-2.5 py-2 space-y-1.5 text-xs ${
+                    lWon || (liveInfo.isLive && liveInfo.coverTone === 'win')
+                      ? 'border-emerald-500/45 bg-emerald-950/30'
+                      : lLoss || (liveInfo.isLive && liveInfo.coverTone === 'loss')
+                        ? 'border-rose-500/45 bg-rose-950/30'
+                        : liveInfo.isLive && liveInfo.coverTone === 'tossup'
+                          ? 'border-amber-500/40 bg-amber-950/20'
+                          : 'border-slate-800 bg-slate-950/80'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono font-bold text-white text-[11px]">
+                      {liveInfo.isLive ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-200 text-[9px] font-sans uppercase tracking-wider">
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
+                          LIVE
+                        </span>
+                      ) : liveInfo.isFinal ? (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[9px] font-sans uppercase tracking-wider">
+                          FINAL
+                        </span>
+                      ) : null}
+                      <span>
+                        {awayShort} {liveInfo.awayScore} – {homeShort} {liveInfo.homeScore}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {liveInfo.isLive && liveInfo.progressPct > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[10px] font-semibold text-slate-300">
+                          {liveInfo.periodLabel} · {liveInfo.progressPct}%
+                        </span>
+                      )}
+                      {legLiveBadgeText && (liveInfo.isLive || Boolean(legSurface.outcome)) && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            liveInfo.coverTone === 'win' || lWon
+                              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                              : liveInfo.coverTone === 'loss' || lLoss
+                                ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                                : liveInfo.coverTone === 'tossup'
+                                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                  : 'bg-slate-800 border-slate-700 text-slate-200'
+                          }`}
+                        >
+                          {liveInfo.coverTone === 'win' || lWon ? (
+                            <TrendingUp size={10} aria-hidden="true" />
+                          ) : liveInfo.coverTone === 'loss' || lLoss ? (
+                            <TrendingDown size={10} aria-hidden="true" />
+                          ) : (
+                            <Activity size={10} aria-hidden="true" />
+                          )}
+                          <span>{legLiveBadgeText}</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {liveInfo.trendDetail && (
+                    <p className="text-[11px] text-slate-200 leading-snug">{liveInfo.trendDetail}</p>
+                  )}
+
+                  {liveInfo.isLive && (
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                        <span>{legProjLine}</span>
+                        {liveInfo.pointsPerMinute != null && (
+                          <span className="font-mono text-slate-300">
+                            {liveInfo.pointsPerMinute.toFixed(1)} pts/min
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                        role="progressbar"
+                        aria-label={`Live progress for ${legMatchupDisplay || 'parlay leg'}`}
+                        aria-valuenow={liveInfo.progressPct || 0}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div
+                          className={`h-full transition-all ${
+                            liveInfo.coverTone === 'win'
+                              ? 'bg-emerald-400'
+                              : liveInfo.coverTone === 'loss'
+                                ? 'bg-rose-400'
+                                : liveInfo.coverTone === 'tossup'
+                                  ? 'bg-amber-400'
+                                  : 'bg-indigo-400'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(4, liveInfo.progressPct || 0))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
@@ -270,7 +444,18 @@ function ComboCard({ c, color = 'amber', bankroll = null, matchupProfiles = null
   );
 }
 
-function ParlayColumn({ title, icon: Icon, color, combos, loading, bankroll = null, matchupProfiles = null, onAddBet = null }) {
+function ParlayColumn({
+  title,
+  icon: Icon,
+  color,
+  combos,
+  loading,
+  bankroll = null,
+  matchupProfiles = null,
+  gamesById = null,
+  gamesByMatchup = null,
+  onAddBet = null,
+}) {
   const ac = ACCENT[color] || ACCENT.amber;
   return (
     <div className="flex flex-col gap-3">
@@ -287,13 +472,31 @@ function ParlayColumn({ title, icon: Icon, color, combos, loading, bankroll = nu
           No matching parlays right now
         </div>
       ) : (
-        combos.map((c, i) => <ComboCard key={i} c={c} color={color} bankroll={bankroll} matchupProfiles={matchupProfiles} onAddBet={onAddBet} />)
+        combos.map((c, i) => (
+          <ComboCard
+            key={i}
+            c={c}
+            color={color}
+            bankroll={bankroll}
+            matchupProfiles={matchupProfiles}
+            gamesById={gamesById}
+            gamesByMatchup={gamesByMatchup}
+            onAddBet={onAddBet}
+          />
+        ))
       )}
     </div>
   );
 }
 
-export default function ParlayRecommendations({ date, onSelectDate, bankroll = null, matchupProfiles = null, onAddBet = null }) {
+export default function ParlayRecommendations({
+  date,
+  games = [],
+  onSelectDate,
+  bankroll = null,
+  matchupProfiles = null,
+  onAddBet = null,
+}) {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(null);
   const [allData, setAllData] = useState(null);
@@ -415,6 +618,23 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
   const trackedPairKeys = new Set(trackedSlots.map((s) => pairKeyOf(s.combo)).filter(Boolean));
   const isAltCombo = (c) => Boolean(c) && !c.is_tracked_daily && !trackedPairKeys.has(pairKeyOf(c));
 
+  const { gamesById, gamesByMatchup } = useMemo(() => {
+    const byId = new Map();
+    const byMatchup = new Map();
+    for (const g of games || []) {
+      if (!g || typeof g !== 'object') continue;
+      if (g.id) byId.set(String(g.id), g);
+      const dayEt = (g.day_et ? String(g.day_et).slice(0, 10) : '') || (g.start_time ? toEtDay(g.start_time) : '');
+      if (dayEt && g.away_team && g.home_team) {
+        const k1 = makeMatchupKey(dayEt, g.away_team, g.home_team);
+        const k2 = makeMatchupKey(dayEt, g.home_team, g.away_team);
+        if (k1 && !byMatchup.has(k1)) byMatchup.set(k1, g);
+        if (k2 && !byMatchup.has(k2)) byMatchup.set(k2, g);
+      }
+    }
+    return { gamesById: byId, gamesByMatchup: byMatchup };
+  }, [games]);
+
   const highConf = (allData?.high_confidence || []).filter(isAltCombo).slice(0, 5);
   const valuePick = (allData?.payout_band || []).filter(isAltCombo).slice(0, 5);
   const threeLeg = (allData?.three_leg_high_payout || []).filter(isAltCombo).slice(0, 3);
@@ -534,6 +754,8 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
                         color={slot.color}
                         bankroll={bankroll}
                         matchupProfiles={matchupProfiles}
+                        gamesById={gamesById}
+                        gamesByMatchup={gamesByMatchup}
                         onAddBet={onAddBet}
                       />
                     </div>
@@ -578,6 +800,8 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
                       loading={loading}
                       bankroll={bankroll}
                       matchupProfiles={matchupProfiles}
+                      gamesById={gamesById}
+                      gamesByMatchup={gamesByMatchup}
                       onAddBet={onAddBet}
                     />
                     <ParlayColumn
@@ -588,6 +812,8 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
                       loading={loading}
                       bankroll={bankroll}
                       matchupProfiles={matchupProfiles}
+                      gamesById={gamesById}
+                      gamesByMatchup={gamesByMatchup}
                       onAddBet={onAddBet}
                     />
                     <ParlayColumn
@@ -598,6 +824,8 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
                       loading={loading}
                       bankroll={bankroll}
                       matchupProfiles={matchupProfiles}
+                      gamesById={gamesById}
+                      gamesByMatchup={gamesByMatchup}
                       onAddBet={onAddBet}
                     />
                   </div>
@@ -615,7 +843,16 @@ export default function ParlayRecommendations({ date, onSelectDate, bankroll = n
                     </div>
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                       {threeLeg.map((c, i) => (
-                        <ComboCard key={`3leg-${i}`} c={c} color="purple" bankroll={bankroll} matchupProfiles={matchupProfiles} onAddBet={onAddBet} />
+                        <ComboCard
+                          key={`3leg-${i}`}
+                          c={c}
+                          color="purple"
+                          bankroll={bankroll}
+                          matchupProfiles={matchupProfiles}
+                          gamesById={gamesById}
+                          gamesByMatchup={gamesByMatchup}
+                          onAddBet={onAddBet}
+                        />
                       ))}
                     </div>
                   </section>
