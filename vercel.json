@@ -52,48 +52,12 @@
             "schedule": "0 6 * * *"
         },
         {
-            "path": "/api/jobs/ingest_torvik",
-            "schedule": "0 7 * * *"
-        },
-        {
-            "path": "/api/jobs/ingest_kenpom",
-            "schedule": "30 6 * * *"
-        },
-        {
-            "path": "/api/jobs/ingest_odds",
-            "schedule": "5 7 * * *"
-        },
-        {
-            "path": "/api/jobs/build_daily_top_picks",
-            "schedule": "15 7 * * *"
-        },
-        {
-            "path": "/api/jobs/ingest_results/NCAAM",
-            "schedule": "30 7 * * *"
-        },
-        {
             "path": "/api/jobs/reconcile",
             "schedule": "45 7 * * *"
         },
         {
-            "path": "/api/jobs/grade_predictions",
-            "schedule": "0 8 * * *"
-        },
-        {
-            "path": "/api/jobs/run_council_today",
-            "schedule": "0 9 * * *"
-        },
-        {
-            "path": "/api/jobs/queue_sync/draftkings",
-            "schedule": "0 7 * * *"
-        },
-        {
             "path": "/api/jobs/lock_morning_slate",
             "schedule": "0 13 * * *"
-        },
-        {
-            "path": "/api/jobs/run_mlb_predictions",
-            "schedule": "0 15 * * *"
         }
     ]
 }

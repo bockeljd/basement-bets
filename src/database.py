@@ -362,6 +362,10 @@ def init_db():
     init_bets_db()
     init_transactions_db()
     init_balance_snapshots_db()
+    init_team_game_logs_table()
+    init_referee_assignments_table()
+    init_dk_ingest_db()
+    init_supporting_tables_db()
 
 
 def _safe_json_dumps(value) -> str:
@@ -534,6 +538,12 @@ def init_dk_ingest_db() -> None:
     Safe to call multiple times (all statements are idempotent).
     Does NOT alter or drop any existing tables/columns.
     """
+    try:
+        from src.sync_jobs import ensure_sync_jobs_table
+        ensure_sync_jobs_table()
+    except Exception as e:
+        print(f"[DB] init_dk_ingest_db sync_jobs warn: {e}")
+
     stmts = [
         # --- book_ingest_runs: one row per scrape attempt ---
         """
@@ -580,6 +590,10 @@ def init_dk_ingest_db() -> None:
                     cur.execute(stmt.strip())
                 except Exception as e:
                     print(f"[DB] init_dk_ingest_db warn: {e}")
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
         conn.commit()
     print("[DB] DK ingest schema initialized.")
 
@@ -686,8 +700,6 @@ def init_snapshots_db():
         # Indexes
         "CREATE INDEX IF NOT EXISTS idx_snap_captured ON odds_snapshots(captured_at DESC);",
         "CREATE INDEX IF NOT EXISTS ix_odds_lookup ON odds_snapshots(event_id, market_type, side, captured_at DESC);",
-        "ALTER TABLE game_results ADD COLUMN IF NOT EXISTS home_score_1h INTEGER;",
-        "ALTER TABLE game_results ADD COLUMN IF NOT EXISTS away_score_1h INTEGER;",
     ]
 
     with get_admin_db_connection() as conn:
@@ -697,7 +709,12 @@ def init_snapshots_db():
             if not drops: 
                 for m in migrations:
                     try: cur.execute(m)
-                    except Exception as e: print(f"[DB] Migration warn (snapshots): {e}")
+                    except Exception as e:
+                        print(f"[DB] Migration warn (snapshots): {e}")
+                        try:
+                            conn.rollback()
+                        except Exception:
+                            pass
         conn.commit()
     print("Snapshots DB initialized.")
 
@@ -866,15 +883,24 @@ def init_game_results_db():
         event_id TEXT UNIQUE REFERENCES events(id),
         home_score INTEGER,
         away_score INTEGER,
+        home_score_1h INTEGER,
+        away_score_1h INTEGER,
         final BOOLEAN DEFAULT FALSE,
         period TEXT,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
     """
+    migrations = [
+        "ALTER TABLE game_results ADD COLUMN IF NOT EXISTS home_score_1h INTEGER;",
+        "ALTER TABLE game_results ADD COLUMN IF NOT EXISTS away_score_1h INTEGER;",
+    ]
     with get_admin_db_connection() as conn:
         with conn.cursor() as cur:
             for d in drops: cur.execute(d)
             cur.execute(schema)
+            if not drops:
+                for m in migrations:
+                    cur.execute(m)
         conn.commit()
     print("Game Results initialized.")
 
@@ -3830,3 +3856,375 @@ def get_latest_action_injuries(event_id: str) -> list:
             return out
     except Exception:
         return []
+
+
+def init_supporting_tables_db() -> None:
+    """
+    Idempotently initialize supporting runtime, analytics, KenPom, and view objects
+    previously scattered across ad-hoc scripts so fresh database provisioning via
+    init_db() creates the complete application schema.
+    """
+    schema_stmts = [
+        # --- Settlement / Bet Legs ---
+        """
+        CREATE TABLE IF NOT EXISTS bet_legs (
+            id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+            bet_id INTEGER NOT NULL REFERENCES bets(id) ON DELETE CASCADE,
+            event_id TEXT,
+            selection TEXT,
+            leg_type TEXT,
+            market_key TEXT,
+            line_value REAL,
+            odds INTEGER,
+            status TEXT NOT NULL DEFAULT 'PENDING',
+            link_status TEXT DEFAULT 'PENDING',
+            side TEXT,
+            selection_team_id TEXT,
+            settled_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_bet_legs_bet_id ON bet_legs(bet_id);",
+        "CREATE INDEX IF NOT EXISTS idx_bet_legs_status_event ON bet_legs(status, event_id);",
+        """
+        CREATE TABLE IF NOT EXISTS settlement_events (
+            id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+            bet_id INTEGER REFERENCES bets(id) ON DELETE CASCADE,
+            leg_id TEXT,
+            event_id TEXT,
+            outcome TEXT NOT NULL,
+            graded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            graded_by TEXT DEFAULT 'system',
+            grading_version TEXT,
+            fingerprint TEXT UNIQUE,
+            inputs_json JSONB,
+            result_revision INTEGER DEFAULT 0
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_settlement_events_bet_id ON settlement_events(bet_id);",
+        "CREATE INDEX IF NOT EXISTS idx_settlement_events_leg_id ON settlement_events(leg_id);",
+        # --- Multi-Agent Council & Decision Tables ---
+        """
+        CREATE TABLE IF NOT EXISTS decision_runs (
+            run_id TEXT PRIMARY KEY,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            league TEXT NOT NULL,
+            status TEXT NOT NULL,
+            inputs_hash TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            model_version TEXT NOT NULL,
+            council_narrative JSONB
+        );
+        """,
+        "ALTER TABLE decision_runs ADD COLUMN IF NOT EXISTS council_narrative JSONB;",
+        "CREATE INDEX IF NOT EXISTS idx_decision_runs_inputs ON decision_runs(inputs_hash);",
+        """
+        CREATE TABLE IF NOT EXISTS decision_recommendations (
+            id SERIAL PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES decision_runs(run_id) ON DELETE CASCADE,
+            rec_id TEXT NOT NULL UNIQUE,
+            event_id TEXT NOT NULL,
+            market_type TEXT NOT NULL,
+            side TEXT NOT NULL,
+            line REAL,
+            odds INTEGER,
+            stake REAL,
+            ev_pct REAL,
+            confidence REAL,
+            payload_json TEXT NOT NULL
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS pending_decisions (
+            id SERIAL PRIMARY KEY,
+            run_id TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            status TEXT NOT NULL DEFAULT 'PENDING',
+            inputs_hash TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            reason TEXT,
+            expires_at TIMESTAMPTZ
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS performance_reports (
+            id SERIAL PRIMARY KEY,
+            run_date TEXT NOT NULL,
+            league TEXT NOT NULL,
+            summary_json TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS agent_memories (
+            id SERIAL PRIMARY KEY,
+            team_a TEXT NOT NULL,
+            team_b TEXT NOT NULL,
+            context TEXT,
+            lesson TEXT NOT NULL,
+            timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            embedding_json TEXT NOT NULL
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_agent_memories_teams ON agent_memories(team_a, team_b);",
+        # --- Torvik Schedule, Player Stats, Profiles, Seeds, Study, Run Log, Data Health ---
+        """
+        CREATE TABLE IF NOT EXISTS bt_daily_schedule_raw (
+            id BIGSERIAL PRIMARY KEY,
+            date TEXT NOT NULL,
+            payload_json JSONB,
+            status TEXT NOT NULL,
+            error TEXT,
+            fingerprint TEXT UNIQUE,
+            created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_bt_sched_date ON bt_daily_schedule_raw(date);",
+        """
+        CREATE TABLE IF NOT EXISTS bt_player_stats_daily (
+            asof_date DATE NOT NULL,
+            team_text TEXT NOT NULL,
+            player_name TEXT NOT NULL,
+            gp INTEGER,
+            min_pct REAL,
+            ortg REAL,
+            usg REAL,
+            porpag REAL,
+            bpm REAL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (asof_date, team_text, player_name)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_bt_player_stats_team_date ON bt_player_stats_daily (team_text, asof_date DESC);",
+        """
+        CREATE TABLE IF NOT EXISTS ncaam_spread_study (
+            event_id text NOT NULL, book text NOT NULL, side text NOT NULL, cohort text NOT NULL,
+            observed_at timestamptz NOT NULL DEFAULT clock_timestamp(), quote_at timestamptz NOT NULL,
+            opener_at timestamptz NOT NULL, opener_version text NOT NULL, v3_version text NOT NULL,
+            opener_home float8 NOT NULL, v3_home float8 NOT NULL, opener_prob float8 NOT NULL,
+            v3_prob float8 NOT NULL, line float8 NOT NULL, price integer NOT NULL,
+            ev float8 NOT NULL, cutoff float8, reason text,
+            PRIMARY KEY(event_id,book,side,cohort,v3_version)
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS ncaam_team_profiles (
+            team_name TEXT PRIMARY KEY,
+            profile_json JSONB,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS ncaam_tournament_seeds (
+            id SERIAL PRIMARY KEY,
+            season TEXT NOT NULL,
+            region TEXT NOT NULL,
+            seed INTEGER NOT NULL,
+            team_name TEXT NOT NULL,
+            created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        """,
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_seeds_season_region_seed ON ncaam_tournament_seeds(season, region, seed);",
+        "CREATE INDEX IF NOT EXISTS idx_seeds_season_region ON ncaam_tournament_seeds(season, region);",
+        """
+        CREATE TABLE IF NOT EXISTS model_run_log (
+            id SERIAL PRIMARY KEY,
+            league TEXT NOT NULL,
+            date_et TEXT NOT NULL,
+            run_type TEXT NOT NULL,
+            status TEXT NOT NULL,
+            scanned INTEGER,
+            recs INTEGER,
+            notes TEXT,
+            created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS data_health (
+            source TEXT PRIMARY KEY,
+            last_success_at TIMESTAMPTZ,
+            last_row_count BIGINT,
+            status TEXT NOT NULL DEFAULT 'unknown',
+            notes TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+        # --- KenPom Daily & Snapshot Tables ---
+        """
+        CREATE TABLE IF NOT EXISTS kenpom_team_ratings_daily (
+            asof_date DATE NOT NULL,
+            team_name TEXT NOT NULL,
+            rank INTEGER,
+            adj_em REAL,
+            adj_o REAL,
+            adj_d REAL,
+            adj_t REAL,
+            conf TEXT,
+            record TEXT,
+            raw JSONB,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (asof_date, team_name)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_kp_team_asof_rank ON kenpom_team_ratings_daily(asof_date, rank);",
+        """
+        CREATE TABLE IF NOT EXISTS kenpom_ratings (
+            team_name TEXT PRIMARY KEY,
+            rank INTEGER,
+            conference TEXT,
+            record TEXT,
+            adj_em REAL,
+            adj_o REAL,
+            adj_d REAL,
+            adj_t REAL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS kenpom_ref_ratings_daily (
+            asof_date DATE NOT NULL,
+            ref_name TEXT NOT NULL,
+            metrics JSONB,
+            raw JSONB,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (asof_date, ref_name)
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS kenpom_home_court_daily (
+            asof_date DATE NOT NULL,
+            team_name TEXT NOT NULL,
+            hca REAL,
+            raw JSONB,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (asof_date, team_name)
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS kenpom_player_stats_daily (
+            asof_date DATE NOT NULL,
+            player_name TEXT NOT NULL,
+            team_name TEXT NOT NULL DEFAULT '',
+            metrics JSONB,
+            raw JSONB,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (asof_date, player_name, team_name)
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS kenpom_player_stats_norm_daily (
+            asof_date DATE NOT NULL,
+            player_name TEXT NOT NULL,
+            team_name TEXT NOT NULL DEFAULT '',
+            min_pct REAL,
+            minutes REAL,
+            usage REAL,
+            ortg REAL,
+            efg REAL,
+            ts REAL,
+            ast_rate REAL,
+            orb_rate REAL,
+            drb_rate REAL,
+            tov_rate REAL,
+            ft_rate REAL,
+            three_par REAL,
+            raw JSONB,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (asof_date, player_name, team_name)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_kp_player_norm_team ON kenpom_player_stats_norm_daily(asof_date, team_name);",
+        """
+        CREATE TABLE IF NOT EXISTS kenpom_team_player_agg_daily (
+            asof_date DATE NOT NULL,
+            team_name TEXT NOT NULL,
+            n_players BIGINT,
+            minutes_weight_sum REAL,
+            ortg_w REAL,
+            usage_w REAL,
+            efg_w REAL,
+            ts_w REAL,
+            ast_rate_w REAL,
+            reb_rate_w REAL,
+            tov_rate_w REAL,
+            ft_rate_w REAL,
+            three_par_w REAL,
+            top7_minutes_pct REAL,
+            raw JSONB,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (asof_date, team_name)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_kp_team_player_agg_team ON kenpom_team_player_agg_daily(asof_date, team_name);",
+        """
+        CREATE TABLE IF NOT EXISTS kenpom_fanmatch_daily (
+            asof_date DATE NOT NULL,
+            home_team TEXT NOT NULL,
+            away_team TEXT NOT NULL,
+            pred_winner TEXT,
+            winner_score REAL,
+            loser_score REAL,
+            win_prob REAL,
+            thrill_score REAL,
+            raw JSONB,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (asof_date, home_team, away_team)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_kp_fanmatch_asof ON kenpom_fanmatch_daily(asof_date);",
+        "ALTER TABLE kenpom_player_stats_daily ALTER COLUMN team_name SET DEFAULT '';",
+        "UPDATE kenpom_player_stats_daily SET team_name='' WHERE team_name IS NULL;",
+        "ALTER TABLE kenpom_player_stats_daily ALTER COLUMN team_name SET NOT NULL;",
+        "ALTER TABLE kenpom_player_stats_norm_daily ALTER COLUMN team_name SET DEFAULT '';",
+        "UPDATE kenpom_player_stats_norm_daily SET team_name='' WHERE team_name IS NULL;",
+        "ALTER TABLE kenpom_player_stats_norm_daily ALTER COLUMN team_name SET NOT NULL;",
+        # --- Unified Torvik Ratings View ---
+        """
+        CREATE OR REPLACE VIEW torvik_ratings AS
+        WITH latest_bt AS (
+            SELECT DISTINCT ON (team_name)
+                team_name,
+                adj_oe AS adj_o,
+                adj_de AS adj_d,
+                (adj_oe - adj_de) AS adj_net,
+                barthag,
+                record,
+                year,
+                updated_at
+            FROM bt_team_metrics
+            ORDER BY team_name, year DESC, updated_at DESC NULLS LAST
+        ),
+        latest_daily AS (
+            SELECT DISTINCT ON (team_text)
+                team_text AS team_name,
+                adj_off AS adj_o,
+                adj_def AS adj_d,
+                (adj_off - adj_def) AS adj_net,
+                torvik_rank AS rank,
+                record,
+                date
+            FROM bt_team_metrics_daily
+            ORDER BY team_text, date DESC
+        )
+        SELECT
+            COALESCE(b.team_name, d.team_name) AS team_name,
+            COALESCE(d.adj_o, b.adj_o)::double precision AS adj_o,
+            COALESCE(d.adj_d, b.adj_d)::double precision AS adj_d,
+            COALESCE(d.adj_net, b.adj_net)::double precision AS adj_net,
+            b.barthag::double precision AS barthag,
+            COALESCE(
+                d.rank,
+                RANK() OVER (ORDER BY COALESCE(b.barthag, 0) DESC, COALESCE(d.adj_net, b.adj_net, 0) DESC)::integer
+            ) AS rank,
+            COALESCE(d.record, b.record) AS record
+        FROM latest_bt b
+        FULL OUTER JOIN latest_daily d ON b.team_name = d.team_name;
+        """,
+    ]
+
+    with get_admin_db_connection() as conn:
+        with conn.cursor() as cur:
+            for stmt in schema_stmts:
+                cur.execute(stmt.strip())
+        conn.commit()
+    print("Supporting runtime, analytics, KenPom, and Torvik view objects initialized.")

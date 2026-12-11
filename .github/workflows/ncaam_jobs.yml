@@ -44,53 +44,112 @@ jobs:
         run: |
           pip install -r requirements-worker.txt
 
-      - name: Freeze independent forecasts before fetching odds
+      - name: Check Slate Window
+        id: slate
         if: ${{ !inputs.backfill_pending }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          INPUT_FULL_HORIZON: ${{ inputs.full_horizon }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from datetime import datetime, timezone
+          import psycopg2
+
+          now_utc = datetime.now(timezone.utc)
+          utc_h, utc_m = now_utc.hour, now_utc.minute
+          full_horizon = os.environ.get("INPUT_FULL_HORIZON") == "true"
+
+          upcoming_today = 0
+          total_today = 0
+          recent_active = 0
+          try:
+              with psycopg2.connect(os.environ["DATABASE_URL"]) as conn, conn.cursor() as cur:
+                  cur.execute("""
+                      SELECT
+                        COUNT(*) FILTER (
+                          WHERE (start_time AT TIME ZONE 'America/New_York')::date = (NOW() AT TIME ZONE 'America/New_York')::date
+                            AND start_time > NOW() - interval '30 minutes'
+                        ) AS upcoming_today,
+                        COUNT(*) FILTER (
+                          WHERE (start_time AT TIME ZONE 'America/New_York')::date = (NOW() AT TIME ZONE 'America/New_York')::date
+                        ) AS total_today,
+                        COUNT(*) FILTER (
+                          WHERE start_time BETWEEN NOW() - interval '10 hours' AND NOW() - interval '30 minutes'
+                        ) AS recent_active
+                      FROM events
+                      WHERE league = 'NCAAM';
+                  """)
+                  row = cur.fetchone()
+                  upcoming_today = int(row[0] or 0)
+                  total_today = int(row[1] or 0)
+                  recent_active = int(row[2] or 0)
+          except Exception as exc:
+              print(f"[SLATE] Window check failed ({exc}); failing open.")
+              upcoming_today = 1
+              total_today = 1
+              recent_active = 1
+
+          is_horizon_hour = (utc_h == 11) or (utc_h == 16 and utc_m < 30) or (utc_h == 22 and utc_m < 30)
+          run_pregame = full_horizon or upcoming_today > 0 or is_horizon_hour
+          run_enrichment = full_horizon or (run_pregame and (utc_h % 2 == 0))
+          run_grading = full_horizon or recent_active > 0 or utc_h in (5, 9, 11)
+          has_today_games = total_today > 0
+
+          print(f"[SLATE] utc={utc_h:02d}:{utc_m:02d} upcoming_today={upcoming_today} total_today={total_today} recent_active={recent_active} -> pregame={run_pregame} enrichment={run_enrichment} grading={run_grading}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"run_pregame={'true' if run_pregame else 'false'}\n")
+              fh.write(f"run_enrichment={'true' if run_enrichment else 'false'}\n")
+              fh.write(f"run_grading={'true' if run_grading else 'false'}\n")
+              fh.write(f"has_today_games={'true' if has_today_games else 'false'}\n")
+          PY
+      - name: Freeze independent forecasts before fetching odds
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 -c "from src.scripts.capture_ncaam_openers import capture; print(capture())"
 
       - name: Ingest Odds
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
         run: python3 src/scripts/ingest_odds.py
 
       - name: Build Market Consensus
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 src/scripts/build_market_consensus.py
 
       - name: Ingest Haslametrics (if stale > 4h)
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 src/scripts/ingest_haslametrics.py --if-stale-hours 4 || echo "⚠️ Haslametrics warning (continuing)"
 
       - name: Ingest NCAA NET (if stale > 6h)
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         timeout-minutes: 2
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 src/scripts/ingest_ncaa_net.py --if-stale-hours 6 || echo "⚠️ NCAA NET warning (continuing)"
 
       - name: Ingest Live Enrichment (Action Splits, ESPN Refs, Injuries)
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_enrichment == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 src/scripts/ingest_enrichment_live.py || echo "⚠️ Enrichment warning (continuing)"
 
       - name: Update Data Health
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 src/scripts/update_data_health.py
 
       - name: Build Daily Top Picks
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DB_REUSE_CONNECTION: "1"
@@ -110,7 +169,7 @@ jobs:
           python3 src/scripts/build_daily_top_picks.py
 
       - name: Refresh rolling Top 6
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -120,21 +179,21 @@ jobs:
         run: python3 -c "import json; from src.services.ncaam_publisher import publish_slate; res = publish_slate(); print('[TOP6_PUBLISH]', json.dumps(res, default=str))"
 
       - name: Record both DK/FD spread sides for Today
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 -m src.services.ncaam_spread_leans
 
       - name: Capture independent NCAAM openers
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 -m src.scripts.capture_ncaam_openers
 
       - name: Sync Official Daily Parlay
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
@@ -162,7 +221,7 @@ jobs:
           PY
 
       - name: Verify Daily Top Picks & Live Top 6 (today ET)
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' && steps.slate.outputs.has_today_games == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
@@ -221,7 +280,7 @@ jobs:
           PY
 
       - name: Verify fresh NCAAM sportsbook prices
-        if: ${{ !inputs.backfill_pending }}
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
@@ -241,12 +300,14 @@ jobs:
           PYTHON
 
       - name: Ingest Results
+        if: ${{ inputs.backfill_pending || steps.slate.outputs.run_grading == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
         run: python3 src/scripts/ingest_results.py
           
       - name: Run Settlement
+        if: ${{ inputs.backfill_pending || steps.slate.outputs.run_grading == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python3 src/scripts/run_settlement.py
@@ -258,6 +319,7 @@ jobs:
         run: python3 src/scripts/backfill_ncaam_neutral_sites.py --days 25
 
       - name: Grade Predictions
+        if: ${{ inputs.backfill_pending || steps.slate.outputs.run_grading == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           GRADING_BACKFILL_PENDING: ${{ inputs.backfill_pending == true && '1' || '0' }}
@@ -269,6 +331,7 @@ jobs:
           fi
 
       - name: Trigger Agent Council
+        if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           BASEMENT_BETS_URL: ${{ secrets.BASEMENT_BETS_URL }}
           BASEMENT_CRON_SECRET: ${{ secrets.BASEMENT_CRON_SECRET }}

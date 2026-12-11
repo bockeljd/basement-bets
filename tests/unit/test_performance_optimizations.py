@@ -598,5 +598,116 @@ def test_build_team_mapper_rolls_back_on_missing_optional_table(monkeypatch):
     assert mapper("Illinois Fighting Illini") == "Illinois"
 
 
+def test_collect_new_alerts_filters_and_dedupes(monkeypatch):
+    from scripts.mac_pick_alerts import collect_new_alerts, resolve_status_url
+
+    monkeypatch.delenv("BASEMENT_BETS_URL", raising=False)
+    assert resolve_status_url(None, "2026-12-10").endswith("/api/ncaam/publication-status?date=2026-12-10")
+
+    payload = {
+        "day": "2026-12-10",
+        "picks": [
+            {
+                "event_id": "evt-1",
+                "selection": "Lamar Cardinals -1.5",
+                "market_type": "spread",
+                "bet_line": -1.5,
+                "bet_price": -105,
+                "book": "FanDuel",
+                "home_team": "Portland Pilots",
+                "away_team": "Lamar Cardinals",
+                "recommendation": {
+                    "bet_timing": {"action": "BET_NOW", "reason": "Best price"}
+                },
+            },
+            {
+                "event_id": "evt-seen",
+                "selection": "OVER 140.5",
+                "market_type": "TOTAL",
+                "bet_line": 140.5,
+                "bet_price": -110,
+                "book": "DraftKings",
+            },
+        ],
+        "provisional": [
+            {
+                "event_id": "evt-2",
+                "selection": "Duke -4.5",
+                "market_type": "SPREAD",
+                "bet_line": -4.5,
+                "bet_price": -110,
+                "book": "DraftKings",
+                "bet_timing": {"action": "BET_NOW", "reason": "Lineup confirmed"},
+            },
+            {
+                "event_id": "evt-3",
+                "selection": "Kansas -2.5",
+                "market_type": "SPREAD",
+                "bet_timing": {"action": "WAIT_LINEUPS", "reason": "Injury news pending"},
+            },
+            {
+                "event_id": "evt-4",
+                "selection": "UNDER 135.5",
+                "market_type": "TOTAL",
+                "bet_timing": {"action": "MONITOR", "reason": "Wait for market"},
+            },
+        ],
+    }
+    seen_keys = {"2026-12-10|LOCKED|evt-seen|TOTAL|OVER 140.5"}
+
+    alerts = collect_new_alerts(payload, seen_keys)
+    assert len(alerts) == 2
+    assert [(a["alert_kind"], a["event_id"], a["market_type"]) for a in alerts] == [
+        ("LOCKED", "evt-1", "SPREAD"),
+        ("BET_NOW", "evt-2", "SPREAD"),
+    ]
+    assert alerts[0]["bet_timing"]["action"] == "BET_NOW"
+
+
+def test_init_snapshots_and_game_results_db_decoupled(monkeypatch):
+    from contextlib import contextmanager
+    import src.database as db
+
+    executed = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, params=None):
+            executed.append(str(sql))
+
+    class FakeConn:
+        def cursor(self):
+            return FakeCursor()
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    @contextmanager
+    def _fake_admin_conn():
+        yield FakeConn()
+
+    monkeypatch.setattr(db, "get_admin_db_connection", _fake_admin_conn)
+
+    db.init_snapshots_db()
+    assert executed
+    assert not any("game_results" in stmt.lower() for stmt in executed)
+
+    executed.clear()
+    db.init_game_results_db()
+    joined = "\n".join(executed).lower()
+    assert "create table if not exists game_results" in joined
+    assert "home_score_1h" in joined
+    assert "away_score_1h" in joined
+
+
+
 
 
