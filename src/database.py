@@ -2023,6 +2023,7 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
         COALESCE(m1.outcome, m2.outcome) AS outcome,
         COALESCE(m1.clv_points, m2.clv_points) AS clv_points,
         COALESCE(m1.close_line, m2.close_line) AS close_line,
+        COALESCE(m1.close_price, m2.close_price) AS close_price,
         COALESCE(m1.edge_points, m2.edge_points) AS edge_points,
         COALESCE(m1.pick, m2.pick) AS pick,
         ws.source,
@@ -2033,7 +2034,7 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
     LEFT JOIN game_results gr ON gr.event_id = e.id
     LEFT JOIN model_predictions m1 ON rsi.prediction_id = m1.id
     LEFT JOIN LATERAL (
-        SELECT id, analyzed_at, mu_final, win_prob, ev_per_unit, confidence_0_100, outcome, clv_points, close_line, edge_points, pick,
+        SELECT id, analyzed_at, mu_final, win_prob, ev_per_unit, confidence_0_100, outcome, clv_points, close_line, close_price, edge_points, pick,
                market_type, selection, bet_line, bet_price, price
         FROM model_predictions m
         WHERE m.event_id = rsi.event_id
@@ -2103,6 +2104,7 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
                 m.outcome AS pred_outcome,
                 m.clv_points,
                 m.close_line,
+                m.close_price,
                 m.edge_points,
                 m.bet_line AS pred_line,
                 COALESCE(m.bet_price, m.price) AS pred_price,
@@ -2114,7 +2116,7 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
             LEFT JOIN game_results gr ON gr.event_id = d.event_id
             LEFT JOIN LATERAL (
                 SELECT id, analyzed_at, mu_final, win_prob, ev_per_unit, confidence_0_100,
-                       outcome, clv_points, close_line, edge_points, bet_line, bet_price, price,
+                       outcome, clv_points, close_line, close_price, edge_points, bet_line, bet_price, price,
                        selection, market_type, pick
                 FROM model_predictions mp
                 WHERE mp.event_id = d.event_id
@@ -2206,6 +2208,7 @@ def fetch_recommended_history_canonical(limit=100, league=None, user_id=None, lo
                     "confidence_0_100": conf_val,
                     "clv_points": rd.get("clv_points") if mkt_matches else None,
                     "close_line": rd.get("close_line") if mkt_matches else None,
+                    "close_price": rd.get("close_price") if mkt_matches else None,
                     "edge_points": rd.get("edge_points") if mkt_matches else None,
                     "outcome": rd.get("pred_outcome") if mkt_matches else "PENDING",
                     "away_team": rd.get("away_team"),

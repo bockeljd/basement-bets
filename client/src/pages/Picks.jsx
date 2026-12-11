@@ -15,8 +15,10 @@ import {
 import api from '../api/axios';
 import { loadCache } from '../utils/httpCache';
 import {
+  computeClvBreakdown,
   computeClvStats,
   computeRecordStats,
+  computeRowClvCents,
   computeRowClvPoints,
   computeRowProfitUnits,
   formatLineAndOdds,
@@ -127,6 +129,7 @@ export default function Picks({ onAddBet }) {
   const [parlayError, setParlayError] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
   const [historyTab, setHistoryTab] = useState('all'); // all | main | risk | parlays
+  const [clvDim, setClvDim] = useState('market'); // market | conviction | timing
   const [limit, setLimit] = useState(30);
   const historyRequest = useRef(0);
 
@@ -311,6 +314,7 @@ export default function Picks({ onAddBet }) {
   const fullSeasonMainStats = useMemo(() => computeRecordStats(allCore), [allCore]);
   const riskStats = useMemo(() => computeRecordStats(risk), [risk]);
   const clvStats = useMemo(() => computeClvStats(core), [core]);
+  const clvBreakdown = useMemo(() => computeClvBreakdown([...core, ...risk]), [core, risk]);
 
   const recentForm = useMemo(() => {
     const decided = core
@@ -503,6 +507,7 @@ export default function Picks({ onAddBet }) {
           const isHigherRisk = performanceGroup(r) === 'smart';
           const dayStr = getPerformanceDay(r);
           const clv = computeRowClvPoints(r);
+          const clvCents = computeRowClvCents(r);
           return (
             <li key={r.prediction_id || r.id || r.event_id} className="flex flex-wrap justify-between gap-3 py-3">
               <div className="min-w-0">
@@ -517,7 +522,7 @@ export default function Picks({ onAddBet }) {
                 <div className="text-sm text-slate-300">{formatMatchup(r)}</div>
                 <div className="text-xs text-slate-400">
                   {shortDate(dayStr)} {tipLabel(r)} · {r.book} · {formatLineAndOdds(r)}
-                  {clv !== null && (
+                  {clv !== null ? (
                     <span className={clv > 0 ? 'text-emerald-300' : clv < 0 ? 'text-amber-300' : 'text-slate-400'}>
                       {clv > 0
                         ? ` · Beat close +${clv.toFixed(1)}`
@@ -525,7 +530,15 @@ export default function Picks({ onAddBet }) {
                           ? ` · Missed close −${Math.abs(clv).toFixed(1)}`
                           : ' · Matched close'}
                     </span>
-                  )}
+                  ) : clvCents !== null ? (
+                    <span className={clvCents > 0 ? 'text-emerald-300' : clvCents < 0 ? 'text-amber-300' : 'text-slate-400'}>
+                      {clvCents > 0
+                        ? ` · +${clvCents.toFixed(1)}¢ CLV`
+                        : clvCents < 0
+                          ? ` · −${Math.abs(clvCents).toFixed(1)}¢ CLV`
+                          : ' · Even CLV'}
+                    </span>
+                  ) : null}
                 </div>
               </div>
               <div className="text-right">
@@ -875,6 +888,128 @@ export default function Picks({ onAddBet }) {
               </div>
             </section>
           )}
+
+          {/* Closing Line Value (CLV) & Sizing Guide */}
+          {core.length + risk.length > 0 && (() => {
+            const activeClvRows =
+              clvDim === 'conviction'
+                ? clvBreakdown.byConviction
+                : clvDim === 'timing'
+                  ? clvBreakdown.byTiming
+                  : clvBreakdown.byMarket;
+            const sizingPillCls = (action) => {
+              if (action === 'SCALE_UP') return 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200';
+              if (action === 'TIGHTEN') return 'bg-rose-500/15 border-rose-400/40 text-rose-200';
+              return 'bg-slate-800/80 border-slate-700 text-slate-300';
+            };
+            return (
+              <section className="ui-card p-5 space-y-4" aria-labelledby="clv-breakdown-heading">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 id="clv-breakdown-heading" className="text-base font-semibold">
+                      Closing Line Value (CLV) &amp; Sizing Guide
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Tracks whether picks consistently beat DraftKings/FanDuel closing prices across markets, conviction tiers, and timing signals.
+                    </p>
+                  </div>
+                  <div className="inline-flex flex-wrap gap-1 p-1 rounded-xl bg-slate-900/80 border border-slate-800" role="group" aria-label="CLV breakdown dimension">
+                    {[
+                      { id: 'market', label: 'By Market' },
+                      { id: 'conviction', label: 'By Conviction' },
+                      { id: 'timing', label: 'By Bet Timing' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={clvDim === opt.id}
+                        onClick={() => setClvDim(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                          clvDim === opt.id ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {activeClvRows.length === 0 ? (
+                  <p className="text-xs text-slate-400">No tracked picks in this view yet.</p>
+                ) : (
+                  <div role="region" aria-labelledby="clv-breakdown-heading" tabIndex={0} className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-slate-400">
+                          <th className="py-2 pr-3 font-medium">Bucket</th>
+                          <th className="py-2 px-3 text-right font-medium">Tracked</th>
+                          <th className="py-2 px-3 text-right font-medium">Beat Close</th>
+                          <th className="py-2 px-3 text-right font-medium">Avg CLV</th>
+                          <th className="py-2 px-3 text-right font-medium">Edge (¢)</th>
+                          <th className="py-2 px-3 text-right font-medium">Record / ROI</th>
+                          <th className="py-2 pl-3 text-right font-medium">Sizing Signal</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {activeClvRows.map((row) => {
+                          const hasPts = row.tracked > 0 && row.avgClv !== null;
+                          const hasCents = row.centsTracked > 0 && row.avgClvCents !== null;
+                          return (
+                            <tr key={row.label} className="hover:bg-slate-800/30">
+                              <td className="py-2.5 pr-3 font-semibold text-slate-100 whitespace-nowrap">{row.label}</td>
+                              <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                                {row.tracked > 0 ? row.tracked : row.centsTracked}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono">
+                                {hasPts ? (
+                                  <span className={row.beatPct >= 50 ? 'text-emerald-300 font-semibold' : 'text-amber-300'}>
+                                    {row.beatPct.toFixed(0)}%
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500">—</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono">
+                                {hasPts ? (
+                                  <span className={row.avgClv >= 0 ? 'text-emerald-300 font-semibold' : 'text-rose-300'}>
+                                    {`${row.avgClv >= 0 ? '+' : '−'}${Math.abs(row.avgClv).toFixed(2)} pts`}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500">—</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono">
+                                {hasCents ? (
+                                  <span className={row.avgClvCents >= 0 ? 'text-emerald-300 font-semibold' : 'text-rose-300'}>
+                                    {`${row.avgClvCents >= 0 ? '+' : '−'}${Math.abs(row.avgClvCents).toFixed(1)}¢`}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500">—</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono text-slate-300 whitespace-nowrap">
+                                {`${row.wins}–${row.losses}${row.pushes > 0 ? `–${row.pushes}` : ''}`}
+                                {row.settled > 0 && (
+                                  <span className={`ml-1.5 ${moneyColor(row.profitUnits)}`}>
+                                    ({row.roiPct >= 0 ? '+' : ''}{row.roiPct.toFixed(0)}%)
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                                <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${sizingPillCls(row.sizingAction)}`}>
+                                  {row.sizingLabel}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            );
+          })()}
 
           {/* Unified Pick History */}
           <section className="ui-card p-5 space-y-3" aria-labelledby="pick-history-heading">

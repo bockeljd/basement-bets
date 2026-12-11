@@ -2677,3 +2677,142 @@ def test_latest_injury_report_counts_once_per_player_and_team():
     assert actual['home_out_count'] == 1
     assert actual['sigma_mult'] == 1.04
     assert len(actual['injuries']) == 2
+
+
+def test_injury_service_two_way_bpm_porpag_and_walkon_guard():
+    svc = InjuryService()
+
+    # 1. Low-usage, high-BPM/PORPAG defensive anchor gets strong impact & metadata
+    anchor_res = svc.evaluate_injuries(
+        [{"team": "Duke", "player": "Anchor Big", "status": "Out", "position": "C"}],
+        "Duke",
+        "North Carolina",
+        home_players=[
+            {"player_name": "Anchor Big", "metrics": {"min_pct": 78, "usg": 14, "ortg": 115, "bpm": 8.5, "porpag": 3.6}},
+        ],
+    )
+    assert anchor_res["home_impact_pts"] >= 1.8
+    assert anchor_res["impact_players"][0]["bpm"] == 8.5
+    assert anchor_res["impact_players"][0]["porpag"] == 3.6
+
+    # 2. Verified deep-bench walk-on stays capped at 0.15 instead of falling back to 0.65
+    walkon_res = svc.evaluate_injuries(
+        [{"team": "Duke", "player": "Walk On", "status": "Out", "position": "G"}],
+        "Duke",
+        "North Carolina",
+        home_players=[
+            {"player_name": "Walk On", "metrics": {"min_pct": 8, "usg": 12, "bpm": -3.5, "porpag": -0.2}},
+        ],
+    )
+    assert walkon_res["home_impact_pts"] == pytest.approx(0.15)
+    assert walkon_res["impact_players"] == []
+
+    # 3. Tolerant roster name matching: Last, First / Jr. / unique initial / unique first prefix
+    roster = [
+        {"player_name": "John Smith Jr.", "metrics": {"min_pct": 75, "usg": 24, "ortg": 116}},
+        {"player_name": "Cameron Boozer", "metrics": {"min_pct": 82, "usg": 27, "ortg": 122}},
+        {"player_name": "Cayden Boozer", "metrics": {"min_pct": 45, "usg": 16, "ortg": 105}},
+        {"player_name": "Alex Karaban", "metrics": {"min_pct": 76, "usg": 22, "ortg": 118}},
+    ]
+    matched_res = svc.evaluate_injuries(
+        [
+            {"team": "Duke", "player": "J. Smith", "status": "Out"},
+            {"team": "Duke", "player": "Cam Boozer", "status": "Out"},
+            {"team": "Duke", "player": "Karaban, Alex", "status": "Questionable"},
+        ],
+        "Duke",
+        "North Carolina",
+        home_players=roster,
+    )
+    players_by_name = {p["player"]: p for p in matched_res["impact_players"]}
+    assert players_by_name["J. Smith"]["est_pts"] >= 1.5
+    assert players_by_name["Cam Boozer"]["min_pct"] == pytest.approx(82.0)
+    assert players_by_name["Karaban, Alex"]["est_pts"] > 0.25
+
+
+def test_kenpom_client_player_stats_falls_back_to_kp_norm_table():
+    from unittest.mock import MagicMock
+    from src.services.kenpom_client import KenPomClient
+
+    KenPomClient._TEAM_KP_NORM_PLAYERS_CACHE.clear()
+    client = KenPomClient()
+    client.matcher = MagicMock()
+    client.matcher.find_source_name.side_effect = lambda team, table, col: (
+        None if table == "bt_player_stats_daily" else "Duke"
+    )
+    client._latest_asof_date_internal = MagicMock(return_value="2026-12-10")
+
+    fake_conn = MagicMock()
+    fake_cur = MagicMock()
+    fake_cur.fetchall.return_value = [
+        {
+            "player_name": "Cooper Flagg",
+            "team_name": "Duke",
+            "min_pct": 85.0,
+            "minutes": 34.0,
+            "usage": 31.0,
+            "ortg": 122.0,
+            "efg": 56.0,
+            "ts": 61.0,
+        }
+    ]
+    fake_conn.cursor.return_value = fake_cur
+
+    # Test via mock _exec inside kenpom_client
+    import src.services.kenpom_client as kp_mod
+    orig_exec = kp_mod._exec
+    try:
+        kp_mod._exec = MagicMock(return_value=fake_cur)
+        rows = client.get_player_stats_for_team("Duke Blue Devils", conn=fake_conn)
+    finally:
+        kp_mod._exec = orig_exec
+
+    assert len(rows) == 1
+    assert rows[0]["player_name"] == "Cooper Flagg"
+    assert rows[0]["metrics"]["usg"] == 31.0
+    assert rows[0]["metrics"]["min_pct"] == 85.0
+
+
+def test_normalize_history_row_computes_close_price_and_clv_cents():
+    from src.utils.model_performance import normalize_history_row
+
+    spread_row = normalize_history_row({
+        "market_type": "SPREAD",
+        "selection": "Duke -4.5",
+        "bet_line": -4.5,
+        "close_line": -6.0,
+        "bet_price": -110,
+        "close_price": -115,
+        "outcome": "WON",
+        "sport": "NCAAM",
+    })
+    assert spread_row["clv_points"] == pytest.approx(1.5)
+    assert spread_row["close_price"] == -115
+    # 1.5 * 3.1 = 4.65 + (53.488% - 52.381%) = 5.76
+    assert spread_row["clv_cents"] == pytest.approx(5.76, abs=0.05)
+
+    total_row = normalize_history_row({
+        "market_type": "TOTAL",
+        "selection": "UNDER 148.5",
+        "bet_line": 148.5,
+        "close_line": 146.5,
+        "bet_price": -110,
+        "close_price": -110,
+        "outcome": "WON",
+        "sport": "NCAAM",
+    })
+    assert total_row["clv_points"] == pytest.approx(2.0)
+    assert total_row["clv_cents"] == pytest.approx(5.0)
+
+    ml_row = normalize_history_row({
+        "market_type": "MONEYLINE",
+        "selection": "Duke ML",
+        "bet_price": 120,
+        "snapshot": {"close_quotes": {"fanduel": {"price": -110}}},
+        "book": "FanDuel",
+        "outcome": "WON",
+        "sport": "NCAAM",
+    })
+    assert ml_row["close_price"] == -110
+    # 110/210 (52.38%) - 100/220 (45.45%) -> +6.93 cents
+    assert ml_row["clv_cents"] == pytest.approx(6.93, abs=0.05)

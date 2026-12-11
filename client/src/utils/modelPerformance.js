@@ -932,15 +932,64 @@ export const computeRowClvPoints = (row) => {
   return null;
 };
 
+export const americanToImpliedProb = (odds) => {
+  if (odds === null || odds === undefined || odds === '') return null;
+  const o = Number(odds);
+  if (!Number.isFinite(o) || o === 0 || Math.abs(o) < 100) return null;
+  return o < 0 ? (-o) / (-o + 100) : 100 / (o + 100);
+};
+
+export const computeRowClvCents = (row) => {
+  if (!row) return null;
+  if (row.clv_cents !== null && row.clv_cents !== undefined && row.clv_cents !== '') {
+    const direct = Number(row.clv_cents);
+    if (Number.isFinite(direct)) return direct;
+  }
+
+  const mt = normalizeMarketType(row);
+  const clvPts = computeRowClvPoints(row);
+  const pBet = americanToImpliedProb(row.bet_price ?? row.price);
+  const pClose = americanToImpliedProb(row.close_price);
+  const priceCents = pBet !== null && pClose !== null ? (pClose - pBet) * 100 : null;
+
+  if (mt === 'MONEYLINE') {
+    if (priceCents !== null) return Number(priceCents.toFixed(2));
+    if (clvPts !== null) return Number(clvPts.toFixed(2));
+    return null;
+  }
+  if (mt === 'SPREAD' || mt === 'SPREAD_1H') {
+    const lineCents = clvPts !== null ? clvPts * 3.1 : null;
+    if (lineCents !== null || priceCents !== null) {
+      return Number(((lineCents || 0) + (priceCents || 0)).toFixed(2));
+    }
+    return null;
+  }
+  if (mt === 'TOTAL' || mt === 'TOTAL_1H') {
+    const lineCents = clvPts !== null ? clvPts * 2.5 : null;
+    if (lineCents !== null || priceCents !== null) {
+      return Number(((lineCents || 0) + (priceCents || 0)).toFixed(2));
+    }
+    return null;
+  }
+  return priceCents !== null ? Number(priceCents.toFixed(2)) : null;
+};
+
 export const computeClvStats = (rows) => {
   let tracked = 0;
   let beat = 0;
   let missed = 0;
   let flat = 0;
   let sum = 0;
+  let centsTracked = 0;
+  let centsSum = 0;
 
   for (const r of rows || []) {
     const val = computeRowClvPoints(r);
+    const cents = computeRowClvCents(r);
+    if (cents !== null && Number.isFinite(cents)) {
+      centsTracked += 1;
+      centsSum += cents;
+    }
     if (val === null || !Number.isFinite(val)) continue;
     tracked += 1;
     sum += val;
@@ -949,12 +998,105 @@ export const computeClvStats = (rows) => {
     else flat += 1;
   }
 
+  const beatPct = tracked > 0 ? (beat / tracked) * 100 : null;
+  const avgClv = tracked > 0 ? sum / tracked : null;
+  const avgClvCents = centsTracked > 0 ? centsSum / centsTracked : null;
+
+  let sizingAction = 'HOLD_FLAT';
+  let sizingLabel = tracked < 5 ? 'Building sample (0.5u)' : 'Hold 0.5u flat';
+  if (tracked >= 5 && beatPct >= 55 && (avgClv ?? 0) >= 0.25) {
+    sizingAction = 'SCALE_UP';
+    sizingLabel = 'Scale to 0.75u–1.0u';
+  } else if (tracked >= 5 && ((avgClv ?? 0) <= -0.25 || (beatPct !== null && beatPct < 42))) {
+    sizingAction = 'TIGHTEN';
+    sizingLabel = 'Keep 0.25u–0.5u / Tighten';
+  }
+
   return {
     tracked,
     beat,
     missed,
     flat,
-    beatPct: tracked > 0 ? (beat / tracked) * 100 : null,
-    avgClv: tracked > 0 ? sum / tracked : null,
+    beatPct,
+    avgClv,
+    centsTracked,
+    avgClvCents,
+    sizingAction,
+    sizingLabel,
+  };
+};
+
+const summarizeClvBucket = (label, bucketRows) => {
+  const rec = computeRecordStats(bucketRows);
+  const clv = computeClvStats(bucketRows);
+  return {
+    label,
+    ...rec,
+    ...clv,
+  };
+};
+
+export const computeClvBreakdown = (rows) => {
+  const list = Array.isArray(rows) ? rows : [];
+  const marketMap = new Map();
+  const convMap = new Map([
+    ['High Conviction (75+ / 3-Model)', []],
+    ['Standard Core', []],
+    ['Higher-Risk', []],
+  ]);
+  const timingMap = new Map([
+    ['Bet Now', []],
+    ['Wait / Monitor', []],
+    ['Standard Lock', []],
+  ]);
+
+  let totalTracked = 0;
+  for (const r of list) {
+    if (computeRowClvPoints(r) !== null || computeRowClvCents(r) !== null) {
+      totalTracked += 1;
+    }
+
+    const mkt = formatMarketLabel(r);
+    if (!marketMap.has(mkt)) marketMap.set(mkt, []);
+    marketMap.get(mkt).push(r);
+
+    const group = performanceGroup(r);
+    const conf = getNumericConfidence(r);
+    const agreeN = Number(r?.conviction_sources ?? r?.conviction_sources_total);
+    if (group === 'smart') {
+      convMap.get('Higher-Risk').push(r);
+    } else if ((conf !== null && conf >= 75) || (Number.isFinite(agreeN) && agreeN >= 3)) {
+      convMap.get('High Conviction (75+ / 3-Model)').push(r);
+    } else {
+      convMap.get('Standard Core').push(r);
+    }
+
+    const action = String(r?.bet_timing_action || r?.bet_timing?.action || '').trim().toUpperCase();
+    if (action === 'BET_NOW') {
+      timingMap.get('Bet Now').push(r);
+    } else if (action === 'WAIT_LINEUPS' || action === 'MONITOR') {
+      timingMap.get('Wait / Monitor').push(r);
+    } else {
+      timingMap.get('Standard Lock').push(r);
+    }
+  }
+
+  const byMarket = [...marketMap.entries()]
+    .map(([label, bRows]) => summarizeClvBucket(label, bRows))
+    .sort((a, b) => (b.tracked - a.tracked) || (b.total - a.total));
+
+  const byConviction = [...convMap.entries()]
+    .filter(([, bRows]) => bRows.length > 0)
+    .map(([label, bRows]) => summarizeClvBucket(label, bRows));
+
+  const byTiming = [...timingMap.entries()]
+    .filter(([, bRows]) => bRows.length > 0)
+    .map(([label, bRows]) => summarizeClvBucket(label, bRows));
+
+  return {
+    totalTracked,
+    byMarket,
+    byConviction,
+    byTiming,
   };
 };

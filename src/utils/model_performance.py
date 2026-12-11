@@ -639,9 +639,9 @@ def normalize_history_row(row: dict) -> dict:
         try:
             cl = float(out["close_line"])
             bl = float(out["bet_line"])
-            if out["market_type"] == "SPREAD":
+            if out["market_type"] in ("SPREAD", "SPREAD_1H"):
                 out["clv_points"] = round(bl - cl, 2)
-            elif out["market_type"] == "TOTAL":
+            elif out["market_type"] in ("TOTAL", "TOTAL_1H"):
                 sel_up = str(out.get("selection") or out.get("pick") or "").upper()
                 if "UNDER" in sel_up:
                     out["clv_points"] = round(bl - cl, 2)
@@ -649,6 +649,66 @@ def normalize_history_row(row: dict) -> dict:
                     out["clv_points"] = round(cl - bl, 2)
         except Exception:
             pass
+
+    def _american_implied_prob(raw_odds: Any) -> Optional[float]:
+        try:
+            o = float(raw_odds)
+        except Exception:
+            return None
+        if o == 0 or abs(o) < 100:
+            return None
+        return (-o) / (-o + 100.0) if o < 0 else 100.0 / (o + 100.0)
+
+    # Normalize closing price from column or snapshot close_quotes map
+    raw_close_price = out.get("close_price")
+    if raw_close_price is None and isinstance(snap_obj.get("close_quotes"), dict):
+        cq_map = snap_obj.get("close_quotes") or {}
+        book_low = str(out.get("book") or "").strip().lower()
+        book_quote = cq_map.get(book_low) if isinstance(cq_map.get(book_low), dict) else None
+        if book_quote is None:
+            for cand in cq_map.values():
+                if isinstance(cand, dict) and cand.get("price") is not None:
+                    book_quote = cand
+                    break
+        if isinstance(book_quote, dict):
+            raw_close_price = book_quote.get("price")
+
+    if raw_close_price is not None:
+        try:
+            cp_num = int(round(float(raw_close_price)))
+            if abs(cp_num) >= 100:
+                out["close_price"] = cp_num
+        except Exception:
+            pass
+
+    if out.get("clv_cents") is None:
+        p_bet = _american_implied_prob(out.get("bet_price") if out.get("bet_price") is not None else out.get("price"))
+        p_close = _american_implied_prob(out.get("close_price"))
+        price_cents = (p_close - p_bet) * 100.0 if (p_bet is not None and p_close is not None) else None
+
+        clv_pts_val = None
+        if out.get("clv_points") is not None:
+            try:
+                clv_pts_val = float(out["clv_points"])
+            except Exception:
+                clv_pts_val = None
+
+        mkt_norm = out.get("market_type")
+        if mkt_norm == "MONEYLINE":
+            if price_cents is not None:
+                out["clv_cents"] = round(price_cents, 2)
+            elif clv_pts_val is not None:
+                out["clv_cents"] = round(clv_pts_val, 2)
+        elif mkt_norm in ("SPREAD", "SPREAD_1H"):
+            line_cents = (clv_pts_val * 3.1) if clv_pts_val is not None else None
+            if line_cents is not None or price_cents is not None:
+                out["clv_cents"] = round((line_cents or 0.0) + (price_cents or 0.0), 2)
+        elif mkt_norm in ("TOTAL", "TOTAL_1H"):
+            line_cents = (clv_pts_val * 2.5) if clv_pts_val is not None else None
+            if line_cents is not None or price_cents is not None:
+                out["clv_cents"] = round((line_cents or 0.0) + (price_cents or 0.0), 2)
+        elif price_cents is not None:
+            out["clv_cents"] = round(price_cents, 2)
 
     if "top6_eligible" not in out:
         out["top6_eligible"] = not has_top6_risk_flag(out)

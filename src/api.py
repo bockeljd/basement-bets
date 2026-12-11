@@ -2978,6 +2978,8 @@ def _fetch_espn_live_scoreboard_date(yyyymmdd: str) -> list[dict]:
             else:
                 live_status = "SCHEDULED"
 
+            home_team = ""
+            away_team = ""
             home_variants: set[str] = set()
             away_variants: set[str] = set()
             home_score = None
@@ -3008,6 +3010,9 @@ def _fetch_espn_live_scoreboard_date(yyyymmdd: str) -> list[dict]:
                             score_1h_val = None
                 if score_1h_val is None and live_status == "HALFTIME" and score_val is not None:
                     score_1h_val = score_val
+                display_name = str(
+                    team.get("displayName") or team.get("shortDisplayName") or team.get("location") or ""
+                ).strip()
                 variants = {
                     _norm_live_team_key(team.get("displayName")),
                     _norm_live_team_key(team.get("shortDisplayName")),
@@ -3015,10 +3020,12 @@ def _fetch_espn_live_scoreboard_date(yyyymmdd: str) -> list[dict]:
                 }
                 variants.discard("")
                 if side == "home":
+                    home_team = display_name
                     home_variants = variants
                     home_score = score_val
                     home_score_1h = score_1h_val
                 elif side == "away":
+                    away_team = display_name
                     away_variants = variants
                     away_score = score_val
                     away_score_1h = score_1h_val
@@ -3027,6 +3034,8 @@ def _fetch_espn_live_scoreboard_date(yyyymmdd: str) -> list[dict]:
             venue_addr = venue_obj.get("address") or {}
             games.append({
                 "espn_id": str(ev.get("id") or ""),
+                "home_team": home_team,
+                "away_team": away_team,
                 "home_variants": home_variants,
                 "away_variants": away_variants,
                 "live_status": live_status,
@@ -3473,6 +3482,8 @@ async def get_ncaam_live_scores(date: Optional[str] = None, days: int = 1):
             games.append({
                 "espn_id": g.get("espn_id"),
                 "day_et": day_iso,
+                "home_team": g.get("home_team") or "",
+                "away_team": g.get("away_team") or "",
                 "home_variants": sorted(g.get("home_variants") or ()),
                 "away_variants": sorted(g.get("away_variants") or ()),
                 "live_status": g.get("live_status"),

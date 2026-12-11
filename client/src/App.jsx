@@ -245,6 +245,32 @@ function App() {
         window.location.reload();
     };
 
+    const formatPrefillMarket = (raw) => {
+        const up = String(raw || '').trim().toUpperCase();
+        if (up === 'SPREAD') return 'Spread';
+        if (up === 'SPREAD_1H') return '1H Spread';
+        if (up === 'TOTAL') return 'Total';
+        if (up === 'TOTAL_1H') return '1H Total';
+        if (up === 'ML' || up === 'MONEYLINE' || up === 'H2H') return 'Moneyline';
+        if (up === 'PARLAY') return 'Parlay';
+        return raw || '';
+    };
+
+    const formatPrefillSelection = (prefill, formattedMarket) => {
+        const basePick = String(prefill?.pick || '').trim();
+        const rawLine = prefill?.line;
+        if (!basePick || rawLine === null || rawLine === undefined || rawLine === '') return basePick;
+        const mUp = String(formattedMarket || '').toUpperCase();
+        if (mUp === 'MONEYLINE' || mUp === 'PARLAY') return basePick;
+        if (/[+\-−]?\d+(?:\.\d+)?\s*$/.test(basePick)) return basePick;
+        const n = Number(rawLine);
+        if (!Number.isFinite(n)) return basePick;
+        const lineStr = mUp.includes('SPREAD')
+            ? `${n > 0 ? '+' : ''}${n}`
+            : String(n);
+        return `${basePick} ${lineStr}`;
+    };
+
     const openBet = (prefill) => {
         // If a pick row is passed, open manual add-bet prefilled.
         if (prefill && typeof prefill === 'object') {
@@ -253,21 +279,22 @@ function App() {
             const preStake =
                 prefill.stake != null && Number.isFinite(Number(prefill.stake)) && Number(prefill.stake) > 0
                     ? String(Number(prefill.stake).toFixed(2).replace(/\.00$/, ''))
-                    : (prefill.units != null && Number(prefill.units) > 0 && br > 0
-                        ? String(Math.max(1, Math.round((Number(prefill.units) * 0.01) * br)))
+                    : (prefill.units != null && Number(prefill.units) > 0
+                        ? String(Math.max(1, br > 0 ? Math.round((Number(prefill.units) * 0.01) * br) : Number((Number(prefill.units) * 10).toFixed(2))))
                         : null);
             const SUPPORTED_BOOKS = ['DraftKings', 'FanDuel', 'BetMGM', 'Caesars', 'bet365', 'BetRivers'];
             const matchedBook = SUPPORTED_BOOKS.includes(prefill.book)
                 ? prefill.book
                 : null;
+            const formattedMarket = formatPrefillMarket(prefill.market || prefill.market_type);
             setManualBet(prev => ({
                 ...prev,
                 modelTicketId: prefill.modelTicketId || null,
                 sport: prefill.sport || prev.sport,
                 sportsbook: matchedBook || prev.sportsbook,
-                market_type: prefill.market || prefill.market_type || prev.market_type,
+                market_type: formattedMarket || prev.market_type,
                 event_name: prefill.game || prev.event_name,
-                selection: prefill.pick || prev.selection,
+                selection: formatPrefillSelection(prefill, formattedMarket) || prev.selection,
                 odds: (prefill.odds !== null && prefill.odds !== undefined) ? String(prefill.odds) : '',
                 stake: preStake !== null ? preStake : '',
                 status: ['WON', 'LOST', 'PUSH', 'PENDING'].includes(prefill.status) ? prefill.status : 'PENDING',
@@ -356,6 +383,32 @@ function App() {
     // StrictMode guard - prevents double initial fetch in development
     const didLoad = useRef(false);
     const didLoadFinancials = useRef(false);
+    const [actualsLiveGames, setActualsLiveGames] = useState([]);
+
+    const hasOpenActualBets = bets.some((b) => normalizeActualStatus(b.status) === 'OPEN');
+
+    useEffect(() => {
+        if (showLogin || page !== 'actuals' || !hasOpenActualBets) {
+            return undefined;
+        }
+        let active = true;
+        const pollActualsLive = () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            api.get('/api/ncaam/live-scores', { params: { days: 1, _t: Date.now() }, timeout: 8000 })
+                .then(({ data }) => {
+                    if (active && Array.isArray(data?.games)) {
+                        setActualsLiveGames(data.games);
+                    }
+                })
+                .catch(() => {});
+        };
+        pollActualsLive();
+        const timer = window.setInterval(pollActualsLive, 45000);
+        return () => {
+            active = false;
+            window.clearInterval(timer);
+        };
+    }, [showLogin, page, hasOpenActualBets]);
 
     // Today uses the bankroll for stake sizing. The full Actuals dashboard can wait.
     useEffect(() => {
@@ -955,6 +1008,7 @@ function App() {
                                     financials={financials}
                                     reconciliation={reconciliation}
                                     loading={loading}
+                                    liveGames={actualsLiveGames}
                                     formatCurrency={formatCurrency}
                                     formatDateMDY={formatDateMDY}
                                     showOpenBets={false}
@@ -968,6 +1022,7 @@ function App() {
                                     financials={financials}
                                     periodStats={periodStats}
                                     bets={bets}
+                                    liveGames={actualsLiveGames}
                                     formatCurrency={formatCurrency}
                                     onOpenTransactions={(prefill) => {
                                         try { localStorage.setItem('txn_prefill', JSON.stringify(prefill || {})); } catch (e) { }

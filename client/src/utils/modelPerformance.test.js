@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeClvBreakdown,
   computeClvStats,
   computePerformanceDiagnostics,
+  computeRowClvCents,
   formatLineAndOdds,
   formatMarketLabel,
   getModelSeries,
@@ -151,13 +153,55 @@ describe('modelPerformance helpers', () => {
     expect(clv.avgClv).toBeCloseTo(0.6, 2);
 
     const empty = computeClvStats([]);
-    expect(empty).toEqual({
+    expect(empty).toMatchObject({
       tracked: 0,
       beat: 0,
       missed: 0,
       flat: 0,
       beatPct: null,
       avgClv: null,
+      centsTracked: 0,
+      avgClvCents: null,
+      sizingAction: 'HOLD_FLAT',
     });
+  });
+
+  it('computes CLV cents and groups breakdown by market, conviction, and bet timing', () => {
+    const mlCents = computeRowClvCents({
+      market_type: 'MONEYLINE',
+      bet_price: 120,
+      close_price: -110,
+    });
+    expect(mlCents).toBeCloseTo(6.93, 1);
+
+    const spreadRows = [
+      { market_type: 'SPREAD', clv_points: 1.5, bet_price: -110, close_price: -110, confidence_0_100: 82, bet_timing_action: 'BET_NOW', outcome: 'WON' },
+      { market_type: 'SPREAD', clv_points: 1.0, bet_price: -110, close_price: -110, confidence_0_100: 78, bet_timing_action: 'BET_NOW', outcome: 'WON' },
+      { market_type: 'SPREAD', clv_points: 0.5, bet_price: -110, close_price: -110, confidence_0_100: 76, bet_timing_action: 'BET_NOW', outcome: 'LOST' },
+      { market_type: 'SPREAD', clv_points: 1.0, bet_price: -110, close_price: -110, confidence_0_100: 80, bet_timing_action: 'BET_NOW', outcome: 'WON' },
+      { market_type: 'SPREAD', clv_points: 0.5, bet_price: -110, close_price: -110, confidence_0_100: 77, bet_timing_action: 'BET_NOW', outcome: 'WON' },
+    ];
+    const negativeTotalRows = Array.from({ length: 5 }, () => ({
+      market_type: 'TOTAL',
+      clv_points: -1.0,
+      bet_price: -110,
+      close_price: -110,
+      confidence_0_100: 62,
+      bet_timing_action: 'WAIT_LINEUPS',
+      outcome: 'LOST',
+    }));
+
+    const breakdown = computeClvBreakdown([...spreadRows, ...negativeTotalRows]);
+    expect(breakdown.totalTracked).toBe(10);
+
+    const spreadBucket = breakdown.byMarket.find((b) => b.label === 'Spread');
+    const totalBucket = breakdown.byMarket.find((b) => b.label === 'Over / Under');
+    expect(spreadBucket.sizingAction).toBe('SCALE_UP');
+    expect(totalBucket.sizingAction).toBe('TIGHTEN');
+
+    const highConv = breakdown.byConviction.find((b) => b.label.includes('High Conviction'));
+    const betNow = breakdown.byTiming.find((b) => b.label === 'Bet Now');
+    expect(highConv.tracked).toBe(5);
+    expect(betNow.sizingAction).toBe('SCALE_UP');
   });
 });

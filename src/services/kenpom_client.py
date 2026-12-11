@@ -20,6 +20,7 @@ class KenPomClient:
     _ASOF_DATE_CACHE: Dict[tuple, str] = {}
     _ALL_PLAYER_AGG_CACHE: Dict[str, Dict[str, Dict]] = {}
     _TEAM_BT_PLAYERS_CACHE: Dict[tuple, List[Dict]] = {}
+    _TEAM_KP_NORM_PLAYERS_CACHE: Dict[tuple, List[Dict]] = {}
     _TEAM_KP_PLAYERS_CACHE: Dict[tuple, List[Dict]] = {}
 
     def get_league_averages(self, asof_date: Optional[str] = None) -> Dict[str, float]:
@@ -431,10 +432,15 @@ class KenPomClient:
         return dict(row)
 
     def get_player_stats_for_team(self, team_name: str, limit: int = 40, conn=None) -> List[Dict]:
-        # Prefer BartTorvik full D1 rotation table (has full rosters + real Min%, ORtg, USG, PORPAG)
+        # Prefer BartTorvik full D1 rotation table (has full rosters + real Min%, ORtg, USG, PORPAG, BPM)
         bt_rows = self._get_bt_player_stats_for_team(team_name, limit=limit, conn=conn)
         if bt_rows:
             return bt_rows
+
+        # Secondary: normalized KenPom player stats table (has min_pct, minutes, usage, ortg, efg, ts)
+        kp_norm_rows = self._get_kp_norm_player_stats_for_team(team_name, limit=limit, conn=conn)
+        if kp_norm_rows:
+            return kp_norm_rows
 
         matched = self.matcher.find_source_name(team_name, "kenpom_player_stats_daily", "team_name")
         if not matched:
@@ -445,6 +451,60 @@ class KenPomClient:
         else:
              with get_db_connection() as c:
                   return self._exec_player_stats(c, matched, limit)
+
+    def _get_kp_norm_player_stats_for_team(self, team_name: str, limit: int = 40, conn=None) -> List[Dict]:
+        try:
+            matched = self.matcher.find_source_name(team_name, "kenpom_player_stats_norm_daily", "team_name")
+            if not matched:
+                return []
+            if conn:
+                return self._exec_kp_norm_player_stats(conn, matched, limit)
+            with get_db_connection() as c:
+                return self._exec_kp_norm_player_stats(c, matched, limit)
+        except Exception:
+            if conn:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+            return []
+
+    def _exec_kp_norm_player_stats(self, conn, matched: str, limit: int) -> List[Dict]:
+        asof = self._latest_asof_date_internal(conn, "kenpom_player_stats_norm_daily")
+        if not asof:
+            return []
+        cache_key = (asof, matched, int(limit))
+        cached = KenPomClient._TEAM_KP_NORM_PLAYERS_CACHE.get(cache_key)
+        if cached is not None:
+            return list(cached)
+        rows = _exec(
+            conn,
+            """
+            SELECT player_name, team_name, min_pct, minutes, usage, ortg, efg, ts
+            FROM kenpom_player_stats_norm_daily
+            WHERE asof_date=%s AND team_name=%s
+            ORDER BY min_pct DESC NULLS LAST
+            LIMIT %s
+            """,
+            (asof, matched, int(limit)),
+        ).fetchall()
+        out = []
+        for row in rows or []:
+            out.append({
+                "player_name": row["player_name"],
+                "team_name": row["team_name"],
+                "metrics": {
+                    "min_pct": row["min_pct"],
+                    "minutes": row["minutes"],
+                    "usg": row["usage"],
+                    "usage": row["usage"],
+                    "ortg": row["ortg"],
+                    "efg": row["efg"],
+                    "ts": row["ts"],
+                },
+            })
+        KenPomClient._TEAM_KP_NORM_PLAYERS_CACHE[cache_key] = out
+        return list(out)
 
     def _get_bt_player_stats_for_team(self, team_name: str, limit: int = 40, conn=None) -> List[Dict]:
         try:

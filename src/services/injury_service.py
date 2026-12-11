@@ -229,6 +229,175 @@ class InjuryService:
         return re.sub(r"[^a-z0-9]+", "", str(name or "").lower())
 
     @staticmethod
+    def _parse_player_tokens(name: Any) -> tuple[str, str, str]:
+        """Parse 'First Last' or 'Last, First' (stripping Jr./Sr./II/III/IV/V) -> (first, last, full)."""
+        raw = str(name or "").strip()
+        if not raw:
+            return ("", "", "")
+        if "," in raw:
+            parts = [p.strip() for p in raw.split(",") if p.strip()]
+            if len(parts) >= 2:
+                suffixes_raw = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv", "v"}
+                if parts[1].lower() in suffixes_raw and len(parts) == 2:
+                    raw = parts[0]
+                else:
+                    raw = " ".join(parts[1:] + [parts[0]])
+        words = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in raw.split()]
+        words = [w for w in words if w]
+        while len(words) >= 2 and words[-1] in {"jr", "sr", "ii", "iii", "iv", "v"}:
+            words.pop()
+        if not words:
+            return ("", "", "")
+        first = words[0]
+        last = words[-1] if len(words) > 1 else words[0]
+        return (first, last, "".join(words))
+
+    @staticmethod
+    def _match_roster_player(
+        player_name: Any,
+        kp_players: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Tolerantly match an injured player name against a team's roster stats list."""
+        if not kp_players:
+            return None
+        target_first, target_last, target_full = InjuryService._parse_player_tokens(player_name)
+        if not target_full:
+            return None
+
+        parsed_rows: List[tuple[str, str, str, Dict[str, Any]]] = []
+        for row in kp_players:
+            if not isinstance(row, dict):
+                continue
+            cand_name = row.get("player_name") or row.get("name") or ""
+            c_first, c_last, c_full = InjuryService._parse_player_tokens(cand_name)
+            if not c_full:
+                continue
+            m = row.get("metrics") if isinstance(row.get("metrics"), dict) else row
+            if not isinstance(m, dict):
+                continue
+            parsed_rows.append((c_first, c_last, c_full, m))
+
+        if not parsed_rows:
+            return None
+
+        # 1. Exact suffix-stripped full match
+        for _, _, c_full, m in parsed_rows:
+            if c_full == target_full:
+                return m
+
+        # 2. Substring full match for distinct multi-char names
+        if len(target_full) >= 5:
+            for _, _, c_full, m in parsed_rows:
+                if target_full in c_full or c_full in target_full:
+                    return m
+
+        # 3 & 4. Last-name disambiguation: unique prefix first match, then unique initial match
+        if target_first and len(target_last) >= 3:
+            prefix_hits = []
+            initial_hits = []
+            for c_first, c_last, _, m in parsed_rows:
+                if c_last != target_last or not c_first:
+                    continue
+                if min(len(target_first), len(c_first)) >= 3 and (
+                    c_first.startswith(target_first) or target_first.startswith(c_first)
+                ):
+                    prefix_hits.append(m)
+                elif c_first[0] == target_first[0]:
+                    initial_hits.append(m)
+            if len(prefix_hits) == 1:
+                return prefix_hits[0]
+            if not prefix_hits and len(initial_hits) == 1:
+                return initial_hits[0]
+
+        return None
+
+    @staticmethod
+    def _estimate_player_point_impact_details(
+        player_name: Any,
+        kp_players: Optional[List[Dict[str, Any]]] = None,
+        desc: str = "",
+    ) -> tuple[float, Dict[str, Any]]:
+        """
+        Estimate single-player point value above bench replacement for NCAAM plus metadata.
+
+        Combines minutes share, usage, offensive rating, PORPAG, and two-way BPM when
+        available so both high-usage scorers and low-usage defensive anchors are valued.
+        """
+        matched_metrics = InjuryService._match_roster_player(player_name, kp_players)
+
+        if matched_metrics:
+            raw_min_pct = _safe_num(matched_metrics.get("min_pct"))
+            raw_alt_min = _safe_num(
+                matched_metrics.get("min")
+                or matched_metrics.get("mpg")
+                or matched_metrics.get("minutes")
+            )
+            min_share = raw_min_pct
+            if min_share is None and raw_alt_min is not None:
+                min_share = min(100.0, (raw_alt_min / 40.0) * 100.0) if raw_alt_min <= 40.0 else raw_alt_min
+
+            usg = _safe_num(matched_metrics.get("usg") or matched_metrics.get("usage") or matched_metrics.get("usg_pct"))
+            ppg = _safe_num(matched_metrics.get("ppg") or matched_metrics.get("pts"))
+            ortg = _safe_num(matched_metrics.get("ortg"))
+            porpag = _safe_num(matched_metrics.get("porpag"))
+            bpm = _safe_num(matched_metrics.get("bpm"))
+
+            meta = {
+                "min_pct": round(min_share, 1) if min_share is not None else None,
+                "usg": round(usg, 1) if usg is not None else None,
+                "ortg": round(ortg, 1) if ortg is not None else None,
+                "porpag": round(porpag, 2) if porpag is not None else None,
+                "bpm": round(bpm, 2) if bpm is not None else None,
+            }
+
+            if min_share is not None:
+                # Deep-bench walk-on guard: low-minute players stay at replacement impact
+                if min_share < 18.0 and (porpag is None or porpag < 0.8):
+                    return 0.15, meta
+
+                min_frac = min(1.0, max(0.0, min_share / 100.0))
+                usage_base = max(0.0, (min_share - 18.0) / 30.0) * 1.12
+                if usg is not None:
+                    if usg > 18.0:
+                        usage_base *= 1.0 + min(0.8, (usg - 18.0) / 20.0)
+                    elif usg < 14.0:
+                        usage_base *= 0.88
+                if ortg is not None:
+                    if ortg >= 112.0:
+                        usage_base *= 1.10
+                    elif ortg <= 95.0:
+                        usage_base *= 0.85
+
+                bpm_pts = max(0.0, (bpm + 2.0) * min_frac * 0.68 * 0.55) if bpm is not None else None
+                porpag_pts = max(0.0, porpag * 0.58) if porpag is not None else None
+                if bpm_pts is not None and porpag_pts is not None:
+                    two_way = 0.55 * bpm_pts + 0.45 * porpag_pts
+                elif bpm_pts is not None:
+                    two_way = bpm_pts
+                elif porpag_pts is not None:
+                    two_way = porpag_pts
+                else:
+                    two_way = None
+
+                if two_way is not None:
+                    base = max(two_way * 0.85, 0.65 * two_way + 0.35 * usage_base)
+                else:
+                    base = usage_base
+
+                return round(max(0.15, min(3.0, base)), 2), meta
+
+            if ppg is not None:
+                base = max(0.25, (ppg - 3.0) * 0.16)
+                return round(max(0.15, min(3.0, base)), 2), meta
+
+        desc_low = str(desc or "").lower()
+        if any(tok in desc_low for tok in ("star", "leading", "starter", "pg", "point guard")):
+            return 1.1, {}
+        if any(tok in desc_low for tok in ("redshirt", "walk-on", "reserve")):
+            return 0.15, {}
+        return 0.65, {}
+
+    @staticmethod
     def _estimate_player_point_impact(
         player_name: Any,
         kp_players: Optional[List[Dict[str, Any]]] = None,
@@ -236,57 +405,11 @@ class InjuryService:
     ) -> float:
         """
         Estimate single-player point value above bench replacement for NCAAM.
-
-        Uses KenPom player metrics (minutes %, usage, PPG) when available, falling
-        back to conservative positional/role defaults when roster splits are absent.
         """
-        norm_target = InjuryService._norm_player(player_name)
-        matched_metrics: Optional[Dict[str, Any]] = None
-        if norm_target and kp_players:
-            for row in kp_players:
-                cand_name = row.get("player_name") or row.get("name") or ""
-                cand_norm = InjuryService._norm_player(cand_name)
-                if not cand_norm:
-                    continue
-                if cand_norm == norm_target or (
-                    len(norm_target) >= 5 and (norm_target in cand_norm or cand_norm in norm_target)
-                ):
-                    m = row.get("metrics") if isinstance(row.get("metrics"), dict) else row
-                    matched_metrics = m if isinstance(m, dict) else None
-                    break
-
-        if matched_metrics:
-            min_pct = _safe_num(matched_metrics.get("min_pct") or matched_metrics.get("min") or matched_metrics.get("mpg"))
-            usg = _safe_num(matched_metrics.get("usg") or matched_metrics.get("usg_pct"))
-            ppg = _safe_num(matched_metrics.get("ppg") or matched_metrics.get("pts"))
-            ortg = _safe_num(matched_metrics.get("ortg"))
-
-            # If min_pct looks like MPG (0..40) convert roughly to share (0..100)
-            if min_pct is not None and 0 < min_pct <= 40.0 and matched_metrics.get("min_pct") is None:
-                min_share = min(100.0, (min_pct / 40.0) * 100.0)
-            else:
-                min_share = min_pct
-
-            base = 0.0
-            if min_share is not None:
-                # Bench replacement covers ~65% of a low-usage minute; stars (>65% min, >22% usg) drive 1.5-3.0 pts.
-                base = max(0.0, (min_share - 20.0) / 30.0) * 1.15
-                if usg is not None and usg > 18.0:
-                    base *= 1.0 + min(0.8, (usg - 18.0) / 20.0)
-                if ortg is not None and ortg >= 112.0:
-                    base *= 1.1
-            elif ppg is not None:
-                base = max(0.25, (ppg - 3.0) * 0.16)
-
-            if base > 0:
-                return round(max(0.2, min(3.0, base)), 2)
-
-        desc_low = str(desc or "").lower()
-        if any(tok in desc_low for tok in ("star", "leading", "starter", "pg", "point guard")):
-            return 1.1
-        if any(tok in desc_low for tok in ("redshirt", "walk-on", "reserve")):
-            return 0.15
-        return 0.65
+        pts, _ = InjuryService._estimate_player_point_impact_details(
+            player_name, kp_players=kp_players, desc=desc
+        )
+        return pts
 
     def evaluate_injuries(
         self,
@@ -348,22 +471,26 @@ class InjuryService:
             est_pts = 0.0
             if sev_weight > 0 and side in ("home", "away"):
                 roster = home_players if side == "home" else away_players
-                raw_pts = self._estimate_player_point_impact(player, roster, desc=desc)
+                raw_pts, player_meta = self._estimate_player_point_impact_details(
+                    player, roster, desc=desc
+                )
                 est_pts = round(raw_pts * sev_weight, 2)
                 if side == "home":
                     home_impact_pts += est_pts
                 else:
                     away_impact_pts += est_pts
                 if est_pts >= 0.25:
-                    impact_players.append(
-                        {
-                            "player": player,
-                            "side": side,
-                            "status": status,
-                            "severity": sev,
-                            "est_pts": est_pts,
-                        }
-                    )
+                    entry: Dict[str, Any] = {
+                        "player": player,
+                        "side": side,
+                        "status": status,
+                        "severity": sev,
+                        "est_pts": est_pts,
+                    }
+                    for mk in ("min_pct", "usg", "ortg", "porpag", "bpm"):
+                        if player_meta.get(mk) is not None:
+                            entry[mk] = player_meta[mk]
+                    impact_players.append(entry)
 
             cleaned.append(
                 {

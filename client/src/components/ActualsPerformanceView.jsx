@@ -1,6 +1,7 @@
 import { normalizeActualStatus as normalizeStatus } from '../utils/actualBetStatus';
+import { evaluateActualBetLive } from '../utils/actualBetLiveTracker';
 import React, { useMemo, useState } from 'react';
-import { TrendingUp } from 'lucide-react';
+import { Activity, TrendingUp } from 'lucide-react';
 import ActualsModelReconciliationCard from './ActualsModelReconciliationCard';
 
 export default function PerformanceView({
@@ -8,6 +9,7 @@ export default function PerformanceView({
   financials,
   periodStats,
   bets,
+  liveGames = [],
   onOpenTransactions,
   formatCurrency,
 }) {
@@ -134,6 +136,26 @@ export default function PerformanceView({
   }, [dkFdBets, settledBets]);
 
   const recentDkFdBets = useMemo(() => dkFdBets.slice(0, 10), [dkFdBets]);
+
+  const liveOpenSweats = useMemo(() => {
+    if (!Array.isArray(liveGames) || liveGames.length === 0) return [];
+    const list = [];
+    for (const b of dkFdBets) {
+      const live = evaluateActualBetLive(b, liveGames);
+      if (live && (live.isLive || live.isFinal)) {
+        list.push({ bet: b, live });
+      }
+    }
+    return list;
+  }, [dkFdBets, liveGames]);
+
+  const liveByBetId = useMemo(() => {
+    const map = new Map();
+    for (const item of liveOpenSweats) {
+      if (item.bet?.id != null) map.set(String(item.bet.id), item.live);
+    }
+    return map;
+  }, [liveOpenSweats]);
 
   const segmentAgg = useMemo(() => {
     const now = new Date();
@@ -310,6 +332,54 @@ export default function PerformanceView({
 
       <ActualsModelReconciliationCard />
 
+      {liveOpenSweats.length > 0 && (
+        <div className="bg-slate-900 border border-rose-500/35 p-5 rounded-xl space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold uppercase tracking-wider text-rose-300 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
+              Open Bets Live Sweat ({liveOpenSweats.length})
+            </h3>
+            <span className="text-[11px] text-slate-400">Live scoreboard &amp; pace vs your ticket</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {liveOpenSweats.map(({ bet, live }) => {
+              const book = normalizeBook(bet);
+              const stake = Number(bet.wager ?? bet.stake ?? 0) || 0;
+              const pillCls =
+                live.coverTone === 'win'
+                  ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                  : live.coverTone === 'loss'
+                    ? 'bg-rose-500/20 border-rose-400/45 text-rose-200'
+                    : live.coverTone === 'tossup'
+                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                      : 'bg-slate-800 border-slate-700 text-slate-200';
+              return (
+                <div key={bet.id || bet.selection} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-100 truncate">{bet.selection || bet.description || 'Bet'}</span>
+                    <span className="font-mono text-slate-300 shrink-0">{book === 'DraftKings' ? 'DK' : 'FD'} · {formatCurrency(stake)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                    <span className="font-mono truncate">{live.scoreText}</span>
+                    <span className="text-rose-300 font-semibold shrink-0">{live.clockText}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-400 truncate">{live.paceText}</span>
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${pillCls}`}>
+                      <Activity size={10} aria-hidden="true" />
+                      <span>
+                        {live.trendLabel}
+                        {live.liveWinProb != null && !live.isFinal ? ` (${Math.round(live.liveWinProb * 100)}%)` : ''}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {recentDkFdBets.length > 0 && (
         <div className="bg-slate-900 border border-slate-800 p-5 rounded-xl">
           <div className="flex items-center justify-between gap-2 mb-3">
@@ -343,6 +413,7 @@ export default function PerformanceView({
                   const dt = parseBetDate(b);
                   const stake = Number(b.wager ?? b.stake ?? 0) || 0;
                   const profit = Number(b.profit ?? 0) || 0;
+                  const liveStatus = st === 'OPEN' && b.id != null ? liveByBetId.get(String(b.id)) : null;
                   return (
                     <tr key={b.id || idx} className="hover:bg-slate-800/30">
                       <td className="py-2 pr-3 font-mono text-slate-400 whitespace-nowrap">
@@ -358,28 +429,50 @@ export default function PerformanceView({
                         </span>
                       </td>
                       <td
-                        className="py-2 pr-3 text-slate-100 max-w-[260px] truncate"
+                        className="py-2 pr-3 text-slate-100 max-w-[260px]"
                         title={b.description || b.selection || b.event_name || ''}
                       >
-                        {b.selection || b.description || b.event_name || 'Bet'}
+                        <div className="truncate">{b.selection || b.description || b.event_name || 'Bet'}</div>
+                        {liveStatus && (
+                          <div className="mt-0.5 text-[10px] font-mono text-slate-400 truncate">
+                            {liveStatus.scoreText} · {liveStatus.clockText}
+                            {liveStatus.paceText ? ` · ${liveStatus.paceText}` : ''}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2 pr-3 text-right font-mono text-slate-300 whitespace-nowrap">
                         {formatCurrency(stake)}
                       </td>
                       <td className="py-2 pr-3 text-right whitespace-nowrap">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            st === 'WON'
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : st === 'LOST'
-                                ? 'bg-rose-500/15 text-rose-300'
-                                : st === 'OPEN'
-                                  ? 'bg-sky-500/15 text-sky-300'
-                                  : 'bg-slate-800 text-slate-300'
-                          }`}
-                        >
-                          {st}
-                        </span>
+                        {liveStatus ? (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              liveStatus.coverTone === 'win'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : liveStatus.coverTone === 'loss'
+                                  ? 'bg-rose-500/20 text-rose-300'
+                                  : liveStatus.coverTone === 'tossup'
+                                    ? 'bg-amber-500/20 text-amber-200'
+                                    : 'bg-sky-500/15 text-sky-300'
+                            }`}
+                          >
+                            {liveStatus.trendLabel}
+                          </span>
+                        ) : (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              st === 'WON'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : st === 'LOST'
+                                  ? 'bg-rose-500/15 text-rose-300'
+                                  : st === 'OPEN'
+                                    ? 'bg-sky-500/15 text-sky-300'
+                                    : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {st}
+                          </span>
+                        )}
                       </td>
                       <td
                         className={`py-2 text-right font-mono font-bold whitespace-nowrap ${

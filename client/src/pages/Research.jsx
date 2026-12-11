@@ -20,6 +20,7 @@ import TodayDataHealthStrip, { summarizeDataHealth } from '../components/today/T
 import SlatePublication from '../components/today/SlatePublication';
 import TodayPlayCard from '../components/today/TodayPlayCard';
 import TodayCloseCallCard from '../components/today/TodayCloseCallCard';
+import LiveSweatStrip, { buildLiveSweatItems } from '../components/today/LiveSweatStrip';
 
 const ParlayRecommendations = lazyWithRetry(() => import('../components/ParlayRecommendations'));
 const TodayFullBoardTable = lazyWithRetry(() => import('../components/today/TodayFullBoardTable'));
@@ -106,6 +107,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   );
   const [degradedMode, setDegradedMode] = useState(false);
   const [degradedAsOf, setDegradedAsOf] = useState(null);
+  const [trackedParlaysForSweat, setTrackedParlaysForSweat] = useState([]);
 
   // Top plays controls
   const [pickTypeFilter, setPickTypeFilter] = useState('all'); // all | spread | total | ml | first_half | high_conf | soon
@@ -1004,6 +1006,50 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     [leagueFilter, publicationStatus, selectedDate, edges, rowTopPicks, actionablePlays]
   );
 
+  const liveSweatItems = useMemo(
+    () =>
+      leagueFilter === 'NCAAM' && selectedDate === getTodayEtStr()
+        ? buildLiveSweatItems({
+            topPlays: top6SlatePlays,
+            trackedParlays: trackedParlaysForSweat,
+            games: edges,
+          })
+        : [],
+    [leagueFilter, selectedDate, top6SlatePlays, trackedParlaysForSweat, edges]
+  );
+
+  useEffect(() => {
+    if (leagueFilter !== 'NCAAM' || selectedDate !== getTodayEtStr() || slateSummary.liveCount <= 0) {
+      setTrackedParlaysForSweat([]);
+      return undefined;
+    }
+    const parlayParams = {
+      date: selectedDate,
+      min_ev_per_unit: 0.02,
+      parlay_odds_lo: -120,
+      parlay_odds_hi: 500,
+    };
+    const extractTracked = (d) =>
+      d
+        ? [d.official_daily_parlay, d.official_value_parlay, d.official_three_leg_parlay].filter(Boolean)
+        : [];
+    const cached = loadCache('/api/ncaam/parlays/today', parlayParams)?.payload;
+    if (cached) {
+      setTrackedParlaysForSweat(extractTracked(cached));
+      return undefined;
+    }
+    let active = true;
+    api
+      .get('/api/ncaam/parlays/today', { params: parlayParams })
+      .then(({ data }) => {
+        if (active) setTrackedParlaysForSweat(extractTracked(data));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [leagueFilter, selectedDate, slateSummary.liveCount]);
+
   // Apply Pick Scope (Top 6 vs All Picks) BEFORE sub-filtering by Spread/Total/High Conf/Soon,
   // matching Model Performance so sub-filters inspect the Top 6 slate rather than promoting #7+.
   const scopedTopPlays = useMemo(() => {
@@ -1464,6 +1510,13 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           </div>
         </div>
       )}
+
+      {/* Pinned Live Sweat Strip for Active Plays & Parlays */}
+      <LiveSweatStrip
+        items={liveSweatItems}
+        onSelectGame={handleOpenGameDetails}
+        onOpenParlays={() => setActiveSubTab('parlays')}
+      />
 
       {/* Single-Row Underline-Indicated Tabs */}
       <div

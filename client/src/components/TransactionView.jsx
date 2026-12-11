@@ -1,4 +1,5 @@
 import { isSettledBet } from '../utils/actualBetStatus';
+import { evaluateActualBetLive } from '../utils/actualBetLiveTracker';
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
 import SportsbookSyncHub from './SportsbookSyncHub';
@@ -77,7 +78,7 @@ export const dedupeFilterOptions = (values, kind = 'generic') => {
 
 // Extracted from App.jsx. Keep behavior identical; dependencies are passed as props when needed.
 
-export default function TransactionView({ bets, setBets, financials, reconciliation, loading, formatCurrency, formatDateMDY, showOpenBets = true, showFinancials = true }) {
+export default function TransactionView({ bets, setBets, financials, reconciliation, loading, liveGames = [], formatCurrency, formatDateMDY, showOpenBets = true, showFinancials = true }) {
     const [visibleCount, setVisibleCount] = useState(50);
     const [openBets, setOpenBets] = useState([]);
     const [openBetsLoading, setOpenBetsLoading] = useState(false);
@@ -972,6 +973,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                             const sel = String(bet.display_selection || bet.selection || '').trim();
                             const wager = (bet.wager !== undefined && bet.wager !== null) ? formatCurrency(bet.wager) : '—';
                             const pl = !isTxn && !isSettledBet(bet) ? 'Pending' : (bet.profit !== undefined && bet.profit !== null) ? formatCurrency(bet.profit) : '—';
+                            const liveInfo = !isTxn ? evaluateActualBetLive(bet, liveGames) : null;
 
                             return (
                                 <div
@@ -1009,6 +1011,30 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                             {sel ? (
                                                 <div className="mt-1 text-[12px] text-slate-300 whitespace-normal break-words">
                                                     {sel}
+                                                </div>
+                                            ) : null}
+                                            {liveInfo ? (
+                                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                                    <span className="font-mono text-slate-300">
+                                                        {liveInfo.scoreText} · {liveInfo.clockText}
+                                                    </span>
+                                                    {liveInfo.paceText && (
+                                                        <span className="text-slate-400">({liveInfo.paceText})</span>
+                                                    )}
+                                                    <span
+                                                        className={`px-1.5 py-0.5 rounded-full font-bold text-[10px] ${
+                                                            liveInfo.coverTone === 'win'
+                                                                ? 'bg-emerald-500/20 text-emerald-300'
+                                                                : liveInfo.coverTone === 'loss'
+                                                                    ? 'bg-rose-500/20 text-rose-300'
+                                                                    : liveInfo.coverTone === 'tossup'
+                                                                        ? 'bg-amber-500/20 text-amber-200'
+                                                                        : 'bg-sky-500/15 text-sky-300'
+                                                        }`}
+                                                    >
+                                                        {liveInfo.trendLabel}
+                                                        {liveInfo.liveWinProb != null && !liveInfo.isFinal ? ` ${Math.round(liveInfo.liveWinProb * 100)}%` : ''}
+                                                    </span>
                                                 </div>
                                             ) : null}
                                         </div>
@@ -1139,6 +1165,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                 const isDeposit = isTxn && (Number(bet.wager) < 0 || (bet.description || '').toLowerCase().includes('deposit'));
                                 const isSelected = false;
                                 const rowSurface = !isTxn ? getOutcomeOutlineClasses(bet.status, 'bet') : { outcome: null, rowCls: 'hover:bg-gray-800/40', stripeCls: '' };
+                                const liveInfo = !isTxn ? evaluateActualBetLive(bet, liveGames) : null;
                                 return (
                                     <tr
                                         key={bet.id || bet.txn_id}
@@ -1199,21 +1226,47 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                             {extractEvent(bet) || '-'}
                                         </td>
 
-                                        <td className="px-3 py-3 truncate text-gray-200 text-xs font-bold tracking-tight" title={bet.selection || bet.description}>
-                                            {(() => {
-                                                // Keep Selection column concise: just team(s) + bet, not slip metadata.
-                                                const raw = bet.display_selection || bet.selection || bet.description || '';
-                                                let s = String(raw);
-                                                // Strip slip/settlement details that belong in other columns
-                                                ['Wager:', 'Paid:', 'Payout:', 'Final Score', 'Cash Out:', 'Potential Payout:'].forEach((tok) => {
-                                                    if (s.includes(tok)) s = s.split(tok)[0];
-                                                });
-                                                s = s.replace(/\s+/g, ' ').trim();
-                                                if (s.length > 80) s = s.slice(0, 77) + '...';
-                                                return s;
-                                            })()}
-                                            {bet.is_live && <span className="ml-2 text-[9px] bg-red-900/50 text-red-300 px-1 rounded border border-red-800">LIVE</span>}
-                                            {bet.is_bonus && <span className="ml-2 text-[9px] bg-yellow-900/50 text-yellow-300 px-1 rounded border border-yellow-800">BONUS</span>}
+                                        <td className="px-3 py-3 text-gray-200 text-xs font-bold tracking-tight" title={bet.selection || bet.description}>
+                                            <div className="truncate">
+                                                {(() => {
+                                                    // Keep Selection column concise: just team(s) + bet, not slip metadata.
+                                                    const raw = bet.display_selection || bet.selection || bet.description || '';
+                                                    let s = String(raw);
+                                                    // Strip slip/settlement details that belong in other columns
+                                                    ['Wager:', 'Paid:', 'Payout:', 'Final Score', 'Cash Out:', 'Potential Payout:'].forEach((tok) => {
+                                                        if (s.includes(tok)) s = s.split(tok)[0];
+                                                    });
+                                                    s = s.replace(/\s+/g, ' ').trim();
+                                                    if (s.length > 80) s = s.slice(0, 77) + '...';
+                                                    return s;
+                                                })()}
+                                                {bet.is_live && <span className="ml-2 text-[9px] bg-red-900/50 text-red-300 px-1 rounded border border-red-800">LIVE</span>}
+                                                {bet.is_bonus && <span className="ml-2 text-[9px] bg-yellow-900/50 text-yellow-300 px-1 rounded border border-yellow-800">BONUS</span>}
+                                            </div>
+                                            {liveInfo && (
+                                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-normal">
+                                                    <span className="font-mono text-slate-300 truncate">
+                                                        {liveInfo.scoreText} · {liveInfo.clockText}
+                                                    </span>
+                                                    {liveInfo.paceText && (
+                                                        <span className="text-slate-400 truncate">· {liveInfo.paceText}</span>
+                                                    )}
+                                                    <span
+                                                        className={`px-1.5 py-0.5 rounded-full font-bold ${
+                                                            liveInfo.coverTone === 'win'
+                                                                ? 'bg-emerald-500/20 text-emerald-300'
+                                                                : liveInfo.coverTone === 'loss'
+                                                                    ? 'bg-rose-500/20 text-rose-300'
+                                                                    : liveInfo.coverTone === 'tossup'
+                                                                        ? 'bg-amber-500/20 text-amber-200'
+                                                                        : 'bg-sky-500/15 text-sky-300'
+                                                        }`}
+                                                    >
+                                                        {liveInfo.trendLabel}
+                                                        {liveInfo.liveWinProb != null && !liveInfo.isFinal ? ` ${Math.round(liveInfo.liveWinProb * 100)}%` : ''}
+                                                    </span>
+                                                </div>
+                                            )}
                                         </td>
                                         <td className="px-3 py-3 text-right font-mono text-gray-400 text-[11px] overflow-hidden">
                                             {!isTxn ? <BetPrices bet={bet}/> : '—'}

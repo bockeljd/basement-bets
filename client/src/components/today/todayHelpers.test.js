@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cacheKey, isCacheFresh, loadCache, saveCache } from '../../utils/httpCache';
+import { buildLiveSweatItems } from './LiveSweatStrip';
+import { evaluateActualBetLive } from '../../utils/actualBetLiveTracker';
 import {
   buildCachedAnalysisResult,
   buildKenpomBookmarklet,
@@ -1195,5 +1197,137 @@ describe('summarizeParlayLiveStatus', () => {
     expect(settledLoss.settledOutcome).toBe('LOST');
     expect(settledLoss.liveParlayWinProb).toBe(0);
     expect(settledLoss.lostCount).toBe(1);
+  });
+
+  it('builds pinned Live Sweat items for active picks/parlays and sorts crunch-time (<5m) first', () => {
+    const games = [
+      {
+        id: 'live-early',
+        day_et: '2026-12-10',
+        home_team: 'Duke Blue Devils',
+        away_team: 'Virginia Cavaliers',
+        status: 'IN_PROGRESS',
+        home_score: 48,
+        away_score: 40,
+        period: 2,
+        clock: '12:30',
+      },
+      {
+        id: 'live-crunch',
+        day_et: '2026-12-10',
+        home_team: 'Kansas Jayhawks',
+        away_team: 'Baylor Bears',
+        status: 'IN_PROGRESS',
+        home_score: 71,
+        away_score: 70,
+        period: 2,
+        clock: '2:15',
+      },
+      {
+        id: 'final-game',
+        day_et: '2026-12-10',
+        home_team: 'Gonzaga Bulldogs',
+        away_team: 'Saint Marys Gaels',
+        status: 'FINAL',
+        final: true,
+        home_score: 80,
+        away_score: 72,
+      },
+    ];
+
+    const topPlays = [
+      {
+        id: 'live-early',
+        slateRank: 1,
+        locked: true,
+        game: games[0],
+        rec: { selection: 'Duke Blue Devils -4.5', bet_type: 'SPREAD', side: 'HOME', market_line: -4.5, book: 'FanDuel' },
+      },
+      {
+        id: 'live-crunch',
+        slateRank: 2,
+        locked: true,
+        game: games[1],
+        rec: { selection: 'OVER 138.5', bet_type: 'TOTAL', side: 'OVER', market_line: 138.5, book: 'DraftKings' },
+      },
+      {
+        id: 'final-game',
+        slateRank: 3,
+        locked: true,
+        game: games[2],
+        rec: { selection: 'Gonzaga Bulldogs -3.5', bet_type: 'SPREAD', side: 'HOME', market_line: -3.5, book: 'DraftKings' },
+      },
+    ];
+
+    const trackedParlays = [
+      {
+        id: 10,
+        kind: 'ML2',
+        is_locked: true,
+        american_odds: 210,
+        legs: [
+          { event_id: 'live-early', team_pick: 'Duke Blue Devils -4.5', market_type: 'SPREAD', side: 'HOME', market_line: -4.5 },
+          { event_id: 'final-game', team_pick: 'Gonzaga Bulldogs -3.5', market_type: 'SPREAD', side: 'HOME', market_line: -3.5 },
+        ],
+      },
+    ];
+
+    const sweat = buildLiveSweatItems({ topPlays, trackedParlays, games });
+    expect(sweat).toHaveLength(3);
+    expect(sweat[0].id).toContain('live-crunch');
+    expect(sweat[0].isCrunchTime).toBe(true);
+    expect(sweat[1].kind).toBe('single');
+    expect(sweat[2].kind).toBe('parlay');
+  });
+
+  it('evaluates live score, pace, and trending status for open bets in Actuals', () => {
+    const liveFeed = [
+      {
+        espn_id: '4018001',
+        day_et: '2026-12-10',
+        home_team: 'Portland Pilots',
+        away_team: 'Lamar Cardinals',
+        home_variants: ['portland pilots', 'portland'],
+        away_variants: ['lamar cardinals', 'lamar'],
+        live_status: 'IN_PROGRESS',
+        final: false,
+        home_score: 48,
+        away_score: 56,
+        period: 2,
+        clock: '6:00',
+        status_detail: '6:00 - 2nd Half',
+      },
+    ];
+
+    const spreadBet = evaluateActualBetLive(
+      {
+        id: 1,
+        status: 'PENDING',
+        sport: 'NCAAM',
+        bet_type: 'Spread',
+        date: '2026-12-10',
+        event_text: 'Lamar Cardinals @ Portland Pilots',
+        selection: 'Lamar Cardinals -1.5',
+      },
+      liveFeed
+    );
+    expect(spreadBet).not.toBeNull();
+    expect(spreadBet.isLive).toBe(true);
+    expect(spreadBet.scoreText).toContain('Lamar Cardinals 56');
+    expect(spreadBet.coverTone).toBe('win');
+
+    const parlayBet = evaluateActualBetLive(
+      {
+        id: 2,
+        status: 'OPEN',
+        sport: 'NCAAM',
+        bet_type: 'Parlay',
+        date: '2026-12-10',
+        selection: 'Lamar Cardinals -1.5 + Portland Pilots +15.5',
+      },
+      liveFeed
+    );
+    expect(parlayBet?.kind).toBe('parlay');
+    expect(parlayBet?.isLive).toBe(true);
   });
 });
