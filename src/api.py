@@ -4711,7 +4711,10 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                 for r in krow:
                     kenpom_map[r['team_name']] = dict(r)
             except Exception:
-                pass
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
             missing_kp = [t for t in teams if t not in kenpom_map]
             if missing_kp:
                 try:
@@ -4724,7 +4727,10 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                     for r in kfallback:
                         kenpom_map[r['team_name']] = dict(r)
                 except Exception:
-                    pass
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
 
             # Torvik-style mapped names often differ from KenPom names (e.g. Tennessee-Martin,
             # Sacred Heart, St. Peter's). Resolve the remaining teams with the shared TeamMatcher.
@@ -4761,7 +4767,10 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                             if kp_name in by_kp:
                                 kenpom_map[mapped_name] = by_kp[kp_name]
                 except Exception:
-                    pass
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
 
             try:
                 trow = _exec(conn, """
@@ -4772,7 +4781,10 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                 for r in trow:
                     torvik_map[r['team_name']] = dict(r)
             except Exception:
-                pass
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
 
             try:
                 bt_rows = _exec(conn, """
@@ -4795,7 +4807,10 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                     if cur.get('rank') is None and d.get('torvik_rank') is not None:
                         cur['rank'] = d.get('torvik_rank')
             except Exception:
-                pass
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
 
             from src.services.ncaa_net_client import NetRatingsClient, compute_game_quadrant
             net_client = NetRatingsClient()
@@ -4956,7 +4971,10 @@ async def get_tournament_teams(request: Request, limit: int = 80, generate: bool
                     for r in trows:
                         torvik_map[r['team_name']] = dict(r)
                 except Exception:
-                    pass  # table may not exist
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass  # table may not exist
 
             # Fetch NET rankings (quad records, home/away/neutral splits)
             net_map = {}

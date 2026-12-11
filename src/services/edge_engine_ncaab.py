@@ -121,8 +121,8 @@ def _norm(s: str) -> str:
 def build_team_mapper(conn) -> callable:
     source_set = set()
     for sql in (
-        "SELECT DISTINCT team_text FROM bt_team_features_daily",
         "SELECT DISTINCT team_text FROM bt_team_metrics_daily",
+        "SELECT DISTINCT team_text FROM bt_team_features_daily",
     ):
         try:
             src = _exec(conn, sql).fetchall()
@@ -130,7 +130,10 @@ def build_team_mapper(conn) -> callable:
                 if r and r[0]:
                     source_set.add(r[0])
         except Exception:
-            pass
+            try:
+                conn.rollback()
+            except Exception:
+                pass
     source_names = sorted(source_set)
     norm_to_source = {_norm(s): s for s in source_names if s}
     norm_sources = [(_norm(s), s) for s in source_names if s]

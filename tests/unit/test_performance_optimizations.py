@@ -570,4 +570,33 @@ def test_live_scores_endpoint_zero_db_and_espn_name_matching(monkeypatch):
         assert sorted(data["games"][0]["away_variants"]) == ["longbeachstate", "longbeachstatebeach"]
 
 
+def test_build_team_mapper_rolls_back_on_missing_optional_table(monkeypatch):
+    from src.services import edge_engine_ncaab as ee
+
+    conn = MagicMock()
+    tx_aborted = {"flag": False}
+
+    def _fake_exec(_conn, sql, params=None):
+        if "bt_team_features_daily" in sql:
+            tx_aborted["flag"] = True
+            raise RuntimeError('relation "bt_team_features_daily" does not exist')
+        if tx_aborted["flag"]:
+            raise RuntimeError("current transaction is aborted")
+        cur = MagicMock()
+        cur.fetchall.return_value = [("Houston",), ("Illinois",)]
+        return cur
+
+    def _fake_rollback():
+        tx_aborted["flag"] = False
+
+    conn.rollback.side_effect = _fake_rollback
+    monkeypatch.setattr(ee, "_exec", _fake_exec)
+
+    mapper = ee.build_team_mapper(conn)
+    assert conn.rollback.call_count == 1
+    assert mapper("Houston Cougars") == "Houston"
+    assert mapper("Illinois Fighting Illini") == "Illinois"
+
+
+
 
