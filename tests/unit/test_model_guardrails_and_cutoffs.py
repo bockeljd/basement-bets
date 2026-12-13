@@ -1647,3 +1647,101 @@ def test_307_fav_compression_total_script_td_sigma_adaptive_and_conv0_guards(mon
     njit_strong_sharp = {**njit_trap, "price": -110, "sharp_edge_pts": 1.5}
     assert gate_model._passes_publish_gates(dict(njit_strong_sharp), market_line_home=-25.5, torvik_ok=True) is True
 
+
+def test_sp1h_uses_binary_calibration_sanity_guard_and_ml_requires_conviction(monkeypatch):
+    monkeypatch.setenv("NCAAM_GATE_HOME_FAV", "0")
+    model = NCAAMMarketFirstModelV2()
+    monkeypatch.setattr(model, "_load_winprob_calibration", lambda: {"points": []})
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+
+    # 1. SPREAD_1H matches _binary_probabilities normalization and rejects steam_block under normal gates
+    snap_clean = {
+        "spread_home": -2.0,
+        "spread_price_home": -110,
+        "total": 144.0,
+        "_quote_as_of": now_dt,
+        "_raw_snaps": [
+            {"market_type": "SPREAD_1H", "side": "AWAY", "line_value": 2.5, "price": -108, "book": "DraftKings", "captured_at": now_iso},
+        ],
+    }
+    ev = {"id": "evt_1h_bin", "home_team": "Home", "away_team": "Away"}
+    recs_1h = model._generate_recommendations(
+        mu_s=1.6, sig_s=10.5, mu_t=144.0, sig_t=14.0,
+        snap=snap_clean, event=ev,
+        torvik_view={"lean": "Away", "margin": -1.6}, relax_gates=False,
+        model_ctx={"game_month": 2, "min_rec_games": 20, "agree_count": 3, "agree_count_total": 3},
+    )
+    sp1h = [r for r in recs_1h if r["market"] == "SPREAD_1H"]
+    assert sp1h
+    assert sp1h[0]["win_prob"] == round(model._binary_probabilities(sp1h[0]["raw_win_prob"], False)[0], 3)
+
+    snap_steamed = {
+        **snap_clean,
+        "_market_consensus": {"spread_move_home": -3.0},  # heavy steam against AWAY (+3.0 pts toward HOME)
+    }
+    recs_steamed = model._generate_recommendations(
+        mu_s=1.6, sig_s=10.5, mu_t=144.0, sig_t=14.0,
+        snap=snap_steamed, event=ev,
+        torvik_view={"lean": "Away", "margin": -1.6}, relax_gates=False,
+        model_ctx={"game_month": 2, "min_rec_games": 20, "agree_count": 3, "agree_count_total": 3},
+    )
+    assert not [r for r in recs_steamed if r["market"] == "SPREAD_1H"]
+
+    # 2. ML persistence (10b) skips conv == 0 games while persisting multi-source consensus ML rows
+    def _build_ml_model(kp_margin: float) -> NCAAMMarketFirstModelV2:
+        m = NCAAMMarketFirstModelV2()
+        m.torvik_service = MagicMock()
+        m.torvik_service.get_projection.return_value = {"margin": 7.5, "official_margin": 7.5, "total": 144.0, "lean": "Home"}
+        m.torvik_service.get_matchup_team_stats.return_value = {
+            "game_tempo": 68.0,
+            "home": {"luck": 0.0, "continuity": 0.75, "record": "12-4"},
+            "away": {"luck": 0.0, "continuity": 0.75, "record": "9-7"},
+        }
+        m.kenpom_client = MagicMock()
+        m.kenpom_client.calculate_kenpom_adjustment.return_value = {"spread_adj": kp_margin, "fair_margin": kp_margin, "fair_total": 144.0, "summary": "KP"}
+        m.kenpom_client.get_team_player_agg.return_value = None
+        m.kenpom_client.get_team_rating.return_value = None
+        m.kenpom_client.get_home_court.return_value = {"hca": 3.5}
+        m.kenpom_client.get_player_stats_for_team.return_value = []
+        m.haslametrics_client = MagicMock()
+        m.haslametrics_client.calculate_projection.return_value = {"available": True, "margin": kp_margin, "total": 144.0}
+        m.geo_service = MagicMock()
+        m.geo_service.get_altitude_adjustment.return_value = 0.0
+        m.geo_service.calculate_distance.return_value = 100.0
+        m.injury_service = MagicMock()
+        m.injury_service.get_matchup_injuries.return_value = {"has_injuries": False, "injuries": [], "spread_adj": 0.0, "total_adj": 0.0}
+        m.news_service = MagicMock()
+        m.news_service.fetch_game_context.return_value = {}
+        m.news_service.summarize_impact.return_value = ""
+        monkeypatch.setattr(m, "_get_council_verdict", lambda eid: None)
+        monkeypatch.setattr(m, "_apply_referee_signal", lambda eid, tot, avg_ftr=None: tot)
+        monkeypatch.setattr(m, "_load_winprob_calibration", lambda: {"points": []})
+        monkeypatch.setattr(m, "_load_adaptive_learning", lambda: {})
+        monkeypatch.setattr(m, "_calculate_shooting_regression", lambda t, as_of_date=None: 0.0)
+        monkeypatch.setattr(m, "_calculate_situational_spots", lambda t, ev_arg: 0.0)
+        monkeypatch.setattr(m, "_calculate_fatigue_penalty", lambda t, eid, gd: 0.0)
+        return m
+
+    tip_later = datetime(2027, 2, 10, 23, 0, tzinfo=timezone.utc)
+    ev_ml = {"id": "evt_ml_conv", "home_team": "Home", "away_team": "Away", "start_time": tip_later}
+    snap_ml = {
+        "spread_home": -3.5,
+        "spread_price_home": -110,
+        "total": 144.0,
+        "_quote_as_of": now_dt,
+        "_best_moneyline_home": {"price": -125, "book": "DraftKings", "captured_at": now_iso},
+        "_best_moneyline_away": {"price": 105, "book": "DraftKings", "captured_at": now_iso},
+    }
+
+    persisted_zero = []
+    monkeypatch.setattr("src.models.ncaam_market_first_model_v2.insert_model_prediction", lambda doc: persisted_zero.append(doc) or doc.get("id"))
+    _build_ml_model(kp_margin=3.5).analyze("evt_ml_conv", event_context=ev_ml, market_snapshot=dict(snap_ml), relax_gates=False, persist=True)
+    assert not [d for d in persisted_zero if d.get("market_type") == "MONEYLINE"]
+
+    persisted_ok = []
+    monkeypatch.setattr("src.models.ncaam_market_first_model_v2.insert_model_prediction", lambda doc: persisted_ok.append(doc) or doc.get("id"))
+    _build_ml_model(kp_margin=7.5).analyze("evt_ml_conv", event_context=ev_ml, market_snapshot=dict(snap_ml), relax_gates=False, persist=True)
+    assert [d for d in persisted_ok if d.get("market_type") == "MONEYLINE"]
+

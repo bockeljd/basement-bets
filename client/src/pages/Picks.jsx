@@ -326,7 +326,7 @@ export default function Picks({ onAddBet }) {
         if (dayA !== dayB) return dayA.localeCompare(dayB);
         return (Date.parse(a.start_time || a.analyzed_at || '') || 0) - (Date.parse(b.start_time || b.analyzed_at || '') || 0);
       });
-    return decided.slice(-15);
+    return decided.slice(-10);
   }, [core]);
 
   const last10Stats = useMemo(() => computeRecordStats(recentForm.slice(-10)), [recentForm]);
@@ -742,7 +742,7 @@ export default function Picks({ onAddBet }) {
                     </p>
                   )}
                   {data?.pending > 0 && (
-                    <p className="text-[11px] text-sky-300">{data.pending} pending tonight</p>
+                    <p className="text-[11px] text-sky-300">{data.pending} pending</p>
                   )}
                 </div>
               ))}
@@ -773,22 +773,22 @@ export default function Picks({ onAddBet }) {
               {seasonCompareSeries.length > 0 ? (
                 <div className="mt-4 h-52" aria-label="Full season running profit comparing Main Picks and Parlays at $10 per bet">
                   <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={seasonCompareSeries} margin={{ top: 14, right: 12, left: 0, bottom: 0 }}>
+                    <LineChart data={seasonCompareSeries} margin={{ top: 24, right: 16, left: 4, bottom: 0 }}>
                       <CartesianGrid vertical={false} stroke="#334155" />
                       <XAxis dataKey="day" tickFormatter={shortDate} stroke="#94a3b8" fontSize={11} />
-                      <YAxis width={52} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
+                      <YAxis width={58} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
                       <ReferenceLine y={0} stroke="#64748b" />
                       {updateMarkerDay && (
                         <ReferenceLine
                           x={updateMarkerDay}
                           stroke="#818cf8"
                           strokeDasharray="4 4"
-                          label={{ value: 'Current Model', position: 'insideTopRight', fill: '#a5b4fc', fontSize: 11 }}
+                          label={{ value: 'Current Model', position: 'top', fill: '#a5b4fc', fontSize: 11 }}
                         />
                       )}
                       <Tooltip content={<CompareProfitTooltip />} />
-                      <Line type="monotone" dataKey="mainDollars" stroke="#34d399" strokeWidth={2.5} dot={false} />
-                      <Line type="monotone" dataKey="parlayDollars" stroke="#a78bfa" strokeWidth={2.5} dot={false} />
+                      <Line type="linear" dataKey="mainDollars" stroke="#34d399" strokeWidth={2.5} dot={false} />
+                      <Line type="linear" dataKey="parlayDollars" stroke="#a78bfa" strokeWidth={2.5} dot={false} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -848,7 +848,7 @@ export default function Picks({ onAddBet }) {
                   >
                     <CartesianGrid horizontal={false} stroke="#334155" />
                     <XAxis type="number" tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
-                    <YAxis type="category" dataKey="name" width={105} stroke="#cbd5e1" fontSize={12} />
+                    <YAxis type="category" dataKey="name" width={118} stroke="#cbd5e1" fontSize={12} />
                     <ReferenceLine x={0} stroke="#64748b" />
                     <Tooltip content={<BetTypeTooltip />} cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }} />
                     <Bar dataKey="profitDollars" barSize={20} radius={[4, 4, 4, 4]}>
@@ -868,7 +868,11 @@ export default function Picks({ onAddBet }) {
                       {g.clv?.tracked > 0 && (
                         <span
                           className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            g.clv.avgClv >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
+                            g.clv.avgClv > 0
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : g.clv.avgClv < 0
+                                ? 'bg-amber-500/15 text-amber-300'
+                                : 'bg-slate-800 text-slate-300'
                           }`}
                           title="How often our line beat the closing line for this bet type"
                         >

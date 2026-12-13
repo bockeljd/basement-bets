@@ -129,7 +129,7 @@ const TodayFullBoardTable = ({
       all: mapped.length,
       picks: mapped.filter((r) => r.isActionable).length,
       live: mapped.filter((r) => r.liveInfo.isLive).length,
-      nobet: mapped.filter((r) => !r.isActionable && !r.isFinal).length,
+      nobet: mapped.filter((r) => !r.isActionable).length,
       final: mapped.filter((r) => r.isFinal).length,
     };
 
@@ -140,7 +140,7 @@ const TodayFullBoardTable = ({
         }
         if (statusFilter === 'picks') return row.isActionable;
         if (statusFilter === 'live') return row.liveInfo.isLive;
-        if (statusFilter === 'nobet') return !row.isActionable && !row.isFinal;
+        if (statusFilter === 'nobet') return !row.isActionable;
         if (statusFilter === 'final') return row.isFinal;
         return true;
       });
@@ -263,7 +263,7 @@ const TodayFullBoardTable = ({
               >
                 <SortHeaderButton label="Edge" column="conf" sortConfig={sortConfig} onSort={handleSort} align="right" />
               </th>
-              <th scope="col" className="py-2.5 pl-2 pr-3 text-right w-28 whitespace-nowrap">
+              <th scope="col" className="py-2.5 pl-2 pr-4 text-right w-28 whitespace-nowrap">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Action</span>
               </th>
             </tr>
@@ -403,14 +403,6 @@ const TodayFullBoardTable = ({
                               {homeHasRec && (
                                 <span className="text-slate-400 font-normal whitespace-nowrap"> ({homeRecord})</span>
                               )}
-                              {Boolean(game?.neutral_site) && (
-                                <span
-                                  className="ml-1.5 inline-flex align-middle px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-200 text-[9px] font-bold uppercase"
-                                  title={[game?.venue, game?.venue_city, game?.venue_state].filter(Boolean).join(', ') || 'Neutral Court'}
-                                >
-                                  Neutral
-                                </span>
-                              )}
                             </span>
                             {game.home_score != null && (
                               <span className={`font-mono font-bold shrink-0 ${liveInfo.isLive ? 'text-amber-300' : 'text-white'}`}>
@@ -418,15 +410,27 @@ const TodayFullBoardTable = ({
                               </span>
                             )}
                           </div>
-                          {liveInfo.isLive && !isBetSettled && liveInfo.liveProjTotal != null && liveInfo.liveProjAwayScore != null && liveInfo.liveProjHomeScore != null ? (
-                            <span className="text-[11px] text-amber-300/95 font-medium leading-snug">
-                              {liveInfo.isFirstHalfBet ? '1H Pace' : 'Live Pace'}: {liveInfo.liveProjAwayScore}–{liveInfo.liveProjHomeScore} (~{Math.round(liveInfo.liveProjTotal)} pts)
-                            </span>
-                          ) : projScore ? (
-                            <span className="text-[11px] text-sky-300/90 font-mono leading-snug">
-                              Proj: {projScore.awayScore}–{projScore.homeScore}
-                            </span>
-                          ) : null}
+                          {(Boolean(game?.neutral_site) || projScore || (liveInfo.isLive && !isBetSettled && liveInfo.liveProjTotal != null)) && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {Boolean(game?.neutral_site) && (
+                                <span
+                                  className="inline-flex px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/35 text-sky-200 text-[9px] font-bold uppercase whitespace-nowrap"
+                                  title={[game?.venue, game?.venue_city, game?.venue_state].filter(Boolean).join(', ') || 'Neutral Court'}
+                                >
+                                  Neutral
+                                </span>
+                              )}
+                              {liveInfo.isLive && !isBetSettled && liveInfo.liveProjTotal != null && liveInfo.liveProjAwayScore != null && liveInfo.liveProjHomeScore != null ? (
+                                <span className="text-[11px] text-amber-300/95 font-medium leading-snug">
+                                  {liveInfo.isFirstHalfBet ? '1H Pace' : 'Live Pace'}: {liveInfo.liveProjAwayScore}–{liveInfo.liveProjHomeScore} (~{Math.round(liveInfo.liveProjTotal)} pts)
+                                </span>
+                              ) : projScore ? (
+                                <span className="text-[11px] text-sky-300/90 font-mono leading-snug">
+                                  Proj: {projScore.awayScore}–{projScore.homeScore}
+                                </span>
+                              ) : null}
+                            </div>
+                          )}
                         </div>
                       </button>
                     </th>
@@ -488,7 +492,7 @@ const TodayFullBoardTable = ({
                                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border font-sans text-[10px] font-semibold ${timingStyle.badgeCls}`}
                               >
                                 <timingStyle.Icon size={10} aria-hidden="true" />
-                                <span>{timing.short_label}</span>
+                                <span>{timing.short_label || timing.label}</span>
                               </span>
                             )}
                             {liveInfo.coverText && (
@@ -559,11 +563,6 @@ const TodayFullBoardTable = ({
                           <span className="font-mono font-bold text-emerald-300">
                             {recEv !== null ? `+${(recEv * 100).toFixed(1)}%` : '—'}
                           </span>
-                          {sizeInfo && (
-                            <span className="text-[11px] font-mono font-semibold text-indigo-200" title={sizeInfo.tierLabel}>
-                              Bet {sizeInfo.summary}
-                            </span>
-                          )}
                         </div>
                       ) : lean?.ev_pct != null ? (
                         <div className="flex flex-col items-end gap-1">
@@ -577,7 +576,7 @@ const TodayFullBoardTable = ({
                       )}
                     </td>
 
-                    <td data-label="Action" className="py-3.5 pl-2 pr-3 align-top text-right whitespace-nowrap w-28">
+                    <td data-label="Action" className="py-3.5 pl-2 pr-4 align-top text-right whitespace-nowrap w-28">
                       <div className="inline-flex items-center justify-end gap-1.5">
                         <button
                           type="button"

@@ -83,7 +83,7 @@ function ComboCard({
   const storedOut = c?.outcome && String(c.outcome).toUpperCase() !== 'PENDING' ? String(c.outcome).toUpperCase() : null;
   const out = storedOut || parlayLive.settledOutcome;
   const surface = getOutcomeOutlineClasses(out, 'bet');
-  const timing = !out && !parlayLive.hasLive && !parlayLive.hasAnyScore ? getParlayTimingGuidance(c) : null;
+  const timing = !out && !c?.is_locked && !parlayLive.hasLive && !parlayLive.hasAnyScore ? getParlayTimingGuidance(c) : null;
   const timingUi = timing ? PARLAY_TIMING_STYLE[timing.action] || PARLAY_TIMING_STYLE.BET_NOW : null;
 
   const legStatusParts = [];
@@ -97,7 +97,7 @@ function ComboCard({
     parlayLive.liveParlayWinProb != null ? ` (${Math.round(parlayLive.liveParlayWinProb * 100)}%)` : '';
 
   return (
-    <div className={`relative overflow-hidden p-4 rounded-xl shadow-lg flex flex-col gap-3 transition-colors ${surface.cardCls}`}>
+    <div className={`relative overflow-hidden h-full p-4 rounded-xl shadow-lg flex flex-col gap-3 transition-colors ${surface.cardCls}`}>
       {c?.is_tracked_daily && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           {c.is_locked ? (
@@ -277,7 +277,11 @@ function ComboCard({
                   </div>
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     {Number.isFinite(legEv) && <span className="text-xs text-slate-400">{(legEv * 100).toFixed(1)}% edge</span>}
-                    <span className={`text-sm font-bold leading-snug break-words ${lWon ? 'text-emerald-300' : lLoss ? 'text-rose-300' : 'text-slate-200'}`}>{leg.team_pick}</span>
+                    <span className={`text-sm font-bold leading-snug break-words ${lWon ? 'text-emerald-300' : lLoss ? 'text-rose-300' : 'text-slate-200'}`}>
+                      {String(leg.market_type || 'MONEYLINE').toUpperCase() === 'MONEYLINE' && !/\bML\b/i.test(String(leg.team_pick || ''))
+                        ? `${leg.team_pick} ML`
+                        : leg.team_pick}
+                    </span>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
@@ -407,17 +411,9 @@ function ComboCard({
         })}
       </div>
 
-      {/* Bet sizing & Add Bet footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-800/70">
-        {sizeInfo ? (
-          <div className="inline-flex items-center gap-1.5 text-xs text-indigo-200 font-medium">
-            <span className="text-slate-400">Suggested Bet:</span>
-            <span className="font-mono font-bold text-white">{sizeInfo.detailedLabel}</span>
-          </div>
-        ) : (
-          <span />
-        )}
-        {onAddBet && legs.length >= 2 && (
+      {/* Add Bet footer */}
+      {onAddBet && legs.length >= 2 && (
+        <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-2.5 border-t border-slate-800/70">
           <button
             type="button"
             onClick={() =>
@@ -438,8 +434,8 @@ function ComboCard({
             <PlusCircle size={12} aria-hidden="true" />
             <span>Add Bet</span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

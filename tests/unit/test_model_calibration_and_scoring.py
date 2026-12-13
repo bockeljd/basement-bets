@@ -303,7 +303,7 @@ def test_ncaam_prevents_correlated_spread_and_ml_double_persistence(monkeypatch)
     model.torvik_service.get_projection.return_value = {"margin": 6.5, "official_margin": 6.5, "total": 144.0, "lean": "Duke Blue Devils"}
     model.torvik_service.get_matchup_team_stats.return_value = {"game_tempo": 68.0, "home": {"luck": 0.0, "continuity": 75.0}, "away": {"luck": 0.0, "continuity": 75.0}}
     model.kenpom_client = MagicMock()
-    model.kenpom_client.calculate_kenpom_adjustment.return_value = {"spread_adj": 0.0, "total_adj": 0.0, "summary": ""}
+    model.kenpom_client.calculate_kenpom_adjustment.return_value = {"spread_adj": 6.5, "fair_margin": 6.5, "total_adj": 0.0, "summary": "KP"}
     model.kenpom_client.get_team_player_agg.return_value = None
     model.kenpom_client.get_team_rating.return_value = None
     model.kenpom_client.get_home_court.return_value = None

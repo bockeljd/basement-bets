@@ -3065,7 +3065,16 @@ class NCAAMMarketFirstModelV2(BaseModel):
             quote_time = market_snapshot.get('_quote_as_of') or datetime.now(timezone.utc)
             best_ml_home = market_snapshot.get('_best_moneyline_home') or {}
             best_ml_away = market_snapshot.get('_best_moneyline_away') or {}
-            if all(executable_moneyline_quote(q, quote_time) for q in (best_ml_home, best_ml_away)):
+            torvik_ml_ok = bool(
+                torvik_view
+                and str(torvik_view.get('lean') or '').strip() not in ('', 'No Data')
+                and torvik_view.get('margin') is not None
+            )
+            if (
+                torvik_ml_ok
+                and int(agree_count or 0) >= 1
+                and all(executable_moneyline_quote(q, quote_time) for q in (best_ml_home, best_ml_away))
+            ):
                 ml_price_home, ml_price_away = best_ml_home['price'], best_ml_away['price']
                 ml_book_home, ml_book_away = best_ml_home['book'], best_ml_away['book']
                 ml_sigma = float(sigma_spread) * 1.06
@@ -5340,6 +5349,39 @@ class NCAAMMarketFirstModelV2(BaseModel):
             if recent_retail_quote(s, quote_time) and s.get('price') is not None
             and _clean_main_price(s['price'], default=0) != 0
         ]
+
+        def _h1_sanity_tags(
+            mkt_name: str,
+            side_name: str,
+            prob_val: float,
+            ev_val: float,
+            price_val: int,
+        ) -> Optional[List[str]]:
+            tags = ["first_half_market"]
+            if relax_gates or not isinstance(snap, dict):
+                return tags
+            sanity_on = str(os.getenv('SANITY_ENABLE', '1')).strip() not in ('0', 'false', 'False', '')
+            if not sanity_on:
+                return tags
+            score_1h, reasons_1h, _, _ = _sanity_adjust(
+                mkt_name,
+                side_name,
+                prob_val,
+                ev_val,
+                snap.get('_market_consensus'),
+                eval_price=price_val,
+                bet_line=None,
+            )
+            if score_1h >= 2 or any(
+                str(t).startswith('steam_block=') or t == 'contra_sharp_line'
+                for t in (reasons_1h or [])
+            ):
+                return None
+            for t in (reasons_1h or []):
+                if t not in tags:
+                    tags.append(t)
+            return tags
+
         if raw_snaps_list and mu_s is not None and sig_s is not None and line_s_valid:
             try:
                 sp1h_home = _latest_per_book([s for s in raw_snaps_list if str(s.get('market_type') or '').upper() == 'SPREAD_1H' and str(s.get('side') or '').upper() == 'HOME' and s.get('line_value') is not None])
@@ -5357,7 +5399,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                         if abs(lh - mkt_1h_home) <= 0.5 and (-0.52 * fg_edge_home) >= 1.0:
                             ph = _clean_main_price(bh.get('price'), default=-110)
                             raw_h1 = _spread_cover_prob_home(mu_1h_s, sig_1h_s, lh)
-                            prob_h1 = self._calibrate_win_prob(raw_h1, is_early_season=g_is_early)
+                            prob_h1 = self._binary_probabilities(raw_h1, g_is_early)[0]
                             ev_h1 = self._calculate_ev(prob_h1, ph, push_prob=self._push_probability(lh))
                             edge_h1 = lh - mu_1h_s
                             b1h = self._confidence_bounds_from_mu_uncertainty(
@@ -5374,25 +5416,27 @@ class NCAAMMarketFirstModelV2(BaseModel):
                             lb10_h1 = float(b1h['lb10']) if b1h.get('lb10') is not None else max(0.50, prob_h1 - 0.02)
                             ub90_h1 = float(b1h['ub90']) if b1h.get('ub90') is not None else min(0.95, prob_h1 + 0.02)
                             if _h1_side_passes(0.03, 'SPREAD', 'home', ph, ev_h1, prob_h1, 0.54, edge_h1, 1.2, lb10_h1, g_agree_sp):
-                                best_1h_cands.append({
-                                    "market": "SPREAD_1H", "side": "home", "team": f"{event['home_team']} 1H",
-                                    "raw_win_prob": raw_h1, "line": lh, "price": ph, "prob": round(prob_h1, 3), "win_prob": round(prob_h1, 3),
-                                    "fair_line_1h_home": round(mu_1h_s, 1),
-                                    "win_prob_lb10": round(lb10_h1, 3),
-                                    "win_prob_ub90": round(ub90_h1, 3),
-                                    "ev": float(round(ev_h1, 4)), "kelly": float(round(self._calculate_kelly(prob_h1, ph), 4)),
-                                    "quote_captured_at": str(bh.get("captured_at") or "") or None,
-                                    "book": bh.get('book') or 'Consensus', "edge_points": float(round(edge_h1, 2)),
-                                    "movement_tags": ["first_half_market"], "_is_early_season": g_is_early,
-                                    "_agree_count": g_agree_sp, "_agree_count_total": g_agree_tot,
-                                })
+                                h1_tags = _h1_sanity_tags('SPREAD', 'home', prob_h1, ev_h1, ph)
+                                if h1_tags is not None:
+                                    best_1h_cands.append({
+                                        "market": "SPREAD_1H", "side": "home", "team": f"{event['home_team']} 1H",
+                                        "raw_win_prob": raw_h1, "line": lh, "price": ph, "prob": round(prob_h1, 3), "win_prob": round(prob_h1, 3),
+                                        "fair_line_1h_home": round(mu_1h_s, 1),
+                                        "win_prob_lb10": round(lb10_h1, 3),
+                                        "win_prob_ub90": round(ub90_h1, 3),
+                                        "ev": float(round(ev_h1, 4)), "kelly": float(round(self._calculate_kelly(prob_h1, ph), 4)),
+                                        "quote_captured_at": str(bh.get("captured_at") or "") or None,
+                                        "book": bh.get('book') or 'Consensus', "edge_points": float(round(edge_h1, 2)),
+                                        "movement_tags": h1_tags, "_is_early_season": g_is_early,
+                                        "_agree_count": g_agree_sp, "_agree_count_total": g_agree_tot,
+                                    })
                     if sp1h_away:
                         ba = max(sp1h_away, key=lambda x: (float(x['line_value']), int(x.get('price') or -110)))
                         la = float(ba['line_value'])
                         if abs(la - (-mkt_1h_home)) <= 0.5 and (0.52 * fg_edge_home) >= 1.0:
                             pa = _clean_main_price(ba.get('price'), default=-110)
                             raw_a1 = 1.0 - _spread_cover_prob_home(mu_1h_s, sig_1h_s, -la)
-                            prob_a1 = self._calibrate_win_prob(raw_a1, is_early_season=g_is_early)
+                            prob_a1 = self._binary_probabilities(raw_a1, g_is_early)[0]
                             ev_a1 = self._calculate_ev(prob_a1, pa, push_prob=self._push_probability(la))
                             edge_a1 = la - (-mu_1h_s)
                             b1a = self._confidence_bounds_from_mu_uncertainty(
@@ -5409,18 +5453,20 @@ class NCAAMMarketFirstModelV2(BaseModel):
                             lb10_a1 = float(b1a['lb10']) if b1a.get('lb10') is not None else max(0.50, prob_a1 - 0.02)
                             ub90_a1 = float(b1a['ub90']) if b1a.get('ub90') is not None else min(0.95, prob_a1 + 0.02)
                             if _h1_side_passes(0.03, 'SPREAD', 'away', pa, ev_a1, prob_a1, 0.54, edge_a1, 1.2, lb10_a1, g_agree_sp):
-                                best_1h_cands.append({
-                                    "market": "SPREAD_1H", "side": "away", "team": f"{event['away_team']} 1H",
-                                    "raw_win_prob": raw_a1, "line": la, "price": pa, "prob": round(prob_a1, 3), "win_prob": round(prob_a1, 3),
-                                    "fair_line_1h_home": round(mu_1h_s, 1),
-                                    "win_prob_lb10": round(lb10_a1, 3),
-                                    "win_prob_ub90": round(ub90_a1, 3),
-                                    "ev": float(round(ev_a1, 4)), "kelly": float(round(self._calculate_kelly(prob_a1, pa), 4)),
-                                    "quote_captured_at": str(ba.get("captured_at") or "") or None,
-                                    "book": ba.get('book') or 'Consensus', "edge_points": float(round(edge_a1, 2)),
-                                    "movement_tags": ["first_half_market"], "_is_early_season": g_is_early,
-                                    "_agree_count": g_agree_sp, "_agree_count_total": g_agree_tot,
-                                })
+                                h1_tags = _h1_sanity_tags('SPREAD', 'away', prob_a1, ev_a1, pa)
+                                if h1_tags is not None:
+                                    best_1h_cands.append({
+                                        "market": "SPREAD_1H", "side": "away", "team": f"{event['away_team']} 1H",
+                                        "raw_win_prob": raw_a1, "line": la, "price": pa, "prob": round(prob_a1, 3), "win_prob": round(prob_a1, 3),
+                                        "fair_line_1h_home": round(mu_1h_s, 1),
+                                        "win_prob_lb10": round(lb10_a1, 3),
+                                        "win_prob_ub90": round(ub90_a1, 3),
+                                        "ev": float(round(ev_a1, 4)), "kelly": float(round(self._calculate_kelly(prob_a1, pa), 4)),
+                                        "quote_captured_at": str(ba.get("captured_at") or "") or None,
+                                        "book": ba.get('book') or 'Consensus', "edge_points": float(round(edge_a1, 2)),
+                                        "movement_tags": h1_tags, "_is_early_season": g_is_early,
+                                        "_agree_count": g_agree_sp, "_agree_count_total": g_agree_tot,
+                                    })
                     if best_1h_cands:
                         recs.append(max(best_1h_cands, key=lambda c: c['ev']))
             except Exception:
@@ -5461,18 +5507,20 @@ class NCAAMMarketFirstModelV2(BaseModel):
                                 lb10_u1 = float(b1u['lb10']) if b1u.get('lb10') is not None else max(0.50, prob_u1 - 0.02)
                                 ub90_u1 = float(b1u['ub90']) if b1u.get('ub90') is not None else min(0.95, prob_u1 + 0.02)
                                 if _h1_side_passes(0.038, 'TOTAL', 'under', pu, ev_u1, prob_u1, 0.545, edge_u1, 1.5, lb10_u1, g_agree_tot):
-                                    best_1h_tot.append({
-                                        "market": "TOTAL_1H", "side": "under", "team": "1H UNDER",
-                                        "raw_win_prob": raw_u1, "line": lu, "price": pu, "prob": round(prob_u1, 3), "win_prob": round(prob_u1, 3),
-                                        "fair_line_1h_total": round(mu_1h_t, 1),
-                                        "win_prob_lb10": round(lb10_u1, 3),
-                                        "win_prob_ub90": round(ub90_u1, 3),
-                                        "ev": float(round(ev_u1, 4)), "kelly": float(round(self._calculate_kelly(prob_u1, pu), 4)),
-                                        "quote_captured_at": str(bu.get("captured_at") or "") or None,
-                                        "book": bu.get('book') or 'Consensus', "edge_points": float(round(edge_u1, 2)),
-                                        "movement_tags": ["first_half_market"], "_is_early_season": g_is_early,
-                                        "_agree_count": g_agree_sp, "_agree_count_total": g_agree_tot,
-                                    })
+                                    h1_tags = _h1_sanity_tags('TOTAL', 'under', prob_u1, ev_u1, pu)
+                                    if h1_tags is not None:
+                                        best_1h_tot.append({
+                                            "market": "TOTAL_1H", "side": "under", "team": "1H UNDER",
+                                            "raw_win_prob": raw_u1, "line": lu, "price": pu, "prob": round(prob_u1, 3), "win_prob": round(prob_u1, 3),
+                                            "fair_line_1h_total": round(mu_1h_t, 1),
+                                            "win_prob_lb10": round(lb10_u1, 3),
+                                            "win_prob_ub90": round(ub90_u1, 3),
+                                            "ev": float(round(ev_u1, 4)), "kelly": float(round(self._calculate_kelly(prob_u1, pu), 4)),
+                                            "quote_captured_at": str(bu.get("captured_at") or "") or None,
+                                            "book": bu.get('book') or 'Consensus', "edge_points": float(round(edge_u1, 2)),
+                                            "movement_tags": h1_tags, "_is_early_season": g_is_early,
+                                            "_agree_count": g_agree_sp, "_agree_count_total": g_agree_tot,
+                                        })
                         if tot1h_over:
                             bo = min(tot1h_over, key=lambda x: (float(x['line_value']), -int(x.get('price') or -110)))
                             lo = float(bo['line_value'])
@@ -5496,18 +5544,20 @@ class NCAAMMarketFirstModelV2(BaseModel):
                                 lb10_o1 = float(b1o['lb10']) if b1o.get('lb10') is not None else max(0.50, prob_o1 - 0.02)
                                 ub90_o1 = float(b1o['ub90']) if b1o.get('ub90') is not None else min(0.95, prob_o1 + 0.02)
                                 if _h1_side_passes(0.045, 'TOTAL', 'over', po, ev_o1, prob_o1, 0.55, edge_o1, 1.8, lb10_o1, g_agree_tot):
-                                    best_1h_tot.append({
-                                        "market": "TOTAL_1H", "side": "over", "team": "1H OVER",
-                                        "raw_win_prob": raw_o1, "line": lo, "price": po, "prob": round(prob_o1, 3), "win_prob": round(prob_o1, 3),
-                                        "fair_line_1h_total": round(mu_1h_t, 1),
-                                        "win_prob_lb10": round(lb10_o1, 3),
-                                        "win_prob_ub90": round(ub90_o1, 3),
-                                        "ev": float(round(ev_o1, 4)), "kelly": float(round(self._calculate_kelly(prob_o1, po), 4)),
-                                        "quote_captured_at": str(bo.get("captured_at") or "") or None,
-                                        "book": bo.get('book') or 'Consensus', "edge_points": float(round(edge_o1, 2)),
-                                        "movement_tags": ["first_half_market"], "_is_early_season": g_is_early,
-                                        "_agree_count": g_agree_sp, "_agree_count_total": g_agree_tot,
-                                    })
+                                    h1_tags = _h1_sanity_tags('TOTAL', 'over', prob_o1, ev_o1, po)
+                                    if h1_tags is not None:
+                                        best_1h_tot.append({
+                                            "market": "TOTAL_1H", "side": "over", "team": "1H OVER",
+                                            "raw_win_prob": raw_o1, "line": lo, "price": po, "prob": round(prob_o1, 3), "win_prob": round(prob_o1, 3),
+                                            "fair_line_1h_total": round(mu_1h_t, 1),
+                                            "win_prob_lb10": round(lb10_o1, 3),
+                                            "win_prob_ub90": round(ub90_o1, 3),
+                                            "ev": float(round(ev_o1, 4)), "kelly": float(round(self._calculate_kelly(prob_o1, po), 4)),
+                                            "quote_captured_at": str(bo.get("captured_at") or "") or None,
+                                            "book": bo.get('book') or 'Consensus', "edge_points": float(round(edge_o1, 2)),
+                                            "movement_tags": h1_tags, "_is_early_season": g_is_early,
+                                            "_agree_count": g_agree_sp, "_agree_count_total": g_agree_tot,
+                                        })
                         if best_1h_tot:
                             recs.append(max(best_1h_tot, key=lambda c: c['ev']))
             except Exception:

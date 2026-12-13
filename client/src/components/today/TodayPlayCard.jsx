@@ -79,7 +79,6 @@ const TodayPlayCard = ({
   const fromBookPrices = ['top_down_spread_edge', 'top_down_total_edge'].some(tag => rec?.movement_tags?.includes(tag));
   const winProb = fromBookPrices ? rec.win_prob : rec?.calibrated_win_prob ?? rec?.win_prob;
   const sizeInfo = getRecommendedBetSize(rec, bankroll);
-  const sizeSummary = sizeInfo ? sizeInfo.summary : conf.tier === 'HIGH' ? '1.5u' : '1u';
 
   const analysisLike = context ? { context } : null;
   const projectedScore = getProjectedScore(game, analysisLike, rec);
@@ -125,12 +124,12 @@ const TodayPlayCard = ({
 
   return (
     <article
-      className={`today-play-card rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col gap-3.5 transition-colors ${betSurface.cardCls}`}
+      className={`today-play-card h-full rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col gap-3.5 transition-colors ${betSurface.cardCls}`}
       aria-label={`Top play ${rank}: ${pickLabel}`}
     >
       {/* 1. Quiet Header: rank, market, status/timing chip, matchup */}
       <header className="space-y-1 min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="font-mono font-bold text-indigo-300">#{rank}</span>
             <span className="font-semibold text-slate-300">{marketLabel}</span>
@@ -168,49 +167,30 @@ const TodayPlayCard = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {liveBadgeText && (liveInfo.isLive || isBetSettled) ? (
-              <span
-                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                  liveInfo.coverTone === 'win'
-                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                    : liveInfo.coverTone === 'loss'
-                      ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
-                      : liveInfo.coverTone === 'tossup'
-                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-                        : 'bg-slate-800 border-slate-700 text-slate-200'
-                }`}
-              >
-                {liveInfo.coverTone === 'win' ? (
-                  <TrendingUp size={11} aria-hidden="true" />
-                ) : liveInfo.coverTone === 'loss' ? (
-                  <TrendingDown size={11} aria-hidden="true" />
-                ) : (
-                  <Activity size={11} aria-hidden="true" />
-                )}
-                <span>{liveBadgeText}</span>
-              </span>
-            ) : isLocked ? (
-              <span
-                title={
-                  effLockedAt
-                    ? `Official Pick locked at ${fmtTimeEt(effLockedAt)} ET — graded at this exact locked line`
-                    : 'Official Pick locked — graded at this exact locked line'
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 text-emerald-200 text-[11px] font-bold"
-              >
-                <Lock size={11} aria-hidden="true" />
-                <span>Locked</span>
-              </span>
-            ) : timing && timingUi ? (
-              <span
-                title={timing.reason}
-                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${timingUi.badgeCls}`}
-              >
-                <timingUi.Icon size={11} aria-hidden="true" />
-                <span>{timing.shortLabel || timing.label}</span>
-              </span>
-            ) : null}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!liveInfo.isLive && !isBetSettled && !liveInfo.isFinal && (
+              isLocked ? (
+                <span
+                  title={
+                    effLockedAt
+                      ? `Official Pick locked at ${fmtTimeEt(effLockedAt)} ET — graded at this exact locked line`
+                      : 'Official Pick locked — graded at this exact locked line'
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-emerald-400/45 bg-emerald-500/15 text-emerald-200 text-[11px] font-bold"
+                >
+                  <Lock size={11} aria-hidden="true" />
+                  <span>Locked</span>
+                </span>
+              ) : timing && timingUi ? (
+                <span
+                  title={timing.reason}
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${timingUi.badgeCls}`}
+                >
+                  <timingUi.Icon size={11} aria-hidden="true" />
+                  <span>{timing.short_label || timing.label}</span>
+                </span>
+              ) : null
+            )}
 
             <button
               type="button"
@@ -222,28 +202,30 @@ const TodayPlayCard = ({
               <span>Details</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() =>
-                onAddBet?.({
-                  sport: game?.sport || 'NCAAM',
-                  game: `${game?.away_team} @ ${game?.home_team}`,
-                  market: rec?.bet_type || rec?.market_type,
-                  pick: rec?.selection || rec?.pick,
-                  line: rec?.market_line,
-                  odds: rec?.price,
-                  modelTicketId: isLocked ? rec?.prediction_id : null,
-                  book: bookName,
-                  units: sizeInfo?.units,
-                  stake: sizeInfo?.dollarStake,
-                })
-              }
-              aria-label={`Add Bet ${pickLabel}`}
-              className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/45 text-[11px] font-bold text-emerald-300 transition cursor-pointer"
-            >
-              <PlusCircle size={11} aria-hidden="true" />
-              <span>Add Bet</span>
-            </button>
+            {!isBetSettled && !liveInfo.isFinal && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAddBet?.({
+                    sport: game?.sport || 'NCAAM',
+                    game: `${game?.away_team} @ ${game?.home_team}`,
+                    market: rec?.bet_type || rec?.market_type,
+                    pick: rec?.selection || rec?.pick,
+                    line: rec?.market_line,
+                    odds: rec?.price,
+                    modelTicketId: isLocked ? rec?.prediction_id : null,
+                    book: bookName,
+                    units: sizeInfo?.units,
+                    stake: sizeInfo?.dollarStake,
+                  })
+                }
+                aria-label={`Add Bet ${pickLabel}`}
+                className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/45 text-[11px] font-bold text-emerald-300 transition cursor-pointer"
+              >
+                <PlusCircle size={11} aria-hidden="true" />
+                <span>Add Bet</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -259,8 +241,6 @@ const TodayPlayCard = ({
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
             <span className="font-semibold text-slate-200">{bookName}</span>
             {game?.start_time && <time dateTime={game.start_time}>· {fmtTimeEt(game.start_time)} ET</time>}
-            <span aria-hidden="true">·</span>
-            <span className="font-mono font-semibold text-indigo-300">Bet {sizeSummary}</span>
             {!isLocked && !liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && (
               <>
                 <span aria-hidden="true">·</span>
@@ -344,16 +324,40 @@ const TodayPlayCard = ({
                     : `${game?.away_team} ${liveInfo.awayScore} – ${game?.home_team} ${liveInfo.homeScore}`}
                 </span>
               </div>
-              {!isBetSettled && liveInfo.isLive && liveInfo.progressPct > 0 && (
-                <span className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[10px] font-sans font-semibold text-slate-300">
-                  {liveInfo.periodLabel} · {liveInfo.progressPct}% played
-                </span>
-              )}
-              {isBetSettled && liveInfo.isFirstHalfBet && liveInfo.isLive && (
-                <span className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[10px] font-sans font-semibold text-slate-300">
-                  Game Live: {liveInfo.awayScore}–{liveInfo.homeScore} ({liveInfo.periodLabel})
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {liveBadgeText && (liveInfo.isLive || isBetSettled) && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-sans font-bold border ${
+                      liveInfo.coverTone === 'win'
+                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                        : liveInfo.coverTone === 'loss'
+                          ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                          : liveInfo.coverTone === 'tossup'
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                            : 'bg-slate-800 border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {liveInfo.coverTone === 'win' ? (
+                      <TrendingUp size={10} aria-hidden="true" />
+                    ) : liveInfo.coverTone === 'loss' ? (
+                      <TrendingDown size={10} aria-hidden="true" />
+                    ) : (
+                      <Activity size={10} aria-hidden="true" />
+                    )}
+                    <span>{liveBadgeText}</span>
+                  </span>
+                )}
+                {!isBetSettled && liveInfo.isLive && liveInfo.progressPct > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[10px] font-sans font-semibold text-slate-300">
+                    {liveInfo.periodLabel} · {liveInfo.progressPct}% played
+                  </span>
+                )}
+                {isBetSettled && liveInfo.isFirstHalfBet && liveInfo.isLive && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[10px] font-sans font-semibold text-slate-300">
+                    Game Live: {liveInfo.awayScore}–{liveInfo.homeScore} ({liveInfo.periodLabel})
+                  </span>
+                )}
+              </div>
             </div>
 
             {isBetSettled ? (

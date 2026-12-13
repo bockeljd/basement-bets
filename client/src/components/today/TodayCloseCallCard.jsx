@@ -64,7 +64,7 @@ const TodayCloseCallCard = ({
 
   return (
     <article
-      className={`today-play-card today-close-call-card rounded-2xl p-4 shadow-lg flex flex-col justify-between gap-3 transition-colors ${leanSurface.cardCls}`}
+      className={`today-play-card today-close-call-card h-full rounded-2xl p-4 shadow-lg flex flex-col gap-3 transition-colors ${leanSurface.cardCls}`}
       aria-label={`Close Call: ${lean?.selection || matchupLabel}`}
     >
       {/* 1. Header: Market + time/live status + book + settled badge */}
@@ -192,18 +192,20 @@ const TodayCloseCallCard = ({
       </div>
 
       {/* 3. Footer Actions */}
-      <footer className="grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2 pt-2.5 border-t border-slate-800/80">
+      <footer className="mt-auto grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2 pt-2.5 border-t border-slate-800/80">
         <button
           type="button"
           onClick={() => onOpenDetails(game)}
           aria-label={`Details for ${matchupLabel}`}
-          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer"
+          className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer ${
+            !onAddBet || isLeanSettled || liveInfo.isFinal ? 'col-span-2 sm:col-span-1' : ''
+          }`}
         >
           <BarChart2 size={12} aria-hidden="true" />
           <span>Details</span>
         </button>
 
-        {onAddBet && (
+        {onAddBet && !isLeanSettled && !liveInfo.isFinal && (
           <button
             type="button"
             onClick={() =>

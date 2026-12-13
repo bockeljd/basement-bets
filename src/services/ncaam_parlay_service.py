@@ -287,6 +287,26 @@ def _dtp_has_contra_risk(dtp_entry: Optional[Dict[str, Any]]) -> bool:
     return False
 
 
+def _dtp_has_zero_conviction(dtp_entry: Optional[Dict[str, Any]]) -> bool:
+    """Return True when daily_top_picks context explicitly records 0 agreeing rating sources."""
+    if not isinstance(dtp_entry, dict):
+        return False
+    ctx_obj = dtp_entry.get("context")
+    if not isinstance(ctx_obj, dict):
+        return False
+    conv = ctx_obj.get("conviction_sources")
+    if conv is None:
+        return False
+    try:
+        return int(conv) <= 0
+    except Exception:
+        return False
+
+
+def _dtp_should_skip_parlay_leg(dtp_entry: Optional[Dict[str, Any]]) -> bool:
+    return _dtp_has_contra_risk(dtp_entry) or _dtp_has_zero_conviction(dtp_entry)
+
+
 def _attach_leg_timing(leg: dict, dtp_entry: Optional[Dict[str, Any]], ref_now: datetime) -> None:
     from src.utils.bet_timing import VALID_TIMING_ACTIONS, compute_bet_timing
 
@@ -706,7 +726,7 @@ def compute_ncaam_parlays_today(
     norm_legs: List[dict] = []
     for r in legs:
         eid = r.get("event_id")
-        if _dtp_has_contra_risk(dtp_by_eid.get(str(eid or ""))):
+        if _dtp_should_skip_parlay_leg(dtp_by_eid.get(str(eid or ""))):
             continue
         try:
             price = int(r.get("price"))
@@ -855,7 +875,7 @@ def compute_ncaam_parlays_today(
                         if sigma_raw is None and ctx_dict.get("sigma_spread") is not None:
                             sigma_raw = ctx_dict.get("sigma_spread")
                     else:
-                        fair_sp_home = home_sp
+                        continue
                 wp_cal = ml_win_prob_from_spread(
                     float(fair_sp_home),
                     float(sigma_raw or 10.8),
@@ -871,7 +891,7 @@ def compute_ncaam_parlays_today(
                     and (ev_leg >= 0.015)
                 )
 
-                if _dtp_has_contra_risk(dtp_by_eid.get(str(eid or ""))):
+                if _dtp_should_skip_parlay_leg(dtp_by_eid.get(str(eid or ""))):
                     continue
 
                 if eid in existing_by_eid and existing_by_eid[eid].get("is_home_pick"):
@@ -930,6 +950,8 @@ def compute_ncaam_parlays_today(
                         continue
 
                     entry_dtp = dtp_by_eid.get(str(eid)) or {}
+                    if _dtp_should_skip_parlay_leg(entry_dtp):
+                        continue
                     is_act = bool(entry_dtp.get("is_actionable"))
                     rj = entry_dtp.get("rec")
                     cj = entry_dtp.get("context")
@@ -941,7 +963,7 @@ def compute_ncaam_parlays_today(
                         if bt in ("SPREAD", "SPREAD_1H", "TOTAL", "TOTAL_1H"):
                             ev_val = float(rj.get("ev") or 0.0)
                             wp_val = float(rj.get("win_prob") or 0.0)
-                            if ev_val >= 0.02 and wp_val >= 0.525 and not leg_has_contra_risk(rj.get("movement_tags")):
+                            if ev_val >= 0.035 and wp_val >= 0.525 and not leg_has_contra_risk(rj.get("movement_tags")):
                                 cand_obj = rj
                                 leg_smart_risk = bool(rj.get("is_smart_risk", False))
                     elif (not is_act) and isinstance(cj, dict):
@@ -1102,7 +1124,7 @@ def compute_ncaam_parlays_today(
                         eid = ur.get("event_id")
                         if not eid or eid in seen_ud_eids:
                             continue
-                        if _dtp_has_contra_risk(dtp_by_eid.get(str(eid))):
+                        if _dtp_should_skip_parlay_leg(dtp_by_eid.get(str(eid))):
                             continue
                         cj_u = ur.get("dtp_context_json")
                         if isinstance(cj_u, str):
@@ -1247,9 +1269,10 @@ def compute_ncaam_parlays_today(
                     FROM events e
                     JOIN game_results g ON g.event_id = e.id
                     WHERE e.id = ANY(%s)
-                      AND COALESCE(g.final, FALSE) = TRUE
-                      AND g.home_score IS NOT NULL
-                      AND g.away_score IS NOT NULL
+                      AND (
+                        (COALESCE(g.final, FALSE) = TRUE AND g.home_score IS NOT NULL AND g.away_score IS NOT NULL)
+                        OR (g.home_score_1h IS NOT NULL AND g.away_score_1h IS NOT NULL)
+                      )
                     """,
                     (pending_eids,),
                 ).fetchall()
@@ -1259,6 +1282,12 @@ def compute_ncaam_parlays_today(
                     continue
                 gr = gr_map.get(str(lg.get("event_id")))
                 if not gr:
+                    continue
+                mkt_u = str(lg.get("market_type") or "MONEYLINE").upper()
+                if "1H" in mkt_u:
+                    if gr.get("home_score_1h") is None or gr.get("away_score_1h") is None:
+                        continue
+                elif not bool(gr.get("final")) or gr.get("home_score") is None or gr.get("away_score") is None:
                     continue
                 graded = grade_parlay_leg_from_scores(lg, gr)
                 if graded:
@@ -1523,6 +1552,7 @@ def compute_ncaam_parlays_today(
                         and publication_timing(now_utc, [leg.get("start_time") for leg in legs]) == "on_time"
                         and all(
                             str(leg.get("model_version") or "").strip()
+                            and str(leg.get("market_type") or "").upper() not in ("SPREAD_1H", "TOTAL_1H")
                             and leg.get("quote_at")
                             and not leg.get("is_lean_fallback")
                             for leg in legs

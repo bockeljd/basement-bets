@@ -1610,7 +1610,11 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                   onClick={() => setPickViewMode((m) => (m === 'top6' ? 'all' : 'top6'))}
                   className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
                 >
-                  {pickViewMode === 'top6' ? `Show all ${actionablePlays.length} bets` : 'Show Top 6 only'}
+                  {pickViewMode === 'top6'
+                    ? `Show all ${actionablePlays.length} bets`
+                    : leagueFilter === 'NCAAM' && top6SlatePlays.length < 6
+                      ? 'Show official picks only'
+                      : 'Show Top 6 only'}
                 </button>
               )}
             </div>

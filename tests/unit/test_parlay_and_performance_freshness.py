@@ -1571,3 +1571,169 @@ def test_historical_parlay_alternate_odds_enforce_pre_tip_cutoff(monkeypatch):
     assert "o.captured_at < e.start_time" in seen_odds_sql[0]
 
 
+def test_grading_needs_half_includes_parlay_1h_legs_and_grades_half_scores(monkeypatch):
+    import src.database as db
+    import src.services.grading_service as gs_mod
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
+
+    seen_queries = []
+
+    def fake_gs_exec(_conn, sql, params=None):
+        seen_queries.append(" ".join(sql.split()))
+        return _FakeCursor([])
+
+    monkeypatch.setattr(gs_mod, "get_db_connection", lambda: _FakeConn())
+    monkeypatch.setattr(gs_mod, "_exec", fake_gs_exec)
+    monkeypatch.setattr(gs_mod, "fetch_espn_scoreboard_finals", lambda *a, **kw: [])
+    monkeypatch.setattr("requests.get", lambda *a, **kw: type("R", (), {"status_code": 200, "raise_for_status": lambda s: None, "json": lambda s: {"games": []}})())
+
+    svc = gs_mod.GradingService()
+    svc._ingest_latest_scores("NCAAM", backfill_days=1, extra_dates=["2026-12-10"])
+    assert any("recommended_parlays" in q and "_1H" in q for q in seen_queries)
+
+    # Verify locked 1H parlay leg grades from 1H scores even when full game isn't final yet
+    day_str = "2026-12-10"
+    locked_row = {
+        "id": "rp_1h_test",
+        "kind": "ML2",
+        "bucket": "high_confidence",
+        "american_odds": 260,
+        "p_win": 0.34,
+        "ev": 0.12,
+        "locked_at": datetime(2026, 12, 10, 17, 0, tzinfo=timezone.utc),
+        "parlay_json": json.dumps({
+            "kind": "ML2",
+            "american_odds": 260,
+            "p_win": 0.34,
+            "ev": 0.12,
+            "legs": [
+                {
+                    "event_id": "evt_1h_only",
+                    "team_pick": "1H OVER 65.5",
+                    "market_type": "TOTAL_1H",
+                    "side": "OVER",
+                    "market_line": 65.5,
+                    "price": -110,
+                    "outcome": "PENDING",
+                },
+                {
+                    "event_id": "evt_fg_wait",
+                    "team_pick": "Duke ML",
+                    "market_type": "MONEYLINE",
+                    "side": "HOME",
+                    "price": -140,
+                    "outcome": "PENDING",
+                },
+            ],
+        }),
+    }
+
+    def fake_parlay_exec(_conn, sql, params=None):
+        s = " ".join(sql.split()).lower()
+        if "from recommended_parlays" in s and "locked_at is not null" in s:
+            return _FakeCursor([locked_row])
+        if "join game_results g on g.event_id = e.id" in s:
+            assert "home_score_1h is not null" in s
+            return _FakeCursor([
+                {"event_id": "evt_1h_only", "home_team": "Idaho St", "away_team": "Sac St", "home_score": 38, "away_score": 34, "home_score_1h": 38, "away_score_1h": 34, "final": False},
+                {"event_id": "evt_fg_wait", "home_team": "Duke", "away_team": "Wake", "home_score": 40, "away_score": 35, "home_score_1h": 40, "away_score_1h": 35, "final": False},
+            ])
+        return _FakeCursor([])
+
+    monkeypatch.setattr(db, "get_db_connection", lambda: _FakeConn())
+    monkeypatch.setattr(db, "_exec", fake_parlay_exec)
+    res = compute_ncaam_parlays_today(date=day_str, persist=False)
+    odp = res["official_daily_parlay"]
+    assert odp is not None
+    assert odp["legs"][0]["outcome"] == "WON"
+    assert odp["legs"][1]["outcome"] == "PENDING"
+    assert odp["outcome"] == "PENDING"
+
+
+def test_parlay_blocks_zero_conviction_and_excludes_1h_from_new_locks(monkeypatch):
+    import src.database as db
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
+
+    today_et = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
+    tip_4h = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    ml_rows = [
+        {"event_id": "evt_conv0", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "NonD1Host", "selection": "NonD1Host", "outcome": "PENDING", "bet_line": None, "price": -200, "win_prob": 0.72, "ev_per_unit": 0.08, "away_team": "West Florida", "home_team": "NonD1Host", "start_time": tip_4h},
+        {"event_id": "evt_ok1", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "GoodA", "selection": "GoodA", "outcome": "PENDING", "bet_line": None, "price": -145, "win_prob": 0.66, "ev_per_unit": 0.11, "away_team": "OppA", "home_team": "GoodA", "start_time": tip_4h},
+    ]
+    dtp_rows = [
+        {
+            "event_id": "evt_conv0",
+            "is_actionable": True,
+            "model_version": "3.0.7-dk-fd",
+            "away_team": "West Florida",
+            "home_team": "NonD1Host",
+            "start_time": tip_4h,
+            "rec_json": {"bet_type": "SPREAD", "side": "HOME", "selection": "NonD1Host -7.5", "market_line": -7.5, "price": -110, "win_prob": 0.56, "ev": 0.06, "model_version": "3.0.7-dk-fd"},
+            "context_json": {"conviction_sources": 0},
+        },
+        {
+            "event_id": "evt_1h_cand",
+            "is_actionable": True,
+            "model_version": "3.0.7-dk-fd",
+            "away_team": "Road1H",
+            "home_team": "Home1H",
+            "start_time": tip_4h,
+            "rec_json": {"bet_type": "SPREAD_1H", "side": "AWAY", "selection": "Road1H 1H +2.5", "market_line": 2.5, "price": -110, "win_prob": 0.57, "ev": 0.08, "book": "DraftKings", "model_version": "3.0.7-dk-fd"},
+            "context_json": {"conviction_sources": 3},
+        },
+        {
+            "event_id": "evt_low_sp",
+            "is_actionable": True,
+            "model_version": "3.0.7-dk-fd",
+            "away_team": "LowAway",
+            "home_team": "LowHome",
+            "start_time": tip_4h,
+            "rec_json": {"bet_type": "SPREAD", "side": "AWAY", "selection": "LowAway +3.5", "market_line": 3.5, "price": -110, "win_prob": 0.54, "ev": 0.025, "book": "DraftKings", "model_version": "3.0.7-dk-fd"},
+            "context_json": {"conviction_sources": 2},
+        },
+        {
+            "event_id": "evt_ok2",
+            "is_actionable": True,
+            "model_version": "3.0.7-dk-fd",
+            "away_team": "RoadGoodB",
+            "home_team": "HomeGoodB",
+            "start_time": tip_4h,
+            "rec_json": {"bet_type": "SPREAD", "side": "AWAY", "selection": "RoadGoodB +4.5", "market_line": 4.5, "price": -110, "win_prob": 0.56, "ev": 0.065, "book": "DraftKings", "model_version": "3.0.7-dk-fd"},
+            "context_json": {"conviction_sources": 3},
+        },
+    ]
+
+    def fake_exec(_conn, sql, params=None):
+        s = " ".join(sql.split()).lower()
+        if "with latest_preds as" in s:
+            return _FakeCursor(ml_rows)
+        if "from daily_top_picks" in s:
+            return _FakeCursor(dtp_rows)
+        if "from odds_snapshots" in s and "canon_book" in s:
+            return _FakeCursor([
+                {"event_id": "evt_ok1", "market_type": "MONEYLINE", "side": "HOME", "captured_at": now_iso, "canon_book": "DraftKings", "line_value": None, "price": -145},
+                {"event_id": "evt_1h_cand", "market_type": "SPREAD_1H", "side": "AWAY", "captured_at": now_iso, "canon_book": "DraftKings", "line_value": 2.5, "price": -110},
+                {"event_id": "evt_low_sp", "market_type": "SPREAD", "side": "AWAY", "captured_at": now_iso, "canon_book": "DraftKings", "line_value": 3.5, "price": -110},
+                {"event_id": "evt_ok2", "market_type": "SPREAD", "side": "AWAY", "captured_at": now_iso, "canon_book": "DraftKings", "line_value": 4.5, "price": -110},
+            ])
+        if "from recommended_parlays" in s:
+            return _FakeCursor([])
+        return _FakeCursor([])
+
+    monkeypatch.setattr(db, "get_db_connection", lambda: _FakeConn())
+    monkeypatch.setattr(db, "_exec", fake_exec)
+
+    res = compute_ncaam_parlays_today(date=today_et, persist=False)
+    all_leg_eids = {lg["event_id"] for c in (res["high_confidence"] + res["payout_band"]) for lg in c["legs"]}
+    assert "evt_conv0" not in all_leg_eids
+    assert "evt_low_sp" not in all_leg_eids  # 0.025 < 0.035 spread floor
+
+    odp = res.get("official_daily_parlay")
+    if odp:
+        assert all(str(lg.get("market_type") or "").upper() not in ("SPREAD_1H", "TOTAL_1H") for lg in odp["legs"])
+        assert {lg["event_id"] for lg in odp["legs"]} == {"evt_ok1", "evt_ok2"}
+
+
+

@@ -279,8 +279,18 @@ class GradingService:
                     SELECT e.id, e.home_team, e.away_team, e.start_time, COALESCE(gr.final, FALSE) AS has_final,
                            gr.home_score,gr.away_score,
                            (gr.home_score_1h IS NULL OR gr.away_score_1h IS NULL)
-                           AND EXISTS (SELECT 1 FROM model_predictions p WHERE p.event_id=e.id
-                               AND p.market_type IN ('SPREAD_1H','TOTAL_1H') AND p.outcome='PENDING') AS needs_half
+                           AND (
+                               EXISTS (SELECT 1 FROM model_predictions p WHERE p.event_id=e.id
+                                   AND p.market_type IN ('SPREAD_1H','TOTAL_1H') AND p.outcome='PENDING')
+                               OR EXISTS (SELECT 1 FROM recommended_parlays rp
+                                   WHERE rp.league = 'NCAAM'
+                                     AND (
+                                         rp.event_id_1 = e.id
+                                         OR rp.event_id_2 = e.id
+                                         OR STRPOS(COALESCE(rp.parlay_json::text, ''), e.id) > 0
+                                     )
+                                     AND STRPOS(COALESCE(rp.parlay_json::text, ''), '_1H') > 0)
+                           ) AS needs_half
                     FROM events e
                     LEFT JOIN game_results gr ON gr.event_id = e.id
                     WHERE UPPER(COALESCE(e.league, '')) = %(league)s

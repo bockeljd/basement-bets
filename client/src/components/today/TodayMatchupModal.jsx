@@ -627,13 +627,13 @@ const TodayMatchupModal = ({
                           <span className="font-mono text-emerald-300 text-base">({fmtOdds(topRec.price)})</span>
                         </h3>
                         <p className="text-xs text-slate-300">
-                          {topRec.book || 'Consensus'} · Bet {sizeInfo?.summary || '1u'} ·{' '}
+                          {topRec.book || 'Consensus'} ·{' '}
                           <strong className="text-emerald-300">{fmtPct(topWinProb, 1)} win chance</strong> (+
                           {Number((topEv || 0) * 100).toFixed(1)}% edge)
                         </p>
                         {topTiming?.reason && (
                           <p className="text-xs text-slate-300 pt-0.5">
-                            <strong className="text-white">{topTiming.shortLabel || topTiming.label}:</strong>{' '}
+                            <strong className="text-white">{topTiming.short_label || topTiming.label}:</strong>{' '}
                             {topTiming.reason}
                           </p>
                         )}
