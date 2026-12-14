@@ -598,7 +598,7 @@ export default function ParlayRecommendations({
       subtitle: '+300 to +1000 Upside',
       color: 'purple',
       icon: TrendingUp,
-      combo: officialThreeLeg,
+      combo: officialThreeLeg?.is_locked ? officialThreeLeg : null,
     },
   ];
   const trackedSlots = rawTrackedSlots.filter(
@@ -769,7 +769,7 @@ export default function ParlayRecommendations({
               <p className="text-xs text-slate-400 leading-relaxed">
                 {isPastDate
                   ? 'None of the candidate combos on this date met the strict pre-tip lock requirements, matching Model Performance (0 graded parlays).'
-                  : 'Tracked daily parlays require >=2 non-fallback Best Bet or Value Underdog legs on DraftKings/FanDuel locking 30m before tip.'}
+                  : 'Tracked daily 2-leg parlays require distinct high-conviction games (+5% EV spreads/totals or +3% EV moneylines) on DraftKings/FanDuel locking 30m before tip.'}
               </p>
             </div>
           )}

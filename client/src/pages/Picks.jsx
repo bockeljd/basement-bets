@@ -699,7 +699,11 @@ export default function Picks({ onAddBet }) {
             <div className="grid gap-3 sm:grid-cols-3">
               {[
                 { label: 'Main Picks', sub: 'Core single bets', data: stats },
-                { label: 'Parlays', sub: 'Locked 2-leg & 3-leg combos', data: activeParlays },
+                {
+                  label: 'Parlays',
+                  sub: activeParlays?.threeLeg?.total > 0 ? 'Locked daily parlays' : 'Locked 2-leg parlays',
+                  data: activeParlays,
+                },
                 { label: 'Higher-Risk', sub: 'Longer-odds plays', data: riskStats },
               ].map(({ label, sub, data }) => (
                 <div key={label} className="ui-card p-4 space-y-2">
@@ -738,7 +742,9 @@ export default function Picks({ onAddBet }) {
                   )}
                   {label === 'Parlays' && (data?.twoLeg?.total > 0 || data?.threeLeg?.total > 0) && (
                     <p className="text-[11px] text-slate-400">
-                      {`2-Leg: ${data.twoLeg?.wins ?? 0}–${data.twoLeg?.losses ?? 0} · 3-Leg: ${data.threeLeg?.wins ?? 0}–${data.threeLeg?.losses ?? 0}`}
+                      {data?.threeLeg?.total > 0
+                        ? `2-Leg: ${data.twoLeg?.wins ?? 0}–${data.twoLeg?.losses ?? 0} · 3-Leg: ${data.threeLeg?.wins ?? 0}–${data.threeLeg?.losses ?? 0}`
+                        : `2-Leg: ${data.twoLeg?.wins ?? 0}–${data.twoLeg?.losses ?? 0}`}
                     </p>
                   )}
                   {data?.pending > 0 && (

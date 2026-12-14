@@ -1395,7 +1395,7 @@ def test_publication_timing_supports_three_leg_parlays():
     assert publication_timing(tip - timedelta(minutes=60), [tip, tip + timedelta(hours=1), None]) == "unverified"
 
 
-def test_compute_ncaam_parlays_today_locks_all_three_daily_tiers(monkeypatch):
+def test_compute_ncaam_parlays_today_locks_disjoint_ml2_and_value2_only(monkeypatch):
     from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
     import src.database as db
 
@@ -1445,15 +1445,14 @@ def test_compute_ncaam_parlays_today_locks_all_three_daily_tiers(monkeypatch):
     monkeypatch.setattr(db, "_exec", fake_exec)
 
     res = compute_ncaam_parlays_today(date=today_et, persist=True)
-    assert set(inserted_kinds) == {"ML2", "VALUE2", "ML3"}
+    assert set(inserted_kinds) == {"ML2", "VALUE2"}
     assert res["official_daily_parlay"]["kind"] == "ML2"
     assert res["official_value_parlay"]["kind"] == "VALUE2"
-    assert res["official_three_leg_parlay"]["kind"] == "ML3"
-    assert len(res["official_three_leg_parlay"]["legs"]) == 3
+    assert res["official_three_leg_parlay"] is None
     ml2_eids = {lg["event_id"] for lg in res["official_daily_parlay"]["legs"]}
     val2_eids = {lg["event_id"] for lg in res["official_value_parlay"]["legs"]}
-    assert ml2_eids != val2_eids
-    assert len(res["locked_daily_parlays"]) == 3
+    assert ml2_eids.isdisjoint(val2_eids)
+    assert len(res["locked_daily_parlays"]) == 2
 
 
 def test_parlay_performance_report_includes_and_grades_value2_and_ml3(monkeypatch):
@@ -1734,6 +1733,184 @@ def test_parlay_blocks_zero_conviction_and_excludes_1h_from_new_locks(monkeypatc
     if odp:
         assert all(str(lg.get("market_type") or "").upper() not in ("SPREAD_1H", "TOTAL_1H") for lg in odp["legs"])
         assert {lg["event_id"] for lg in odp["legs"]} == {"evt_ok1", "evt_ok2"}
+
+
+def test_parlay_no_leg_reuse_when_only_three_qualifying_legs_exist(monkeypatch):
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
+    import src.database as db
+
+    now = datetime.now(timezone.utc)
+    today_et = now.astimezone(ZoneInfo("America/New_York")).date().isoformat()
+    tip_5h = (now + timedelta(minutes=300)).isoformat()
+
+    ml_rows = [
+        {"event_id": "evt_d1", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "Duke", "selection": "Duke ML", "outcome": "PENDING", "bet_line": None, "price": -145, "win_prob": 0.66, "ev_per_unit": 0.11, "away_team": "Wake", "home_team": "Duke", "start_time": tip_5h},
+        {"event_id": "evt_d2", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "UConn", "selection": "UConn ML", "outcome": "PENDING", "bet_line": None, "price": -145, "win_prob": 0.65, "ev_per_unit": 0.10, "away_team": "Xavier", "home_team": "UConn", "start_time": tip_5h},
+        {"event_id": "evt_d3", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "Kansas", "selection": "Kansas ML", "outcome": "PENDING", "bet_line": None, "price": -115, "win_prob": 0.59, "ev_per_unit": 0.10, "away_team": "Baylor", "home_team": "Kansas", "start_time": tip_5h},
+    ]
+    inserted_kinds = []
+
+    class _CommitFakeConn(_FakeConn):
+        def commit(self):
+            pass
+
+        def cursor(self):
+            return _FakeCursor([])
+
+    def fake_exec(_conn, sql, params=None):
+        s = " ".join(sql.split()).lower()
+        if "with latest_preds as" in s:
+            return _FakeCursor(ml_rows)
+        if "select (now() at time zone 'america/new_york'" in s:
+            return _FakeCursor([(today_et,)])
+        if "from odds_snapshots" in s and "canon_book" in s:
+            return _FakeCursor([
+                {"event_id": "evt_d1", "market_type": "MONEYLINE", "side": "HOME", "captured_at": now, "canon_book": "DraftKings", "line_value": None, "price": -145},
+                {"event_id": "evt_d2", "market_type": "MONEYLINE", "side": "HOME", "captured_at": now, "canon_book": "DraftKings", "line_value": None, "price": -145},
+                {"event_id": "evt_d3", "market_type": "MONEYLINE", "side": "HOME", "captured_at": now, "canon_book": "DraftKings", "line_value": None, "price": -115},
+            ])
+        if "insert into recommended_parlays" in s:
+            if params and len(params) >= 4:
+                inserted_kinds.append(params[3])
+            return _FakeCursor([{"locked_at": now}])
+        return _FakeCursor([])
+
+    monkeypatch.setattr(db, "get_db_connection", lambda: _CommitFakeConn())
+    monkeypatch.setattr(db, "get_admin_db_connection", lambda: _CommitFakeConn())
+    monkeypatch.setattr(db, "_exec", fake_exec)
+
+    res = compute_ncaam_parlays_today(date=today_et, persist=True)
+    assert inserted_kinds == ["ML2"]
+    assert res["official_daily_parlay"] is not None
+    assert res["official_value_parlay"] is None
+    assert res["official_three_leg_parlay"] is None
+    assert len(res["locked_daily_parlays"]) == 1
+
+
+def test_historical_locked_ml3_still_hydrates(monkeypatch):
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
+    import src.database as db
+
+    past_day = "2026-12-12"
+    locked_at = datetime(2026, 12, 12, 16, 0, tzinfo=timezone.utc)
+    tip = datetime(2026, 12, 12, 21, 0, tzinfo=timezone.utc)
+
+    ml3_row = {
+        "id": "hist_ml3",
+        "kind": "ML3",
+        "american_odds": 615,
+        "p_win": 0.16,
+        "ev": 0.14,
+        "bucket": "three_leg",
+        "locked_at": locked_at,
+        "parlay_json": json.dumps({
+            "kind": "ML3",
+            "american_odds": 615,
+            "p_win": 0.16,
+            "ev": 0.14,
+            "lock_reason": "bet_now",
+            "legs": [
+                {"event_id": "e1", "team_pick": "UNC +1.5", "market_type": "SPREAD", "side": "AWAY", "market_line": 1.5, "price": -110, "start_time": tip.isoformat(), "outcome": "LOST"},
+                {"event_id": "e2", "team_pick": "SMC +5.5", "market_type": "SPREAD", "side": "AWAY", "market_line": 5.5, "price": -110, "start_time": tip.isoformat(), "outcome": "WON"},
+                {"event_id": "e3", "team_pick": "Butler +8.5", "market_type": "SPREAD", "side": "AWAY", "market_line": 8.5, "price": -110, "start_time": tip.isoformat(), "outcome": "WON"},
+            ],
+        }),
+    }
+
+    def fake_exec(_conn, sql, params=None):
+        s = " ".join(sql.split()).lower()
+        if "from recommended_parlays" in s and "locked_at is not null" in s:
+            return _FakeCursor([ml3_row])
+        return _FakeCursor([])
+
+    monkeypatch.setattr(db, "get_db_connection", lambda: _FakeConn())
+    monkeypatch.setattr(db, "_exec", fake_exec)
+
+    res = compute_ncaam_parlays_today(date=past_day, persist=False)
+    o3 = res["official_three_leg_parlay"]
+    assert o3 is not None
+    assert o3["kind"] == "ML3"
+    assert o3["is_locked"] is True
+    assert len(o3["legs"]) == 3
+
+
+def test_stricter_parlay_leg_and_ml2_gates(monkeypatch):
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
+
+    now = datetime.now(timezone.utc)
+    today_et = now.astimezone(ZoneInfo("America/New_York")).date().isoformat()
+    tip_5h = (now + timedelta(minutes=300)).isoformat()
+
+    # Subcase A: Two -110 spread legs (+264, p_win=0.3136, conv=3) fail ML2 (+264 > +240 / p_win < 0.33)
+    # and route exclusively to VALUE2 (+100..+320, p_win >= 0.28, ev >= 0.08).
+    dtp_spread_pair = [
+        {
+            "event_id": "evt_sp1",
+            "is_actionable": True,
+            "model_version": "3.0.7-dk-fd",
+            "away_team": "Away1",
+            "home_team": "Home1",
+            "start_time": tip_5h,
+            "rec_json": {"bet_type": "SPREAD", "side": "AWAY", "selection": "Away1 +4.5", "market_line": 4.5, "price": -110, "book": "DraftKings", "win_prob": 0.56, "ev": 0.069, "sharp_edge_pts": 1.0, "movement_tags": ["sharp_price_edge"], "conviction_sources": 3},
+            "context_json": {"conviction_sources": 3},
+        },
+        {
+            "event_id": "evt_sp2",
+            "is_actionable": True,
+            "model_version": "3.0.7-dk-fd",
+            "away_team": "Away2",
+            "home_team": "Home2",
+            "start_time": tip_5h,
+            "rec_json": {"bet_type": "SPREAD", "side": "AWAY", "selection": "Away2 +5.5", "market_line": 5.5, "price": -110, "book": "DraftKings", "win_prob": 0.56, "ev": 0.069, "sharp_edge_pts": 1.0, "movement_tags": ["sharp_price_edge"], "conviction_sources": 3},
+            "context_json": {"conviction_sources": 3},
+        },
+    ]
+    _mock_parlay_db(monkeypatch, today_et=today_et, ml_rows=[], dtp_rows=dtp_spread_pair, inserts_out=[])
+    res_a = compute_ncaam_parlays_today(date=today_et, persist=False)
+    assert res_a["official_daily_parlay"] is None
+    assert res_a["official_value_parlay"] is not None
+    assert res_a["official_value_parlay"]["kind"] == "VALUE2"
+
+    # Subcase B: Spread legs with conviction_sources=1, is_smart_risk=True, or ev=0.04 (< 0.05)
+    # are all rejected from locked daily parlays even with a strong ML anchor leg.
+    anchor_ml = [
+        {"event_id": "evt_ml_anchor", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "Duke", "selection": "Duke ML", "outcome": "PENDING", "bet_line": None, "price": -145, "win_prob": 0.66, "ev_per_unit": 0.11, "away_team": "Wake", "home_team": "Duke", "start_time": tip_5h},
+    ]
+    disqualified_variants = [
+        {"event_id": "evt_bad_conv1", "conviction_sources": 1, "is_smart_risk": False, "win_prob": 0.56, "ev": 0.07},
+        {"event_id": "evt_bad_smart", "conviction_sources": 3, "is_smart_risk": True, "win_prob": 0.56, "ev": 0.07},
+        {"event_id": "evt_bad_ev", "conviction_sources": 3, "is_smart_risk": False, "win_prob": 0.545, "ev": 0.04},
+    ]
+    for bad in disqualified_variants:
+        dtp_bad = [
+            {
+                "event_id": bad["event_id"],
+                "is_actionable": True,
+                "model_version": "3.0.7-dk-fd",
+                "away_team": "BadAway",
+                "home_team": "BadHome",
+                "start_time": tip_5h,
+                "rec_json": {
+                    "bet_type": "SPREAD",
+                    "side": "AWAY",
+                    "selection": "BadAway +4.5",
+                    "market_line": 4.5,
+                    "price": -110,
+                    "book": "DraftKings",
+                    "win_prob": bad["win_prob"],
+                    "ev": bad["ev"],
+                    "is_smart_risk": bad["is_smart_risk"],
+                    "sharp_edge_pts": 1.0,
+                    "movement_tags": ["sharp_price_edge"],
+                    "conviction_sources": bad["conviction_sources"],
+                },
+                "context_json": {"conviction_sources": bad["conviction_sources"]},
+            }
+        ]
+        _mock_parlay_db(monkeypatch, today_et=today_et, ml_rows=anchor_ml, dtp_rows=dtp_bad, inserts_out=[])
+        res_b = compute_ncaam_parlays_today(date=today_et, persist=False)
+        assert res_b["official_daily_parlay"] is None, f"expected ML2 rejection for {bad['event_id']}"
+        assert res_b["official_value_parlay"] is None, f"expected VALUE2 rejection for {bad['event_id']}"
 
 
 

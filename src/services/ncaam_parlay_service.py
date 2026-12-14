@@ -303,6 +303,26 @@ def _dtp_has_zero_conviction(dtp_entry: Optional[Dict[str, Any]]) -> bool:
         return False
 
 
+def _dtp_leg_conviction(dtp_entry: Optional[Dict[str, Any]], market_type: str = "SPREAD") -> Optional[int]:
+    """Extract numeric conviction_sources for a parlay leg from daily_top_picks rec/context."""
+    if not isinstance(dtp_entry, dict):
+        return None
+    mkt_u = str(market_type or "SPREAD").upper()
+    keys = ("conviction_sources_total", "conviction_sources") if "TOTAL" in mkt_u else ("conviction_sources",)
+    for container_key in ("rec", "context"):
+        obj = dtp_entry.get(container_key)
+        if not isinstance(obj, dict):
+            continue
+        for k in keys:
+            val = obj.get(k)
+            if val is not None:
+                try:
+                    return int(val)
+                except Exception:
+                    continue
+    return None
+
+
 def _dtp_should_skip_parlay_leg(dtp_entry: Optional[Dict[str, Any]]) -> bool:
     return _dtp_has_contra_risk(dtp_entry) or _dtp_has_zero_conviction(dtp_entry)
 
@@ -1527,9 +1547,12 @@ def compute_ncaam_parlays_today(
                 *,
                 required_legs: int,
                 min_p_win: float,
+                min_combo_ev: float = 0.06,
                 min_odds: int,
                 max_odds: int,
                 exclude_pair_keys: Optional[set] = None,
+                exclude_event_ids: Optional[set] = None,
+                allow_value_underdog: bool = False,
             ) -> Optional[dict]:
                 existing_row = existing_locked_by_kind.get(kind)
                 if existing_row and existing_row.get("parlay_json"):
@@ -1540,6 +1563,37 @@ def compute_ncaam_parlays_today(
                     except Exception:
                         pass
 
+                def _leg_lock_eligible(leg: dict) -> bool:
+                    if (
+                        not str(leg.get("model_version") or "").strip()
+                        or not leg.get("quote_at")
+                        or bool(leg.get("is_lean_fallback"))
+                    ):
+                        return False
+                    mkt = str(leg.get("market_type") or "MONEYLINE").upper()
+                    if mkt in ("SPREAD_1H", "TOTAL_1H"):
+                        return False
+                    if bool(leg.get("is_smart_risk")) and not (allow_value_underdog and bool(leg.get("is_value_underdog"))):
+                        return False
+                    raw_conv = leg.get("conviction_sources")
+                    conv = None
+                    if raw_conv is not None:
+                        try:
+                            conv = int(raw_conv)
+                        except Exception:
+                            conv = None
+                    if conv is None:
+                        conv = _dtp_leg_conviction(dtp_by_eid.get(str(leg.get("event_id") or "")), mkt)
+                    if conv is not None and int(conv) < 2:
+                        return False
+                    leg_ev = float(leg.get("ev_per_unit") if leg.get("ev_per_unit") is not None else (leg.get("ev") or 0.0))
+                    leg_wp = float(leg.get("win_prob") or 0.0)
+                    if mkt in ("SPREAD", "TOTAL"):
+                        return leg_ev >= 0.05 and leg_wp >= 0.54
+                    if bool(leg.get("is_value_underdog")):
+                        return leg_ev >= 0.04 and leg_wp >= 0.38
+                    return leg_ev >= 0.03 and leg_wp >= 0.54
+
                 def _combo_eligible(combo: dict) -> bool:
                     legs = combo.get("legs") or []
                     return (
@@ -1547,16 +1601,12 @@ def compute_ncaam_parlays_today(
                         and bool(combo.get("same_book"))
                         and len(legs) == int(required_legs)
                         and float(combo.get("p_win") or 0.0) >= float(min_p_win)
+                        and float(combo.get("ev") or 0.0) >= float(min_combo_ev)
                         and int(min_odds) <= int(combo.get("american_odds") or 9999) <= int(max_odds)
                         and (not exclude_pair_keys or _combo_pair_key(combo) not in exclude_pair_keys)
+                        and (not exclude_event_ids or not any(str(leg.get("event_id") or "") in exclude_event_ids for leg in legs))
                         and publication_timing(now_utc, [leg.get("start_time") for leg in legs]) == "on_time"
-                        and all(
-                            str(leg.get("model_version") or "").strip()
-                            and str(leg.get("market_type") or "").upper() not in ("SPREAD_1H", "TOTAL_1H")
-                            and leg.get("quote_at")
-                            and not leg.get("is_lean_fallback")
-                            for leg in legs
-                        )
+                        and all(_leg_lock_eligible(leg) for leg in legs)
                     )
 
                 chosen = next(
@@ -1677,33 +1727,39 @@ def compute_ncaam_parlays_today(
                 "ML2",
                 "official_2leg",
                 None,
-                (high_conf, payout_band, sorted_by_win),
+                (high_conf, sorted_by_win),
                 required_legs=2,
-                min_p_win=0.28,
+                min_p_win=0.33,
+                min_combo_ev=0.06,
                 min_odds=-120,
-                max_odds=320,
+                max_odds=240,
+                allow_value_underdog=False,
             )
             used_pair_keys = {_combo_pair_key(official_daily_parlay)} if official_daily_parlay else set()
+            used_event_ids = {
+                str(lg.get("event_id") or "")
+                for lg in ((official_daily_parlay or {}).get("legs") or [])
+                if lg.get("event_id")
+            }
             official_value_parlay = _lock_or_hydrate_daily_parlay(
                 "VALUE2",
                 "value_2leg",
                 "payout_band",
                 (payout_band, sorted_plus_money),
                 required_legs=2,
-                min_p_win=0.20,
+                min_p_win=0.28,
+                min_combo_ev=0.08,
                 min_odds=100,
-                max_odds=500,
+                max_odds=320,
                 exclude_pair_keys=used_pair_keys,
+                exclude_event_ids=used_event_ids,
+                allow_value_underdog=True,
             )
-            official_three_leg_parlay = _lock_or_hydrate_daily_parlay(
-                "ML3",
-                "high_payout_3leg",
-                "three_leg",
-                (three_leg_high_payout,),
-                required_legs=3,
-                min_p_win=0.08,
-                min_odds=300,
-                max_odds=1000,
+            existing_ml3 = existing_locked_by_kind.get("ML3")
+            official_three_leg_parlay = (
+                _hydrate_locked_parlay(existing_ml3, kind="ML3", parlay_tier="high_payout_3leg")
+                if existing_ml3 and existing_ml3.get("parlay_json")
+                else None
             )
 
             def _merge_tracked_front(pool_list: List[dict], tracked: Optional[dict]) -> List[dict]:
