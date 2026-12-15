@@ -1,10 +1,7 @@
 name: KenPom Daily Ingest
 
 on:
-  schedule:
-    # 6:15 AM ET = 11:15 UTC (EST) / 10:15 UTC (EDT).
-    # Running at 11:15 UTC covers both time periods safely.
-    - cron: '15 11 * * *'
+  # Daily KenPom ingest runs from the local Mac residential IP (GitHub-hosted IPs hit Cloudflare 403).
   workflow_dispatch:
 
 concurrency:
