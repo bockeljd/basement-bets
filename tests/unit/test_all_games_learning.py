@@ -337,3 +337,32 @@ def test_adaptive_hasla_scaling_and_model_guards(monkeypatch):
     assert _dtp_should_skip_parlay_leg(
         {"rec": {}, "context": {"torvik_spread_home": None, "kenpom_spread_home": None}}
     ) is True
+
+
+def test_build_model_confidence_params_guards_small_samples(tmp_path, monkeypatch):
+    import json
+    from scripts import build_model_confidence_params_ncaam as conf_script
+
+    out_file = tmp_path / "model_confidence_params_ncaam.json"
+    baseline = {
+        "sport": "ncaam",
+        "days": 365,
+        "n_spread": 865,
+        "n_total": 589,
+        "tau_spread": 2.4497549555583755,
+        "tau_total": 2.8748195757464288,
+    }
+    out_file.write_text(json.dumps(baseline), encoding="utf-8")
+
+    # Case A: 54 spread / 44 total fails default min_obs=150 -> existing artifact preserved
+    monkeypatch.setattr(
+        conf_script,
+        "_fetch_tau_errors",
+        lambda _days: ([1.0, -1.0] * 27, [1.5, -1.5] * 22),
+    )
+    conf_script.main(days=365, out_path=str(out_file))
+    assert json.loads(out_file.read_text(encoding="utf-8")) == baseline
+
+    # Case B: Even with --min-obs 20, small candidate (54 < 250) must not overwrite existing n_spread=865
+    conf_script.main(days=365, out_path=str(out_file), min_obs=20)
+    assert json.loads(out_file.read_text(encoding="utf-8")) == baseline
