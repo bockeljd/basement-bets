@@ -1116,6 +1116,32 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 event['home_team'],
                 event['away_team'],
             )
+
+        # Strict D1-vs-D1 verification: abort if either team cannot be matched in Torvik
+        # and KenPom cannot independently verify the matchup as D1-vs-D1.
+        _tv_missing_team = (
+            isinstance(torvik_team_stats, dict)
+            and (
+                ("home" in torvik_team_stats and not torvik_team_stats.get("home"))
+                or ("away" in torvik_team_stats and not torvik_team_stats.get("away"))
+            )
+        )
+        _kp_verified_d1 = bool(
+            isinstance(kenpom_adj, dict)
+            and (
+                kenpom_adj.get("fair_margin") is not None
+                or kenpom_adj.get("spread_adj") is not None
+            )
+        )
+        if _tv_missing_team and not _kp_verified_d1:
+            return {
+                "headline": "Non-D1 / Unrated Matchup",
+                "recommendation": "Pass",
+                "rationale": ["One or both teams could not be verified in D1 rating feeds (Torvik/KenPom)."],
+                "is_actionable": False,
+                "is_non_d1": True,
+            }
+
         haslametrics_view = None
         if getattr(self, 'haslametrics_client', None) is not None:
             try:
@@ -1353,6 +1379,18 @@ class NCAAMMarketFirstModelV2(BaseModel):
             if os.getenv('NCAAM_W_BASE') is None:
                 w_base = min(w_base + w_kp_target, 0.45)
 
+        # Apply adaptive Haslametrics weight & conviction scaling when Haslametrics lags peers
+        hasla_conviction_eligible = True
+        try:
+            _learned_adj_early = (self._load_adaptive_learning() or {}).get("learned_adjustments") or {}
+            hasla_weight_scale = max(0.0, min(1.0, float(_learned_adj_early.get("hasla_weight_scale", 1.0))))
+            hasla_conviction_eligible = bool(_learned_adj_early.get("hasla_conviction_eligible", True))
+        except Exception:
+            hasla_weight_scale = 1.0
+            hasla_conviction_eligible = True
+        if kp_available and hasla_available and w_hasla_override is None and hasla_weight_scale < 1.0:
+            w_hasla = round(w_hasla * hasla_weight_scale, 4)
+
         # Early-season single-source outlier clamp (Nov/Dec):
         # When all 3 independent rating feeds are available, clamp any single feed's spread diff
         # to within +/-3.5 pts of the other two feeds' average so one noisy early-season rating
@@ -1375,7 +1413,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             spread_sig_diffs.append(diff_torvik)
         if kp_available and abs(diff_kenpom) >= 1.0:
             spread_sig_diffs.append(diff_kenpom)
-        if hasla_available and abs(diff_hasla) >= 1.0:
+        if hasla_available and (hasla_conviction_eligible or not kp_available) and abs(diff_hasla) >= 1.0:
             spread_sig_diffs.append(diff_hasla)
 
         agree_count = 0
@@ -1585,7 +1623,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             tot_sig_diffs.append(diff_tv_tot)
         if kp_available and mu_kenpom_total is not None and abs(diff_kp_tot) >= 1.5:
             tot_sig_diffs.append(diff_kp_tot)
-        if hasla_available and mu_hasla_total is not None and abs(diff_hs_tot) >= 1.5:
+        if hasla_available and (hasla_conviction_eligible or not kp_available) and mu_hasla_total is not None and abs(diff_hs_tot) >= 1.5:
             tot_sig_diffs.append(diff_hs_tot)
 
         agree_count_total = 0
@@ -1653,10 +1691,22 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 if council_adjustment_total != 0.0:
                     print(f"[MODEL] Council total adj {council_adjustment_total:+.2f} computed but GATED (Phase 1 mode).")
 
-            # Apply learned empirical scoring-environment bias from settled TOTAL predictions
+            # Apply learned empirical scoring-environment bias from settled TOTAL predictions.
+            # Guard positive upward bias: require >= 200 completed games and do not push totals higher
+            # if realized TOTAL:over performance is losing money (ROI < -0.05 over >= 10 bets).
             try:
-                learned_tot_bias = float(((self._load_adaptive_learning() or {}).get("learned_adjustments") or {}).get("total_bias_pts") or 0.0)
-                if learned_tot_bias != 0.0:
+                _adaptive_tot = self._load_adaptive_learning() or {}
+                _learned_adj_tot = _adaptive_tot.get("learned_adjustments") or {}
+                _by_ms_tot = _adaptive_tot.get("by_market_side") or {}
+                learned_tot_bias = float(_learned_adj_tot.get("total_bias_pts") or 0.0)
+                learned_tot_n = int(_learned_adj_tot.get("total_bias_sample") or 0)
+                _over_stats = _by_ms_tot.get("TOTAL:over") or {}
+                _over_n = int(_over_stats.get("n") or 0)
+                _over_roi = float(_over_stats.get("roi_per_unit") or 0.0)
+                if learned_tot_bias > 0.0:
+                    if learned_tot_n >= 200 and not (_over_n >= 10 and _over_roi < -0.05):
+                        mu_total_final += 0.5 * learned_tot_bias
+                elif learned_tot_bias < 0.0:
                     mu_total_final += 0.5 * learned_tot_bias
             except Exception:
                 pass
@@ -1754,16 +1804,17 @@ class NCAAMMarketFirstModelV2(BaseModel):
         if mean_tot_gap >= 6.0:
             sigma_total *= (1.0 + min(0.18, (mean_tot_gap - 6.0) * 0.035))
 
-        # Apply bounded full-slate learned sigma calibration (from all completed daily_top_picks)
+        # Apply one-sided protective learned sigma calibration (widens sigma up to 1.12x when games
+        # run noisy, never shrinks sigma below 1.0x into overconfident small-sample EV).
         applied_sp_sig_scale = 1.0
         try:
             learned_adj = (self._load_adaptive_learning() or {}).get("learned_adjustments") or {}
             sp_sig_scale = float(learned_adj.get("spread_sigma_scale") or 1.0)
             tot_sig_scale = float(learned_adj.get("total_sigma_scale") or 1.0)
-            if 0.88 <= sp_sig_scale <= 1.12 and sp_sig_scale != 1.0:
+            if 1.0 < sp_sig_scale <= 1.12:
                 sigma_spread *= sp_sig_scale
                 applied_sp_sig_scale = sp_sig_scale
-            if 0.88 <= tot_sig_scale <= 1.12 and tot_sig_scale != 1.0:
+            if 1.0 < tot_sig_scale <= 1.12:
                 sigma_total *= tot_sig_scale
         except Exception:
             pass

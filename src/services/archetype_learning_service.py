@@ -329,6 +329,32 @@ def fit_all_games_learning(slate_rows: Optional[List[Dict[str, Any]]]) -> Dict[s
             entry["ats_win_rate"] = round(w / float(w + l), 4) if (w + l) > 0 else None
         feed_accuracy[fname] = entry
 
+    # Adaptive Haslametrics weight & conviction scaling based on live feed accuracy.
+    # Automatically recovers back to 1.0 / True once Haslametrics ATS% and MAE rebound.
+    hasla_weight_scale = 1.0
+    hasla_conviction_eligible = True
+    h_acc = feed_accuracy.get("haslametrics") or {}
+    h_n = int(h_acc.get("ats_wins") or 0) + int(h_acc.get("ats_losses") or 0)
+    h_ats = h_acc.get("ats_win_rate")
+    h_mae = h_acc.get("mae")
+    peer_maes = [
+        float(feed_accuracy[k]["mae"])
+        for k in ("kenpom", "torvik")
+        if k in feed_accuracy and feed_accuracy[k].get("mae") is not None
+    ]
+    peer_mae = (sum(peer_maes) / len(peer_maes)) if peer_maes else None
+    if h_n >= 40:
+        if (h_ats is not None and float(h_ats) < 0.44) or (
+            h_mae is not None and peer_mae is not None and (float(h_mae) - peer_mae) >= 1.0
+        ):
+            hasla_weight_scale = 0.25
+            hasla_conviction_eligible = False
+        elif (h_ats is not None and float(h_ats) < 0.48) or (
+            h_mae is not None and peer_mae is not None and (float(h_mae) - peer_mae) >= 0.60
+        ):
+            hasla_weight_scale = 0.55
+            hasla_conviction_eligible = True
+
     def _fmt_wl(pair: List[int]) -> Dict[str, Any]:
         w, l = pair
         return {
@@ -353,6 +379,8 @@ def fit_all_games_learning(slate_rows: Optional[List[Dict[str, Any]]]) -> Dict[s
             "total_sigma_scale": total_sigma_scale,
         },
         "feed_accuracy": feed_accuracy,
+        "hasla_weight_scale": hasla_weight_scale,
+        "hasla_conviction_eligible": hasla_conviction_eligible,
         "spread_buckets": {k: _fmt_wl(v) for k, v in spread_buckets.items()},
         "totals_direction": {k: _fmt_wl(v) for k, v in totals_dir.items()},
     }
@@ -540,6 +568,8 @@ def fit_adaptive_learning_from_rows(
             "total_bias_source": total_bias_source,
             "spread_sigma_scale": float(sig_cal.get("spread_sigma_scale") or 1.0),
             "total_sigma_scale": float(sig_cal.get("total_sigma_scale") or 1.0),
+            "hasla_weight_scale": float(all_games_summary.get("hasla_weight_scale", 1.0)),
+            "hasla_conviction_eligible": bool(all_games_summary.get("hasla_conviction_eligible", True)),
             "spread_bucket_ev_bump": spread_bucket_ev_bump,
             "market_side_ev_bump": market_side_ev_bump,
             "spread_role_ev_bump": spread_role_ev_bump,

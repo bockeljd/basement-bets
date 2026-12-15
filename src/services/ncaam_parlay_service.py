@@ -323,8 +323,31 @@ def _dtp_leg_conviction(dtp_entry: Optional[Dict[str, Any]], market_type: str = 
     return None
 
 
+def _dtp_is_non_d1(dtp_entry: Optional[Dict[str, Any]]) -> bool:
+    """Return True when daily_top_picks indicates a non-D1 or unrated matchup."""
+    if not isinstance(dtp_entry, dict):
+        return False
+    rec_obj = dtp_entry.get("rec")
+    ctx_obj = dtp_entry.get("context")
+    if isinstance(rec_obj, dict) and bool(rec_obj.get("is_non_d1")):
+        return True
+    if isinstance(ctx_obj, dict):
+        if bool(ctx_obj.get("is_non_d1")):
+            return True
+        if ("torvik_spread_home" in ctx_obj and "kenpom_spread_home" in ctx_obj) and (
+            ctx_obj.get("torvik_spread_home") is None
+            and ctx_obj.get("kenpom_spread_home") is None
+        ):
+            return True
+    return False
+
+
 def _dtp_should_skip_parlay_leg(dtp_entry: Optional[Dict[str, Any]]) -> bool:
-    return _dtp_has_contra_risk(dtp_entry) or _dtp_has_zero_conviction(dtp_entry)
+    return (
+        _dtp_has_contra_risk(dtp_entry)
+        or _dtp_has_zero_conviction(dtp_entry)
+        or _dtp_is_non_d1(dtp_entry)
+    )
 
 
 def _attach_leg_timing(leg: dict, dtp_entry: Optional[Dict[str, Any]], ref_now: datetime) -> None:
@@ -1564,6 +1587,8 @@ def compute_ncaam_parlays_today(
                         pass
 
                 def _leg_lock_eligible(leg: dict) -> bool:
+                    if _dtp_is_non_d1(dtp_by_eid.get(str(leg.get("event_id") or ""))):
+                        return False
                     if (
                         not str(leg.get("model_version") or "").strip()
                         or not leg.get("quote_at")

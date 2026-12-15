@@ -140,3 +140,200 @@ def test_model_sign_fix_et_date_and_calendar_rest(monkeypatch):
     res = model.analyze("evt_sign_fix", event_context=ev, market_snapshot={"spread_home": -4.0, "total": 146.0}, relax_gates=True, persist=False)
     # Market is -4.0 and all feeds match -4.0, so home penalty pushes mu_spread_final > -4.0 (less favored)
     assert res["debug"]["mu_spread_final"] > -2.5
+
+
+def test_adaptive_hasla_scaling_and_model_guards(monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock
+    from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+    from src.services.archetype_learning_service import (
+        fit_adaptive_learning_from_rows,
+        fit_all_games_learning,
+    )
+    from src.services.ncaam_parlay_service import _dtp_should_skip_parlay_leg
+
+    # 1. fit_all_games_learning downweights Haslametrics (0.25x, ineligible for conviction)
+    # when Haslametrics lags peers (>= 40 games and < 44% ATS), and recovers when healthy.
+    lag_rows = []
+    healthy_rows = []
+    for i in range(45):
+        sign = 1.0 if i % 2 == 0 else -1.0
+        mkt_sp = -4.0
+        away_score = 70.0
+        home_score = away_score + 4.0 + (sign * 8.0)
+        lag_rows.append(
+            {
+                "event_id": f"lag:{i}",
+                "home_score": home_score,
+                "away_score": away_score,
+                "context_json": {
+                    "current_spread_home": mkt_sp,
+                    "fair_spread_home": mkt_sp - (1.0 * sign),
+                    "kenpom_spread_home": mkt_sp - (2.0 * sign),
+                    "torvik_spread_home": mkt_sp - (1.5 * sign),
+                    "hasla_spread_home": mkt_sp + (3.0 * sign),
+                    "current_total": 145.0,
+                    "fair_total": 145.0,
+                    "sigma_spread": 10.5,
+                    "sigma_total": 13.0,
+                },
+            }
+        )
+        healthy_rows.append(
+            {
+                "event_id": f"ok:{i}",
+                "home_score": home_score,
+                "away_score": away_score,
+                "context_json": {
+                    "current_spread_home": mkt_sp,
+                    "fair_spread_home": mkt_sp - (1.0 * sign),
+                    "kenpom_spread_home": mkt_sp - (1.5 * sign),
+                    "torvik_spread_home": mkt_sp - (1.5 * sign),
+                    "hasla_spread_home": mkt_sp - (1.8 * sign),
+                    "current_total": 145.0,
+                    "fair_total": 145.0,
+                    "sigma_spread": 10.5,
+                    "sigma_total": 13.0,
+                },
+            }
+        )
+
+    lag_summary = fit_all_games_learning(lag_rows)
+    assert lag_summary["hasla_weight_scale"] == pytest.approx(0.25)
+    assert lag_summary["hasla_conviction_eligible"] is False
+    lag_payload = fit_adaptive_learning_from_rows([], baseline_bins={}, all_games_rows=lag_rows)
+    assert lag_payload["learned_adjustments"]["hasla_weight_scale"] == pytest.approx(0.25)
+    assert lag_payload["learned_adjustments"]["hasla_conviction_eligible"] is False
+
+    healthy_summary = fit_all_games_learning(healthy_rows)
+    assert healthy_summary["hasla_weight_scale"] == pytest.approx(1.0)
+    assert healthy_summary["hasla_conviction_eligible"] is True
+
+    # 2. Model v2 guards:
+    # - Never shrinks sigma when spread_sigma_scale/total_sigma_scale < 1.0, DOES widen when > 1.0
+    # - Blocks positive total_bias_pts on small sample or negative TOTAL:over ROI
+    # - Downweights Haslametrics and removes it from conviction count when ineligible
+    # - Rejects non-D1 unrated opponents
+    def _build_mocked_model():
+        m = NCAAMMarketFirstModelV2()
+        m.torvik_service = MagicMock()
+        m.torvik_service.get_projection.return_value = {
+            "margin": 4.0,
+            "official_margin": 4.0,
+            "total": 145.0,
+            "lean": "Home",
+        }
+        m.torvik_service.get_matchup_team_stats.return_value = {
+            "game_tempo": 68.0,
+            "home": {"luck": 0.0, "continuity": 0.75, "record": "8-3"},
+            "away": {"luck": 0.0, "continuity": 0.75, "record": "7-4"},
+        }
+        m.kenpom_client = MagicMock()
+        m.kenpom_client.calculate_kenpom_adjustment.return_value = {
+            "spread_adj": 4.0,
+            "fair_margin": 4.0,
+            "fair_total": 145.0,
+            "total_adj": 0.0,
+            "summary": "KP",
+        }
+        m.kenpom_client.get_team_player_agg.return_value = None
+        m.kenpom_client.get_team_rating.return_value = None
+        m.kenpom_client.get_home_court.return_value = None
+        m.kenpom_client.get_player_stats_for_team.return_value = []
+        m.haslametrics_client = MagicMock()
+        m.haslametrics_client.calculate_projection.return_value = {
+            "available": True,
+            "margin": 8.0,  # -8.0 vs -4.0 market (-4.0 diff)
+            "total": 150.0,  # +5.0 vs 145.0 market
+        }
+        m.geo_service = MagicMock()
+        m.geo_service.get_altitude_adjustment.return_value = 0.0
+        m.geo_service.calculate_distance.return_value = 100.0
+        m.injury_service = MagicMock()
+        m.injury_service.get_matchup_injuries.return_value = {"has_injuries": False, "injuries": []}
+        m.news_service = MagicMock()
+        m.news_service.fetch_game_context.return_value = {}
+        m.news_service.summarize_impact.return_value = ""
+        monkeypatch.setattr(m, "_get_council_verdict", lambda eid: None)
+        monkeypatch.setattr(m, "_apply_referee_signal", lambda eid, tot, avg_ftr=None: tot)
+        monkeypatch.setattr(m, "_load_winprob_calibration", lambda: {"points": []})
+        monkeypatch.setattr(m, "_calculate_shooting_regression", lambda t, as_of_date=None: 0.0)
+        monkeypatch.setattr(m, "_calculate_situational_spots", lambda t, ev: 0.0)
+        monkeypatch.setattr(m, "_calculate_fatigue_penalty", lambda t, eid, gd: 0.0)
+        return m
+
+    ev = {
+        "id": "evt_guards",
+        "home_team": "Home",
+        "away_team": "Away",
+        "start_time": datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc),
+    }
+    snap = {"spread_home": -4.0, "total": 145.0}
+
+    m_base = _build_mocked_model()
+    monkeypatch.setattr(m_base, "_load_adaptive_learning", lambda: {})
+    res_base = m_base.analyze("evt_guards", event_context=ev, market_snapshot=snap, relax_gates=True, persist=False)
+
+    m_shrink_blocked = _build_mocked_model()
+    monkeypatch.setattr(
+        m_shrink_blocked,
+        "_load_adaptive_learning",
+        lambda: {
+            "learned_adjustments": {
+                "spread_sigma_scale": 0.90,
+                "total_sigma_scale": 0.90,
+                "total_bias_pts": 1.6,
+                "total_bias_sample": 120,  # < 200 -> positive bias blocked
+                "hasla_weight_scale": 0.25,
+                "hasla_conviction_eligible": False,
+            },
+            "by_market_side": {
+                "TOTAL:over": {"n": 16, "roi_per_unit": -0.35},
+            },
+        },
+    )
+    res_guarded = m_shrink_blocked.analyze(
+        "evt_guards", event_context=ev, market_snapshot=snap, relax_gates=True, persist=False
+    )
+
+    assert res_guarded["context"]["sigma_spread"] == pytest.approx(res_base["context"]["sigma_spread"], abs=0.05)
+    assert res_guarded["context"]["sigma_total"] == pytest.approx(res_base["context"]["sigma_total"], abs=0.05)
+    # Positive total bias should NOT push total upward when sample < 200 or TOTAL:over ROI < -0.05
+    assert res_guarded["context"]["fair_total"] <= res_base["context"]["fair_total"]
+    # Haslametrics at 0.25x pulls mu_spread_final less than 1.0x
+    assert abs(res_guarded["debug"]["mu_spread_final"] - (-4.0)) < abs(res_base["debug"]["mu_spread_final"] - (-4.0))
+    # Only Haslametrics differed on this slate -> conviction stays 0 when ineligible
+    assert res_guarded["context"]["conviction_sources"] == 0
+    assert res_guarded["context"]["conviction_sources_total"] == 0
+
+    m_widen = _build_mocked_model()
+    monkeypatch.setattr(
+        m_widen,
+        "_load_adaptive_learning",
+        lambda: {
+            "learned_adjustments": {
+                "spread_sigma_scale": 1.08,
+                "total_sigma_scale": 1.08,
+                "total_bias_pts": 1.6,
+                "total_bias_sample": 250,
+            },
+            "by_market_side": {"TOTAL:over": {"n": 30, "roi_per_unit": 0.04}},
+        },
+    )
+    res_widen = m_widen.analyze("evt_guards", event_context=ev, market_snapshot=snap, relax_gates=True, persist=False)
+    assert res_widen["context"]["sigma_spread"] > res_base["context"]["sigma_spread"] + 0.5
+    assert res_widen["context"]["sigma_total"] > res_base["context"]["sigma_total"] + 0.5
+    assert res_widen["context"]["fair_total"] > res_base["context"]["fair_total"] + 0.5
+
+    # Non-D1 verification check in model + parlay leg filter
+    m_non_d1 = _build_mocked_model()
+    m_non_d1.torvik_service.get_matchup_team_stats.return_value = {"home": {"adj_off": 110.0}, "away": None}
+    m_non_d1.kenpom_client.calculate_kenpom_adjustment.return_value = None
+    res_non_d1 = m_non_d1.analyze("evt_nond1", event_context=ev, market_snapshot=snap, relax_gates=True, persist=False)
+    assert res_non_d1["is_actionable"] is False
+    assert res_non_d1.get("is_non_d1") is True
+
+    assert _dtp_should_skip_parlay_leg({"rec": {"is_non_d1": True}, "context": {}}) is True
+    assert _dtp_should_skip_parlay_leg(
+        {"rec": {}, "context": {"torvik_spread_home": None, "kenpom_spread_home": None}}
+    ) is True
