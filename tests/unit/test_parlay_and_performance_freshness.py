@@ -1444,6 +1444,17 @@ def test_compute_ncaam_parlays_today_locks_disjoint_ml2_and_value2_only(monkeypa
     monkeypatch.setattr(db, "get_admin_db_connection", lambda: _CommitFakeConn())
     monkeypatch.setattr(db, "_exec", fake_exec)
 
+    # By default VALUE2 is paused: only ML2 locks.
+    res_default = compute_ncaam_parlays_today(date=today_et, persist=True)
+    assert inserted_kinds == ["ML2"]
+    assert res_default["official_daily_parlay"]["kind"] == "ML2"
+    assert res_default["official_value_parlay"] is None
+    assert res_default["official_three_leg_parlay"] is None
+    assert len(res_default["locked_daily_parlays"]) == 1
+
+    # With NCAAM_ENABLE_VALUE2_LOCKS=1, both ML2 and disjoint VALUE2 lock.
+    inserted_kinds.clear()
+    monkeypatch.setenv("NCAAM_ENABLE_VALUE2_LOCKS", "1")
     res = compute_ncaam_parlays_today(date=today_et, persist=True)
     assert set(inserted_kinds) == {"ML2", "VALUE2"}
     assert res["official_daily_parlay"]["kind"] == "ML2"
@@ -1841,8 +1852,8 @@ def test_stricter_parlay_leg_and_ml2_gates(monkeypatch):
     today_et = now.astimezone(ZoneInfo("America/New_York")).date().isoformat()
     tip_5h = (now + timedelta(minutes=300)).isoformat()
 
-    # Subcase A: Two -110 spread legs (+264, p_win=0.3136, conv=3) fail ML2 (+264 > +240 / p_win < 0.33)
-    # and route exclusively to VALUE2 (+100..+320, p_win >= 0.28, ev >= 0.08).
+    # Subcase A: Two -110 spread legs (+264, p_win=0.3136, conv=3) fail ML2 (requires ML anchor, <=+235, >=36%),
+    # and VALUE2 is paused by default unless NCAAM_ENABLE_VALUE2_LOCKS=1.
     dtp_spread_pair = [
         {
             "event_id": "evt_sp1",
@@ -1868,8 +1879,13 @@ def test_stricter_parlay_leg_and_ml2_gates(monkeypatch):
     _mock_parlay_db(monkeypatch, today_et=today_et, ml_rows=[], dtp_rows=dtp_spread_pair, inserts_out=[])
     res_a = compute_ncaam_parlays_today(date=today_et, persist=False)
     assert res_a["official_daily_parlay"] is None
-    assert res_a["official_value_parlay"] is not None
-    assert res_a["official_value_parlay"]["kind"] == "VALUE2"
+    assert res_a["official_value_parlay"] is None
+
+    monkeypatch.setenv("NCAAM_ENABLE_VALUE2_LOCKS", "1")
+    res_a_val = compute_ncaam_parlays_today(date=today_et, persist=False)
+    assert res_a_val["official_daily_parlay"] is None
+    assert res_a_val["official_value_parlay"] is not None
+    assert res_a_val["official_value_parlay"]["kind"] == "VALUE2"
 
     # Subcase B: Spread legs with conviction_sources=1, is_smart_risk=True, or ev=0.04 (< 0.05)
     # are all rejected from locked daily parlays even with a strong ML anchor leg.
@@ -2006,6 +2022,63 @@ def test_parlay_blocks_extreme_blowout_spread_and_gates_early_rating_lock(monkey
     assert odp_sharp["is_locked"] is True
     assert odp_sharp["lock_reason"] == "bet_now"
     assert len(inserts_sharp) == 1
+
+
+def test_historical_locked_value2_hydrates_and_ml2_rejects_sub36_winprob(monkeypatch):
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
+    import src.database as db
+
+    past_day = "2026-12-12"
+    locked_at = datetime(2026, 12, 12, 16, 0, tzinfo=timezone.utc)
+    tip = datetime(2026, 12, 12, 21, 0, tzinfo=timezone.utc)
+
+    val2_row = {
+        "id": "hist_val2",
+        "kind": "VALUE2",
+        "american_odds": 262,
+        "p_win": 0.31,
+        "ev": 0.12,
+        "bucket": "payout_band",
+        "locked_at": locked_at,
+        "parlay_json": json.dumps({
+            "kind": "VALUE2",
+            "american_odds": 262,
+            "p_win": 0.31,
+            "ev": 0.12,
+            "lock_reason": "bet_now",
+            "legs": [
+                {"event_id": "e1", "team_pick": "UNC +1.5", "market_type": "SPREAD", "side": "AWAY", "market_line": 1.5, "price": -110, "start_time": tip.isoformat(), "outcome": "WON"},
+                {"event_id": "e2", "team_pick": "SMC +5.5", "market_type": "SPREAD", "side": "AWAY", "market_line": 5.5, "price": -110, "start_time": tip.isoformat(), "outcome": "WON"},
+            ],
+        }),
+    }
+
+    def fake_exec(_conn, sql, params=None):
+        s = " ".join(sql.split()).lower()
+        if "from recommended_parlays" in s and "locked_at is not null" in s:
+            return _FakeCursor([val2_row])
+        return _FakeCursor([])
+
+    monkeypatch.setattr(db, "get_db_connection", lambda: _FakeConn())
+    monkeypatch.setattr(db, "_exec", fake_exec)
+
+    res_hist = compute_ncaam_parlays_today(date=past_day, persist=False)
+    ov = res_hist["official_value_parlay"]
+    assert ov is not None
+    assert ov["kind"] == "VALUE2"
+    assert ov["is_locked"] is True
+
+    # ML2 rejects ML-anchored combo with p_win = 0.62 * 0.56 = 0.3472 < 0.36
+    now = datetime.now(timezone.utc)
+    today_et = now.astimezone(ZoneInfo("America/New_York")).date().isoformat()
+    tip_2h = (now + timedelta(minutes=120)).isoformat()
+    sub36_ml = [
+        {"event_id": "evt_sub1", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "FavA", "selection": "FavA ML", "outcome": "PENDING", "bet_line": None, "price": -135, "win_prob": 0.62, "ev_per_unit": 0.079, "away_team": "Opp1", "home_team": "FavA", "start_time": tip_2h},
+        {"event_id": "evt_sub2", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "FavB", "selection": "FavB ML", "outcome": "PENDING", "bet_line": None, "price": -110, "win_prob": 0.56, "ev_per_unit": 0.069, "away_team": "Opp2", "home_team": "FavB", "start_time": tip_2h},
+    ]
+    _mock_parlay_db(monkeypatch, today_et=today_et, ml_rows=sub36_ml, dtp_rows=[], inserts_out=[])
+    res_sub = compute_ncaam_parlays_today(date=today_et, persist=False)
+    assert res_sub["official_daily_parlay"] is None
 
 
 

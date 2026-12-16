@@ -1745,3 +1745,32 @@ def test_sp1h_uses_binary_calibration_sanity_guard_and_ml_requires_conviction(mo
     _build_ml_model(kp_margin=7.5).analyze("evt_ml_conv", event_context=ev_ml, market_snapshot=dict(snap_ml), relax_gates=False, persist=True)
     assert [d for d in persisted_ok if d.get("market_type") == "MONEYLINE"]
 
+
+def test_spread_publish_gate_requires_sharp_non_opposition_and_confirmation():
+    m = NCAAMMarketFirstModelV2()
+    m._archetype_stats = {}
+    m._get_archetype_stats = lambda key: {"n": 80, "mean": 0.04, "sd": 0.10}
+    m._load_adaptive_learning = lambda: {}
+
+    base = {
+        "market": "SPREAD",
+        "side": "AWAY",
+        "line": 4.5,
+        "price": -110,
+        "ev": 0.055,
+        "edge_points": 1.8,
+        "movement_tags": [],
+        "_is_early_season": False,
+        "_min_rec_games": 12,
+        "_agree_count": 2,
+        "_agree_count_total": 2,
+    }
+    # 1. Trailing sharp book by -0.25 pts is rejected when sharp benchmark exists
+    assert m._passes_publish_gates({**base, "sharp_edge_pts": -0.25}, market_line_home=-4.5, torvik_ok=True) is False
+    # 2. Matching sharp (0.0) with only 2-model agreement and no sharp edge is rejected
+    assert m._passes_publish_gates({**base, "sharp_edge_pts": 0.0}, market_line_home=-4.5, torvik_ok=True) is False
+    # 3. Matching sharp (0.0) with 3-model agreement + strong EV (>= ~5.8%) passes
+    assert m._passes_publish_gates({**base, "sharp_edge_pts": 0.0, "_agree_count": 3, "ev": 0.060}, market_line_home=-4.5, torvik_ok=True) is True
+    # 4. Beating sharp (+0.5) with 2-model agreement passes
+    assert m._passes_publish_gates({**base, "sharp_edge_pts": 0.5, "movement_tags": ["sharp_price_edge"], "ev": 0.045}, market_line_home=-4.5, torvik_ok=True) is True
+

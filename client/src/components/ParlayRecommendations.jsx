@@ -591,7 +591,7 @@ export default function ParlayRecommendations({
       subtitle: 'Highest EV Plus-Money',
       color: 'purple',
       icon: Target,
-      combo: officialValue,
+      combo: officialValue?.is_locked ? officialValue : null,
     },
     {
       key: 'ML3',
@@ -772,7 +772,7 @@ export default function ParlayRecommendations({
               <p className="text-xs text-slate-400 leading-relaxed">
                 {isPastDate
                   ? 'None of the candidate combos on this date met the strict pre-tip lock requirements, matching Model Performance (0 graded parlays).'
-                  : 'Tracked daily 2-leg parlays require distinct high-conviction games (+5% EV spreads/totals or +3% EV moneylines) on DraftKings/FanDuel locking 30m before tip.'}
+                  : 'Tracked daily 2-leg parlays focus on Moneyline-anchored pairs (36%+ win chance, -150 to +235) on DraftKings/FanDuel locking pre-tip; Value 2-Leg spread parlays are paused while spreads build positive CLV.'}
               </p>
             </div>
           )}

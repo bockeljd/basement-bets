@@ -3599,6 +3599,17 @@ class NCAAMMarketFirstModelV2(BaseModel):
             rec["_publish_pass_reason"] = "Line moves against sharp sportsbooks"
             return False
 
+        if market == "SPREAD" and sharp_edge_pts is not None and study_skip != "sharp":
+            try:
+                spread_sharp_min = float(os.getenv("NCAAM_SPREAD_SHARP_MIN_EDGE", "0.0"))
+                if float(sharp_edge_pts) < spread_sharp_min:
+                    rec["_publish_pass_reason"] = (
+                        f"Spread trails sharp benchmark ({float(sharp_edge_pts):+.1f} pts < {spread_sharp_min:+.1f})"
+                    )
+                    return False
+            except Exception:
+                pass
+
         verified_sharp_edge = bool(rec.get("top_down_verified_sharp")) or has_sharp_price
         if market == "SPREAD" and rec.get("line") is not None and study_skip != "sharp":
             try:
@@ -3679,6 +3690,12 @@ class NCAAMMarketFirstModelV2(BaseModel):
             rec["_publish_pass_reason"] = "Needs at least 2 agreeing models or sharp-book support"
             return False
 
+        # When sharp benchmark exists on a spread without a sharp-book edge, demand 3-model agreement.
+        if market == "SPREAD" and sharp_edge_pts is not None and not has_sharp and study_skip != "sharp":
+            if agree_sp is not None and int(agree_sp) < 3:
+                rec["_publish_pass_reason"] = "Spread without sharp edge requires 3-model agreement or +0.5 pt sharp edge"
+                return False
+
         # When zero models agree, block marginal line blips unless backed by RLM/sharp money or strong sharp edge
         has_steam_or_money_sharp = ("sharp_backing" in tags) or ("rlm_confirmed" in tags)
         if (
@@ -3758,9 +3775,13 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 pass
         min_ev += _lookup_adaptive_ev_bump()
 
+        if market == "SPREAD" and sharp_edge_pts is not None and not has_sharp and study_skip != "sharp":
+            min_ev += 0.015
+
         # Prevent early-season + adaptive penalties from stacking above 4.5% on non-blowout consensus spreads
         if (
             market == "SPREAD"
+            and (has_sharp or sharp_edge_pts is None)
             and market_line_home is not None
             and abs(float(market_line_home)) < 14.0
             and not (side_lower == "away" and float(market_line_home) > 0.0)
