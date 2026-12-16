@@ -747,6 +747,22 @@ export default function Picks({ onAddBet }) {
                         : `2-Leg: ${data.twoLeg?.wins ?? 0}–${data.twoLeg?.losses ?? 0}`}
                     </p>
                   )}
+                  {label === 'Parlays' && (data?.legDecided > 0 || data?.settled > 0) && (
+                    <p className="text-[11px] text-slate-400">
+                      {data.legDecided > 0
+                        ? `Legs: ${data.legWins}–${data.legLosses}${data.legPushes > 0 ? `–${data.legPushes}` : ''} (${data.legWinRate.toFixed(0)}% hit)`
+                        : ''}
+                      {data.legDecided > 0 && data.settled > 0 ? ' · ' : ''}
+                      {data.settled > 0 && (
+                        <>
+                          At 0.5u ($5):{' '}
+                          <span className={`font-mono font-semibold ${moneyColor(data.profitUnits)}`}>
+                            {dollars(data.profitUnits * 0.5)}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  )}
                   {data?.pending > 0 && (
                     <p className="text-[11px] text-sky-300">{data.pending} pending</p>
                   )}

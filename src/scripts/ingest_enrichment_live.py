@@ -68,13 +68,23 @@ def main() -> int:
 
     # 3. Rotowire + ESPN injury persistence
     injuries_saved = 0
+    injury_sync_error = False
     try:
         injuries_saved = InjuryService().sync_injuries_for_dates(
             dates_iso=dates_iso,
             extra_espn_injuries=espn_res.get("espn_injuries"),
         )
     except Exception as exc:
+        injury_sync_error = True
         print(f"[enrich] Injuries sync warning: {exc}")
+
+    espn_inj_count = len(espn_res.get("espn_injuries") or [])
+    upsert_health(
+        "injuries",
+        "alert" if injury_sync_error else "ok",
+        row_count=injuries_saved,
+        notes=f"espn={espn_inj_count} persisted={injuries_saved}",
+    )
 
     upsert_health(
         "action_splits",

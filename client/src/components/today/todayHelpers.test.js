@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cacheKey, isCacheFresh, loadCache, saveCache } from '../../utils/httpCache';
 import { buildLiveSweatItems } from './LiveSweatStrip';
+import { summarizeDataHealth } from './TodayDataHealthStrip';
 import { evaluateActualBetLive } from '../../utils/actualBetLiveTracker';
 import {
   buildCachedAnalysisResult,
@@ -1336,5 +1337,32 @@ describe('summarizeParlayLiveStatus', () => {
     );
     expect(parlayBet?.kind).toBe('parlay');
     expect(parlayBet?.isLive).toBe(true);
+  });
+
+  it('summarizes injury feed freshness fallback and missing-odds count in TodayDataHealthStrip', () => {
+    const nowIso = new Date().toISOString();
+    const healthRows = [
+      { source: 'torvik', status: 'ok', last_success_at: nowIso },
+      { source: 'haslametrics', status: 'ok', last_success_at: nowIso },
+      { source: 'ncaa_net', status: 'ok', last_success_at: nowIso },
+      { source: 'kenpom', status: 'ok', last_success_at: nowIso },
+      { source: 'odds', status: 'ok', last_success_at: nowIso },
+      {
+        source: 'action_splits',
+        status: 'ok',
+        last_success_at: nowIso,
+        notes: 'games=20 splits=40 refs=5 injuries=14',
+      },
+    ];
+    const edges = [
+      { id: 'g1', sport: 'NCAAM', home_spread: -3.5, total_line: 144.5, ml_home_odds: null, moneyline_home: null },
+      { id: 'g2', sport: 'NCAAM', home_spread: null, total_line: null, ml_home_odds: null, moneyline_home: null },
+    ];
+    const summary = summarizeDataHealth(healthRows, edges, 'NCAAM');
+    expect(summary.totalFeeds).toBe(7);
+    expect(summary.activeFeedCount).toBe(7);
+    expect(summary.bySource.injuries?.last_row_count).toBe(14);
+    expect(summary.withOdds).toBe(1);
+    expect(summary.missingOddsCount).toBe(1);
   });
 });

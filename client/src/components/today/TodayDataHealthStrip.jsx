@@ -8,6 +8,7 @@ const FEED_DEFS = [
   { key: 'kenpom', label: 'KenPom' },
   { key: 'odds', label: 'Odds' },
   { key: 'action_splits', label: 'Splits' },
+  { key: 'injuries', label: 'Injuries' },
 ];
 
 const MAX_AGE_HOURS_BY_SOURCE = {
@@ -17,6 +18,7 @@ const MAX_AGE_HOURS_BY_SOURCE = {
   ncaa_net: 48,
   odds: 12,
   action_splits: 12,
+  injuries: 18,
 };
 
 const isTimestampStale = (row, feedKey) => {
@@ -35,6 +37,7 @@ const FEED_LABEL_MAP = {
   ncaa_net: 'NCAA NET',
   odds: 'Sportsbook Odds',
   action_splits: 'Public Betting Money',
+  injuries: 'ESPN / Rotowire Injuries',
   results: 'Game Results',
 };
 
@@ -128,6 +131,20 @@ export const summarizeDataHealth = (dataHealth = [], edges = [], leagueFilter = 
     if (item?.source) bySource[item.source] = item;
   });
 
+  if (!bySource.injuries && bySource.action_splits) {
+    const mInj = String(bySource.action_splits.notes || '').match(/injuries=(\d+)/i);
+    if (mInj) {
+      bySource.injuries = {
+        source: 'injuries',
+        status: bySource.action_splits.status,
+        last_success_at: bySource.action_splits.last_success_at,
+        updated_at: bySource.action_splits.updated_at,
+        last_row_count: Number(mInj[1]),
+        notes: 'Synced via ESPN + Rotowire enrichment',
+      };
+    }
+  }
+
   const leagueGames = (edges || []).filter((e) => !leagueFilter || e.sport === leagueFilter);
   const withOdds = leagueGames.filter(
     (e) =>
@@ -136,15 +153,17 @@ export const summarizeDataHealth = (dataHealth = [], edges = [], leagueFilter = 
       e.ml_home_odds !== null ||
       e.moneyline_home !== null
   ).length;
+  const missingOddsCount = Math.max(0, leagueGames.length - withOdds);
 
   const activeFeedCount = FEED_DEFS.filter((f) => getFeedState(bySource[f.key], f.key).ok).length;
-  const feedsHealthy = activeFeedCount >= 4;
+  const feedsHealthy = activeFeedCount >= 5;
   const kenpomOk = getFeedState(bySource.kenpom, 'kenpom').ok;
 
   return {
     bySource,
     leagueGamesCount: leagueGames.length,
     withOdds,
+    missingOddsCount,
     activeFeedCount,
     totalFeeds: FEED_DEFS.length,
     feedsHealthy,
@@ -167,6 +186,7 @@ const TodayDataHealthStrip = ({
     bySource,
     leagueGamesCount,
     withOdds,
+    missingOddsCount,
     activeFeedCount,
     totalFeeds,
     feedsHealthy,
@@ -199,6 +219,12 @@ const TodayDataHealthStrip = ({
           <span className="text-slate-400 text-[11px] px-1">
             Odds loaded on <strong className="font-mono text-slate-200">{withOdds}/{leagueGamesCount}</strong> games
           </span>
+
+          {missingOddsCount > 0 && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] font-semibold">
+              {missingOddsCount} missing odds
+            </span>
+          )}
 
           {leagueFilter === 'NCAAM' && !kenpomOk && (
             <span className="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] font-semibold">
@@ -252,7 +278,7 @@ const TodayDataHealthStrip = ({
 
       {(detailsOpen || embedded) && (
         <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 text-xs space-y-2.5">
-          <div className={`grid grid-cols-1 sm:grid-cols-2 ${embedded ? 'lg:grid-cols-3' : 'lg:grid-cols-5'} gap-2`}>
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${embedded ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-2`}>
             {FEED_DEFS.map((feed) => {
               const row = bySource[feed.key];
               const state = getFeedState(row, feed.key);

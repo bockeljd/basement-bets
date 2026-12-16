@@ -237,6 +237,30 @@ def main():
         splits_notes = str(e)[:180]
     upsert('action_splits', status=splits_status, row_count=splits_n, notes=splits_notes)
 
+    # ESPN / Rotowire injuries health
+    inj_status = 'stale'
+    inj_n = 0
+    inj_notes = 'no injuries sync in last 24h'
+    try:
+        with get_admin_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM action_injuries WHERE reported_at >= NOW() - INTERVAL '24 hours'")
+                inj_n = cur.fetchone()[0]
+                if inj_n and inj_n > 0:
+                    inj_status = 'ok'
+                    inj_notes = 'ESPN/Rotowire injuries updated in last 24h'
+                else:
+                    cur.execute(
+                        "SELECT 1 FROM data_health WHERE source = 'injuries' AND status = 'ok' AND last_success_at >= NOW() - INTERVAL '18 hours' LIMIT 1"
+                    )
+                    if cur.fetchone():
+                        inj_status = 'ok'
+                        inj_notes = 'ESPN/Rotowire injury sync ok (0 active injuries)'
+    except Exception as e:
+        inj_status = 'error'
+        inj_notes = str(e)[:180]
+    upsert('injuries', status=inj_status, row_count=inj_n, notes=inj_notes)
+
     print('[update_data_health] done')
 
 

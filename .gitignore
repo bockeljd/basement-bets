@@ -52,4 +52,7 @@ playwright_profile_fd/
 
 # Local scratch
 memory/
+data/research/
+data/model_params/live_winprob_calibration_ncaam.json
+
 

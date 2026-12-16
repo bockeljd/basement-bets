@@ -675,3 +675,31 @@ def test_torvik_cron_endpoint_updates_data_health_on_empty_and_success(monkeypat
     res_ok = asyncio.run(api_mod.trigger_torvik_ingestion(request=None, authorized=True))
     assert res_ok["status"] == "success"
     assert health_calls[-1][0:3] == ("torvik", "ok", 1)
+
+
+def test_ingest_enrichment_upserts_injuries_health_and_parlay_router_mounted(monkeypatch):
+    import src.api as api_mod
+    import src.scripts.ingest_enrichment_live as iel
+    import src.services.action_enrichment_service as aes
+    import src.services.espn_ncaa_client as espn_mod
+    import src.services.injury_service as inj_mod
+
+    recorded = {}
+    monkeypatch.setattr(iel, "init_enrichment_db", lambda: None)
+    monkeypatch.setattr(iel, "init_events_db", lambda: None)
+    monkeypatch.setattr(iel, "init_team_game_logs_table", lambda: None)
+    monkeypatch.setattr(iel, "upsert_health", lambda src, status, row_count=None, notes=None: recorded.__setitem__(src, (status, row_count, notes)))
+    monkeypatch.setattr(aes.ActionEnrichmentService, "ingest_enrichment_for_league", lambda self, league, date_str=None: {"games_processed": 10, "splits_saved": 20})
+    monkeypatch.setattr(espn_mod.ESPNNCAAClient, "sync_pregame_officials", lambda self, dates_yyyymmdd=None: {"matched_events": 10, "crews_saved": 4, "neutral_synced": 1, "espn_injuries": [{"player": "X"}]})
+    monkeypatch.setattr(espn_mod.ESPNNCAAClient, "sync_completed_game_logs", lambda self, days_back=1: 12)
+    monkeypatch.setattr(inj_mod.InjuryService, "sync_injuries_for_dates", lambda self, dates_iso=None, extra_espn_injuries=None: 7)
+
+    assert iel.main() == 0
+    assert "injuries" in recorded
+    assert recorded["injuries"][0] == "ok"
+    assert recorded["injuries"][1] == 7
+    assert "action_splits" in recorded
+
+    route_paths = {getattr(r, "path", None) for r in api_mod.app.routes}
+    assert "/api/ncaam/parlays/today" in route_paths
+    assert "/api/ncaam/parlays/performance-report" in route_paths
