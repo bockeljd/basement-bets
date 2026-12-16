@@ -1558,7 +1558,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                   className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
                 >
                   {pickViewMode === 'top6'
-                    ? `Show all ${actionablePlays.length} bets`
+                    ? `Show all ${actionablePlays.length} qualified bets`
                     : leagueFilter === 'NCAAM' && top6SlatePlays.length < 6
                       ? 'Show official picks only'
                       : 'Show Top 6 only'}
@@ -1712,6 +1712,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               bankroll={bankroll}
               matchupProfiles={matchupProfiles}
               onAddBet={onAddBet}
+              showRefresh={false}
             />
           </Suspense>
         </section>

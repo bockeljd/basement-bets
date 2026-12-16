@@ -2508,7 +2508,7 @@ export const getBetTimingGuidance = (rec, game = null, context = null, nowMs = D
     );
   }
 
-  // 6. Our-side public steam or high conviction
+  // 6. Our-side public steam anytime, or rating-only conviction/EV inside the pre-tip window (<= 3h)
   const adj = signals.adjustments && typeof signals.adjustments === 'object' ? signals.adjustments : {};
   const rawAgree = betType.includes('TOTAL')
     ? rec.conviction_sources_total ?? adj.conviction_sources_total ?? context?.conviction_sources_total
@@ -2517,8 +2517,9 @@ export const getBetTimingGuidance = (rec, game = null, context = null, nowMs = D
   const evDec = getRecEv(rec);
 
   const hasOurPublic = pickBetPct !== null && pickBetPct >= 65.0;
-  const hasHighConv = agreeCount >= 3;
-  const hasStrongEv = evDec !== null && evDec >= 0.06;
+  const withinRatingWindow = minutesToTip === null || minutesToTip <= 180;
+  const hasHighConv = withinRatingWindow && agreeCount >= 3;
+  const hasStrongEv = withinRatingWindow && evDec !== null && evDec >= 0.06;
   if (hasOurPublic || hasHighConv || hasStrongEv) {
     const drivers = [];
     if (hasOurPublic) drivers.push('our_public_steam');
@@ -2535,7 +2536,7 @@ export const getBetTimingGuidance = (rec, game = null, context = null, nowMs = D
   }
 
   // 7. Default fallback
-  if (minutesToTip !== null && minutesToTip > 240) {
+  if (minutesToTip !== null && minutesToTip > 120) {
     const hrs = Math.max(1, Math.round(minutesToTip / 60));
     return pack(
       'MONITOR',

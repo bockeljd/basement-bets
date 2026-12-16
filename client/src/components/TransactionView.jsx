@@ -78,7 +78,7 @@ export const dedupeFilterOptions = (values, kind = 'generic') => {
 
 // Extracted from App.jsx. Keep behavior identical; dependencies are passed as props when needed.
 
-export default function TransactionView({ bets, setBets, financials, reconciliation, loading, liveGames = [], formatCurrency, formatDateMDY, showOpenBets = true, showFinancials = true }) {
+export default function TransactionView({ bets, setBets, financials, reconciliation, loading, liveGames = [], formatCurrency, formatDateMDY, showOpenBets = true, showFinancials = true, hidePrimaryActions = false }) {
     const [visibleCount, setVisibleCount] = useState(50);
     const [openBets, setOpenBets] = useState([]);
     const [openBetsLoading, setOpenBetsLoading] = useState(false);
@@ -905,21 +905,25 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                     </div>
                     <div className="flex items-center gap-2">
                         <>
-                            <button
-                                type="button"
-                                onClick={() => setShowSyncModal(true)}
-                                className="text-xs text-indigo-300 hover:text-indigo-200 font-semibold px-3 py-1.5 rounded-lg border border-indigo-500/40 bg-indigo-950/30 hover:bg-indigo-900/30 transition"
-                            >
-                                Sync / CSV Import
-                            </button>
+                            {!hidePrimaryActions && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowSyncModal(true)}
+                                        className="text-xs text-indigo-300 hover:text-indigo-200 font-semibold px-3 py-1.5 rounded-lg border border-indigo-500/40 bg-indigo-950/30 hover:bg-indigo-900/30 transition"
+                                    >
+                                        Sync / CSV Import
+                                    </button>
 
-                            <button
-                                type="button"
-                                onClick={() => setShowManualAdd(true)}
-                                className="text-xs text-green-300 hover:text-green-200 font-medium px-3 py-1.5 rounded-lg border border-green-900/40 hover:bg-green-900/20 transition"
-                            >
-                                + Add Bet Slip
-                            </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowManualAdd(true)}
+                                        className="text-xs text-green-300 hover:text-green-200 font-medium px-3 py-1.5 rounded-lg border border-green-900/40 hover:bg-green-900/20 transition"
+                                    >
+                                        + Add Bet Slip
+                                    </button>
+                                </>
+                            )}
 
                             <button
                                 onClick={runAudit}
@@ -1078,7 +1082,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
                                 <th className="px-3 py-3 border-b border-gray-700/50 select-none w-[170px] text-gray-500 font-black uppercase tracking-tighter">Event</th>
                                 <th className="px-3 py-3 border-b border-gray-700/50 cursor-pointer hover:bg-gray-800/50 select-none w-[190px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('selection')}>Selection{getSortIcon('selection')}</th>
                                 <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[136px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('odds')}>Price{getSortIcon('odds')}</th>
-                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[80px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('wager')}>Wager{getSortIcon('wager')}</th>
+                                <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[92px] whitespace-nowrap text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('wager')}>Wager{getSortIcon('wager')}</th>
                                 <th className="px-3 py-3 border-b border-gray-700/50 text-center cursor-pointer hover:bg-gray-800/50 select-none w-[92px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('status')}>Status{getSortIcon('status')}</th>
                                 <th className="px-3 py-3 border-b border-gray-700/50 text-right cursor-pointer hover:bg-gray-800/50 select-none w-[84px] text-gray-500 font-black uppercase tracking-tighter" onClick={() => requestSort('profit')}>P/L{getSortIcon('profit')}</th>
                             </tr>

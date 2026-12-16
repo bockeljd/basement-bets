@@ -131,31 +131,50 @@ def test_rule5_early_1h_and_smart_risk_trigger_monitor():
 
 
 def test_rule6_our_public_conviction_and_strong_ev_trigger_bet_now():
+    # Outside the 3h pre-tip window, rating-only conviction/EV stays MONITOR.
     conv_rec = {"bet_type": "TOTAL", "selection": "UNDER 144.5", "side": "under", "conviction_sources_total": 3, "ev": 0.045}
-    res_conv = compute_bet_timing(conv_rec, start_time=_tip_in(300), now_utc=NOW)
+    early_conv = compute_bet_timing(conv_rec, start_time=_tip_in(300), now_utc=NOW)
+    assert early_conv["action"] == "MONITOR"
+    assert "early_no_rush" in early_conv["drivers"]
+
+    # Within 3h of tip, 3-model conviction or strong EV triggers BET_NOW.
+    res_conv = compute_bet_timing(conv_rec, start_time=_tip_in(150), now_utc=NOW)
     assert res_conv["action"] == "BET_NOW"
     assert "high_conviction" in res_conv["drivers"]
 
     ev_rec = {"bet_type": "SPREAD", "selection": "Temple +3.5", "side": "away", "ev": 0.068}
-    res_ev = compute_bet_timing(ev_rec, start_time=_tip_in(300), now_utc=NOW)
+    early_ev = compute_bet_timing(ev_rec, start_time=_tip_in(300), now_utc=NOW)
+    assert early_ev["action"] == "MONITOR"
+    res_ev = compute_bet_timing(ev_rec, start_time=_tip_in(150), now_utc=NOW)
     assert res_ev["action"] == "BET_NOW"
     assert "strong_ev" in res_ev["drivers"]
+
+    # Heavy our-side public steam (>65%) triggers BET_NOW even >3h before tip.
+    pub_rec = {
+        "bet_type": "SPREAD",
+        "selection": "Duke -4.5",
+        "side": "home",
+        "signals": {"public_splits": {"SPREAD": {"HOME": {"bet_pct": 68}, "AWAY": {"bet_pct": 32}}}},
+    }
+    res_pub = compute_bet_timing(pub_rec, start_time=_tip_in(300), now_utc=NOW)
+    assert res_pub["action"] == "BET_NOW"
+    assert "our_public_steam" in res_pub["drivers"]
 
 
 def test_rule7_default_early_vs_midday_and_calibration_file(tmp_path):
     plain_rec = {"bet_type": "SPREAD", "selection": "Yale -2.5", "side": "home", "ev": 0.042}
-    early = compute_bet_timing(plain_rec, start_time=_tip_in(300), now_utc=NOW)
-    mid = compute_bet_timing(plain_rec, start_time=_tip_in(150), now_utc=NOW)
+    early = compute_bet_timing(plain_rec, start_time=_tip_in(180), now_utc=NOW)
+    mid = compute_bet_timing(plain_rec, start_time=_tip_in(100), now_utc=NOW)
     assert early["action"] == "MONITOR"
     assert "early_no_rush" in early["drivers"]
     assert mid["action"] == "BET_NOW"
     assert "clean_number" in mid["drivers"]
 
     cal_file = tmp_path / "bet_timing_calibration.json"
-    cal_file.write_text(json.dumps({"thresholds": {"early_default_mins_to_tip": 120}}), encoding="utf-8")
+    cal_file.write_text(json.dumps({"thresholds": {"early_default_mins_to_tip": 90}}), encoding="utf-8")
     loaded = load_timing_thresholds(str(cal_file))
-    assert loaded["early_default_mins_to_tip"] == 120.0
-    tuned = compute_bet_timing(plain_rec, start_time=_tip_in(150), now_utc=NOW, thresholds=loaded)
+    assert loaded["early_default_mins_to_tip"] == 90.0
+    tuned = compute_bet_timing(plain_rec, start_time=_tip_in(100), now_utc=NOW, thresholds=loaded)
     assert tuned["action"] == "MONITOR"
 
 

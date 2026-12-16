@@ -30,15 +30,15 @@ import {
 
 const TIMING_STYLE = {
   BET_NOW: {
-    badgeCls: 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200',
+    textCls: 'text-emerald-300/90',
     Icon: Zap,
   },
   WAIT_LINEUPS: {
-    badgeCls: 'bg-amber-500/15 border-amber-400/40 text-amber-200',
+    textCls: 'text-amber-300/90',
     Icon: Clock,
   },
   MONITOR: {
-    badgeCls: 'bg-sky-500/15 border-sky-400/40 text-sky-200',
+    textCls: 'text-sky-300/90',
     Icon: Eye,
   },
 };
@@ -184,7 +184,7 @@ const TodayPlayCard = ({
               ) : timing && timingUi ? (
                 <span
                   title={timing.reason}
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${timingUi.badgeCls}`}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold ${timingUi.textCls}`}
                 >
                   <timingUi.Icon size={11} aria-hidden="true" />
                   <span>{timing.short_label || timing.label}</span>

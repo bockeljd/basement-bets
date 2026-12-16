@@ -269,9 +269,9 @@ const TodayDataHealthStrip = ({
                       : 'border-slate-800/90 bg-slate-900/50 hover:border-slate-700'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-semibold text-slate-100">{FEED_LABEL_MAP[feed.key] || feed.label}</span>
-                    <Icon size={12} className={state.textCls} aria-hidden="true" />
+                  <div className="flex items-center justify-between gap-1.5 min-w-0">
+                    <span className="font-semibold text-slate-100 min-w-0 truncate">{FEED_LABEL_MAP[feed.key] || feed.label}</span>
+                    <Icon size={12} className={`${state.textCls} shrink-0`} aria-hidden="true" />
                   </div>
                   <div className={`mt-0.5 text-[11px] ${state.textCls}`}>{state.statusText}</div>
                 </button>

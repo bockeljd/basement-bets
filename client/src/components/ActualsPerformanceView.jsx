@@ -11,6 +11,8 @@ export default function PerformanceView({
   bets,
   liveGames = [],
   onOpenTransactions,
+  onOpenModelPerformance,
+  onOpenSync,
   formatCurrency,
 }) {
   // Performance tab is focused on actual DraftKings & FanDuel betting performance + breakdowns.
@@ -230,10 +232,25 @@ export default function PerformanceView({
   if ((!timeSeries || timeSeries.length === 0) && settledBets.length === 0 && dkFdBets.length === 0) {
     return (
       <div className="space-y-6">
-        <ActualsModelReconciliationCard />
+        <ActualsModelReconciliationCard
+          onOpenModelPerformance={onOpenModelPerformance}
+          onOpenSync={onOpenSync}
+        />
         <div className="bg-slate-900 border border-slate-800 p-10 rounded-xl text-center">
           <p className="text-gray-400">
-            No DraftKings or FanDuel bets synced yet. Use the Sync DK &amp; FanDuel tab to pull your latest slips.
+            No DraftKings or FanDuel bets synced yet.{' '}
+            {onOpenSync ? (
+              <button
+                type="button"
+                onClick={onOpenSync}
+                className="font-semibold text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+              >
+                Sync DK / FanDuel
+              </button>
+            ) : (
+              'Use Sync DK / FanDuel'
+            )}{' '}
+            to pull your latest slips.
           </p>
         </div>
       </div>
@@ -330,7 +347,10 @@ export default function PerformanceView({
         </div>
       </div>
 
-      <ActualsModelReconciliationCard />
+      <ActualsModelReconciliationCard
+        onOpenModelPerformance={onOpenModelPerformance}
+        onOpenSync={onOpenSync}
+      />
 
       {liveOpenSweats.length > 0 && (
         <div className="bg-slate-900 border border-rose-500/35 p-5 rounded-xl space-y-3">

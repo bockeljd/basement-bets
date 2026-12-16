@@ -393,3 +393,26 @@ def test_zero_zero_score_never_graded_as_final_win():
         )
         == "PENDING"
     )
+
+
+def test_find_pending_backfill_dates_includes_parlay_1h_legs():
+    from src.services.grading_backfill import find_pending_backfill_dates
+
+    mock_conn = MagicMock()
+    seen_sql = []
+
+    def fake_exec(_conn, sql, params=None):
+        seen_sql.append((sql, params))
+        cur = MagicMock()
+        cur.fetchall.return_value = [{"league": "NCAAM", "day_et": "2026-12-10"}]
+        return cur
+
+    with patch("src.database._exec", side_effect=fake_exec):
+        res = find_pending_backfill_dates(mock_conn, max_dates=50)
+
+    assert res == {"NCAAM": ["2026-12-10"]}
+    assert seen_sql
+    sql_text = seen_sql[0][0]
+    assert "recommended_parlays" in sql_text
+    assert "home_score_1h IS NULL" in sql_text
+    assert seen_sql[0][1] == (50,)

@@ -41,7 +41,7 @@ const ACCENT = {
 const PARLAY_TIMING_STYLE = {
   BET_NOW: {
     boxCls: 'border-emerald-500/40 bg-emerald-950/35',
-    badgeCls: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200',
+    badgeCls: 'text-emerald-300/90',
     Icon: Zap,
   },
   WAIT_LINEUPS: {
@@ -288,7 +288,7 @@ function ComboCard({
                   {legTimingUi && (
                     <span
                       title={leg.bet_timing.reason || leg.bet_timing.label}
-                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[9px] font-bold uppercase tracking-wider ${legTimingUi.badgeCls}`}
+                      className={`inline-flex items-center gap-1 px-1 py-0.5 text-[10px] font-semibold ${legTimingUi.badgeCls}`}
                     >
                       <legTimingUi.Icon size={10} aria-hidden="true" />
                       <span>{leg.bet_timing.short_label || leg.bet_timing.label}</span>
@@ -492,6 +492,7 @@ export default function ParlayRecommendations({
   bankroll = null,
   matchupProfiles = null,
   onAddBet = null,
+  showRefresh = true,
 }) {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState(null);
@@ -651,15 +652,17 @@ export default function ParlayRecommendations({
             Combines our strongest DraftKings &amp; FanDuel picks — including home favorites around -4.5 to -9.5 on the moneyline so late fouls don’t ruin a spread cover.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => load(date)}
-          disabled={loading}
-          className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-700 text-slate-200 bg-slate-800/40 hover:bg-slate-700/60 disabled:opacity-50 transition cursor-pointer"
-        >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-          <span>{loading ? 'Loading…' : 'Refresh'}</span>
-        </button>
+        {showRefresh && (
+          <button
+            type="button"
+            onClick={() => load(date)}
+            disabled={loading}
+            className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-700 text-slate-200 bg-slate-800/40 hover:bg-slate-700/60 disabled:opacity-50 transition cursor-pointer"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+            <span>{loading ? 'Loading…' : 'Refresh'}</span>
+          </button>
+        )}
       </div>
 
       {err && (
@@ -727,7 +730,7 @@ export default function ParlayRecommendations({
                   </span>
                 </div>
                 <span className="text-[11px] text-slate-400">
-                  Locked 30 min before tip and graded 1:1 in Model Performance
+                  Locked pre-tip (sharp trigger or 30m cutoff) and graded 1:1 in Model Performance
                 </span>
               </div>
               <div className={`grid grid-cols-1 gap-5 ${trackedSlots.length >= 3 ? 'lg:grid-cols-3' : trackedSlots.length === 2 ? 'lg:grid-cols-2' : 'lg:grid-cols-1 max-w-2xl'}`}>

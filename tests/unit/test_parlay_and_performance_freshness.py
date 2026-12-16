@@ -1110,7 +1110,7 @@ def test_compute_ncaam_parlays_today_recovers_concurrent_locked_parlay(monkeypat
 
     now = datetime.now(timezone.utc)
     today_et = now.astimezone(ZoneInfo("America/New_York")).date().isoformat()
-    tip_5h = (now + timedelta(minutes=300)).isoformat()
+    tip_2h = (now + timedelta(minutes=120)).isoformat()
 
     ml_rows = [
         {
@@ -1126,7 +1126,7 @@ def test_compute_ncaam_parlays_today_recovers_concurrent_locked_parlay(monkeypat
             "selection": "Duke",
             "away_team": "Siena",
             "home_team": "Duke",
-            "start_time": tip_5h,
+            "start_time": tip_2h,
             "day_et": today_et,
         },
         {
@@ -1142,7 +1142,7 @@ def test_compute_ncaam_parlays_today_recovers_concurrent_locked_parlay(monkeypat
             "selection": "UConn",
             "away_team": "Rider",
             "home_team": "UConn",
-            "start_time": tip_5h,
+            "start_time": tip_2h,
             "day_et": today_et,
         },
     ]
@@ -1161,7 +1161,7 @@ def test_compute_ncaam_parlays_today_recovers_concurrent_locked_parlay(monkeypat
                 "market_type": "MONEYLINE",
                 "side": "HOME",
                 "price": -145,
-                "start_time": tip_5h,
+                "start_time": tip_2h,
                 "outcome": "PENDING",
             },
             {
@@ -1171,7 +1171,7 @@ def test_compute_ncaam_parlays_today_recovers_concurrent_locked_parlay(monkeypat
                 "market_type": "MONEYLINE",
                 "side": "HOME",
                 "price": -145,
-                "start_time": tip_5h,
+                "start_time": tip_2h,
                 "outcome": "PENDING",
             },
         ],
@@ -1911,6 +1911,101 @@ def test_stricter_parlay_leg_and_ml2_gates(monkeypatch):
         res_b = compute_ncaam_parlays_today(date=today_et, persist=False)
         assert res_b["official_daily_parlay"] is None, f"expected ML2 rejection for {bad['event_id']}"
         assert res_b["official_value_parlay"] is None, f"expected VALUE2 rejection for {bad['event_id']}"
+
+
+def test_parlay_blocks_extreme_blowout_spread_and_gates_early_rating_lock(monkeypatch):
+    from src.services.ncaam_parlay_service import compute_ncaam_parlays_today
+
+    now = datetime.now(timezone.utc)
+    today_et = now.astimezone(ZoneInfo("America/New_York")).date().isoformat()
+    tip_6h = (now + timedelta(hours=6)).isoformat()
+
+    ml_anchor = [
+        {"event_id": "evt_ml_base", "model_version": "3.0.7-dk-fd", "market_type": "MONEYLINE", "pick": "Elon", "selection": "Elon ML", "outcome": "PENDING", "bet_line": None, "price": -135, "win_prob": 0.65, "ev_per_unit": 0.10, "away_team": "Longwood", "home_team": "Elon", "start_time": tip_6h},
+    ]
+
+    # 1) Extreme blowout spread (+34.5 > 20.0 cap) cannot lock into ML2 or VALUE2.
+    dtp_blowout = [
+        {
+            "event_id": "evt_blowout_34",
+            "is_actionable": True,
+            "model_version": "3.0.7-dk-fd",
+            "away_team": "LIU",
+            "home_team": "Louisville",
+            "start_time": tip_6h,
+            "rec_json": {
+                "bet_type": "SPREAD",
+                "side": "AWAY",
+                "selection": "LIU +34.5",
+                "market_line": 34.5,
+                "price": -115,
+                "book": "DraftKings",
+                "win_prob": 0.58,
+                "ev": 0.086,
+                "sharp_edge_pts": 1.0,
+                "movement_tags": ["sharp_price_edge"],
+                "conviction_sources": 3,
+            },
+            "context_json": {"conviction_sources": 3},
+        }
+    ]
+    _mock_parlay_db(monkeypatch, today_et=today_et, ml_rows=ml_anchor, dtp_rows=dtp_blowout, inserts_out=[])
+    res_blow = compute_ncaam_parlays_today(date=today_et, persist=False)
+    assert res_blow["official_daily_parlay"] is None
+    assert res_blow["official_value_parlay"] is None
+
+    # 2) Valid spread (+6.5) at >3h out without sharp/steam trigger stays unlocked (MONITOR);
+    # adding a sharp_price_edge trigger locks immediately.
+    dtp_rating_only = [
+        {
+            "event_id": "evt_early_spread",
+            "is_actionable": True,
+            "model_version": "3.0.7-dk-fd",
+            "away_team": "Oakland",
+            "home_team": "Toledo",
+            "start_time": tip_6h,
+            "rec_json": {
+                "bet_type": "SPREAD",
+                "side": "AWAY",
+                "selection": "Oakland +6.5",
+                "market_line": 6.5,
+                "price": -110,
+                "book": "DraftKings",
+                "win_prob": 0.58,
+                "ev": 0.086,
+                "movement_tags": [],
+                "conviction_sources": 3,
+            },
+            "context_json": {"conviction_sources": 3},
+        }
+    ]
+    inserts_rating = []
+    _mock_parlay_db(monkeypatch, today_et=today_et, ml_rows=ml_anchor, dtp_rows=dtp_rating_only, inserts_out=inserts_rating)
+    res_rating = compute_ncaam_parlays_today(date=today_et, persist=False)
+    odp_rating = res_rating["official_daily_parlay"]
+    assert odp_rating is not None
+    assert odp_rating["is_locked"] is False
+    assert odp_rating["bet_timing"]["action"] == "MONITOR"
+    assert len(inserts_rating) == 0
+
+    dtp_sharp = [
+        {
+            **dtp_rating_only[0],
+            "rec_json": {
+                **dtp_rating_only[0]["rec_json"],
+                "sharp_edge_pts": 1.0,
+                "movement_tags": ["sharp_price_edge"],
+            },
+        }
+    ]
+    inserts_sharp = []
+    _mock_parlay_db(monkeypatch, today_et=today_et, ml_rows=ml_anchor, dtp_rows=dtp_sharp, inserts_out=inserts_sharp)
+    res_sharp = compute_ncaam_parlays_today(date=today_et, persist=False)
+    odp_sharp = res_sharp["official_daily_parlay"]
+    assert odp_sharp is not None
+    assert odp_sharp["is_locked"] is True
+    assert odp_sharp["lock_reason"] == "bet_now"
+    assert len(inserts_sharp) == 1
 
 
 

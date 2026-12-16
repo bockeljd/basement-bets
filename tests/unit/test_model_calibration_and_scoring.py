@@ -1,3 +1,4 @@
+import pytest
 from unittest.mock import MagicMock, patch
 
 from scripts.build_winprob_calibration_ncaam import Obs, fit_calibration_artifact
@@ -358,3 +359,19 @@ def test_ncaam_prevents_correlated_spread_and_ml_double_persistence(monkeypatch)
     del snap["_best_moneyline_home"]
     model.analyze("evt_no_retail_ml", event_context=event, market_snapshot=snap, persist=True)
     assert "MONEYLINE" not in [d["market_type"] for d in persisted_docs]
+
+
+def test_empty_pregame_pava_applies_symmetric_raw_shrinkage():
+    model = object.__new__(NCAAMMarketFirstModelV2)
+    model._winprob_calibration = {"n_obs": 0, "points": [], "source": "raw_fallback"}
+
+    assert model._calibrate_win_prob(0.50, is_early_season=True) == pytest.approx(0.50)
+    assert model._calibrate_win_prob(0.50, is_early_season=False) == pytest.approx(0.50)
+
+    p_early = model._calibrate_win_prob(0.60, is_early_season=True)
+    p_early_comp = model._calibrate_win_prob(0.40, is_early_season=True)
+    assert 0.50 < p_early < 0.60
+    assert p_early + p_early_comp == pytest.approx(1.0)
+
+    p_late = model._calibrate_win_prob(0.60, is_early_season=False)
+    assert p_early < p_late < 0.60

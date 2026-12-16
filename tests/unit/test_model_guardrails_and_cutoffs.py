@@ -1679,7 +1679,7 @@ def test_sp1h_uses_binary_calibration_sanity_guard_and_ml_requires_conviction(mo
 
     snap_steamed = {
         **snap_clean,
-        "_market_consensus": {"spread_move_home": -3.0},  # heavy steam against AWAY (+3.0 pts toward HOME)
+        "_market_consensus": {"spread_move_home": 3.0},  # heavy steam against AWAY
     }
     recs_steamed = model._generate_recommendations(
         mu_s=1.6, sig_s=10.5, mu_t=144.0, sig_t=14.0,

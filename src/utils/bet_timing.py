@@ -55,7 +55,8 @@ DEFAULT_TIMING_THRESHOLDS: dict[str, float] = {
     "opp_public_min_mins_to_tip": 90.0,
     "our_public_pct_min": 65.0,
     "early_special_mins_to_tip": 180.0,
-    "early_default_mins_to_tip": 240.0,
+    "rating_bet_now_max_mins_to_tip": 180.0,
+    "early_default_mins_to_tip": 120.0,
     "strong_ev_min": 0.06,
 }
 
@@ -416,10 +417,11 @@ def compute_bet_timing(
             ["early_smart_risk"],
         )
 
-    # 6. Our-side public steam or high conviction
+    # 6. Our-side public steam anytime, or rating-only conviction/EV inside the pre-tip window (<= 3h)
     has_our_public = pick_bet_pct is not None and pick_bet_pct >= cfg["our_public_pct_min"]
-    has_high_conv = agree_count >= 3
-    has_strong_ev = ev_dec is not None and ev_dec >= cfg["strong_ev_min"]
+    within_rating_window = minutes_to_tip is None or minutes_to_tip <= cfg["rating_bet_now_max_mins_to_tip"]
+    has_high_conv = within_rating_window and agree_count >= 3
+    has_strong_ev = within_rating_window and ev_dec is not None and ev_dec >= cfg["strong_ev_min"]
     if has_our_public or has_high_conv or has_strong_ev:
         drivers = []
         if has_our_public:

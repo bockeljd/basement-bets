@@ -227,6 +227,7 @@ def test_rebuild_live_calibration_returns_active_even_if_persist_fails(monkeypat
 
     sample_rows = [
         {
+            "event_id": f"evt_live_{i}",
             "elapsed_fraction": 0.65,
             "home_score": 54 if i % 3 != 0 else 38,
             "away_score": 52 if i % 3 != 0 else 44,
@@ -237,7 +238,7 @@ def test_rebuild_live_calibration_returns_active_even_if_persist_fails(monkeypat
             "bet_line": 143.5 if i % 2 == 0 else -2.5,
             "outcome": "WON" if i % 3 != 0 else "LOST",
         }
-        for i in range(30)
+        for i in range(75)
     ]
 
     class _FakeCursor:
@@ -262,5 +263,51 @@ def test_rebuild_live_calibration_returns_active_even_if_persist_fails(monkeypat
     res = lcs.rebuild_live_calibration(persist=True, season_start="2026-11-01")
     assert res["status"] == "calibrated"
     assert res["active"] is True
-    assert res["n_obs"] == 30
+    assert res["n_obs"] == 75
+    assert res["distinct_games"] == 75
     assert res["brier_calibrated"] is not None
+
+
+def test_live_calibration_rejects_few_games_overfit_and_sanitizes_cache(monkeypatch):
+    # 30 snapshots across only 3 distinct games must stay collecting (never 0.5475 -> 0.98 overfit).
+    few_game_rows = [
+        {
+            "event_id": f"evt_{i % 3}",
+            "elapsed_fraction": 0.55 + 0.03 * (i // 3),
+            "home_score": 54 if (i % 3) != 0 else 36,
+            "away_score": 50 if (i % 3) != 0 else 44,
+            "pregame_total": 142.0,
+            "pregame_home_margin": 2.0,
+            "market_type": "SPREAD",
+            "side": "HOME",
+            "bet_line": -1.5,
+            "outcome": "WON" if (i % 3) != 0 else "LOST",
+        }
+        for i in range(30)
+    ]
+    res = lcs.fit_live_calibration_artifact(few_game_rows, season_start="2026-11-01")
+    assert res["status"] == "collecting"
+    assert res["active"] is False
+    assert res["distinct_games"] == 3
+    assert res["points"] == []
+
+    # Cached small-sample DB payload (< 75 obs) is sanitized to inactive collecting state on load.
+    import src.database as db_mod
+
+    monkeypatch.setenv("REQUIRE_DATABASE", "1")
+    monkeypatch.setattr(
+        db_mod,
+        "get_model_param",
+        lambda k: {
+            "status": "calibrated",
+            "active": True,
+            "season_start": "2026-11-01",
+            "n_obs": 30,
+            "points": [{"p": 0.5475, "p_cal": 0.98}],
+        },
+    )
+    lcs.invalidate_live_calibration_cache()
+    loaded = lcs.get_active_live_calibration(force_refresh=True)
+    assert loaded["active"] is False
+    assert loaded["status"] == "collecting"
+    assert loaded["points"] == []

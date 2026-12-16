@@ -3929,6 +3929,18 @@ class NCAAMMarketFirstModelV2(BaseModel):
         if p_val >= 1.0:
             return 1.0
         cal = self._load_winprob_calibration()
+        if not (isinstance(cal, dict) and (cal.get("points") or [])):
+            try:
+                raw_shrink = float(
+                    os.getenv(
+                        "NCAAM_RAW_PROB_SHRINK_EARLY" if is_early_season else "NCAAM_RAW_PROB_SHRINK_LATE",
+                        "0.88" if is_early_season else "0.94",
+                    )
+                )
+                raw_shrink = max(0.50, min(1.0, raw_shrink))
+            except Exception:
+                raw_shrink = 0.88 if is_early_season else 0.94
+            return max(0.01, min(0.99, 0.5 + raw_shrink * (p_val - 0.5)))
         try:
             default_blend = '0.25' if is_early_season else '0.35'
             blend_w = float(os.getenv('NCAAM_WINPROB_CAL_BLEND', default_blend))

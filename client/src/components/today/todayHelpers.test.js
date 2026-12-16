@@ -320,10 +320,17 @@ describe('Today recommendations', () => {
     expect(monitorTiming.action).toBe('MONITOR');
     expect(monitorTiming.reason).toContain('70%');
 
-    // 5. 3-of-3 conviction -> Bet Now; live / final / started -> null
-    const convTiming = getBetTimingGuidance(
+    // 5. 3-of-3 conviction -> MONITOR when >3h out, Bet Now inside 3h; live / final / started -> null
+    const earlyConvTiming = getBetTimingGuidance(
       { bet_type: 'TOTAL', selection: 'UNDER 144.5', side: 'under', conviction_sources_total: 3 },
       { start_time: tipIn(260), status: 'SCHEDULED' },
+      null,
+      nowMs
+    );
+    expect(earlyConvTiming.action).toBe('MONITOR');
+    const convTiming = getBetTimingGuidance(
+      { bet_type: 'TOTAL', selection: 'UNDER 144.5', side: 'under', conviction_sources_total: 3 },
+      { start_time: tipIn(150), status: 'SCHEDULED' },
       null,
       nowMs
     );

@@ -420,7 +420,7 @@ def find_pending_backfill_dates(conn, max_dates: int = 250) -> Dict[str, List[st
         SELECT
             UPPER(COALESCE(e.league, 'NCAAM')) AS league,
             ((e.start_time AT TIME ZONE 'America/New_York')::date)::text AS day_et,
-            MAX(e.start_time) AS latest_start
+            e.start_time AS start_time
         FROM model_predictions m
         JOIN events e ON m.event_id = e.id
         LEFT JOIN game_results gr ON gr.event_id = e.id
@@ -431,12 +431,48 @@ def find_pending_backfill_dates(conn, max_dates: int = 250) -> Dict[str, List[st
           AND (
               COALESCE(gr.final, FALSE) IS NOT TRUE
               OR UPPER(COALESCE(m.market_type, '')) IN ('NRFI', 'YRFI')
+              OR (
+                  UPPER(COALESCE(m.market_type, '')) LIKE '%%1H%%'
+                  AND (gr.home_score_1h IS NULL OR gr.away_score_1h IS NULL)
+              )
           )
+        UNION ALL
+        SELECT
+            UPPER(COALESCE(e.league, 'NCAAM')) AS league,
+            ((e.start_time AT TIME ZONE 'America/New_York')::date)::text AS day_et,
+            e.start_time AS start_time
+        FROM recommended_parlays rp
+        JOIN events e
+          ON e.id = rp.event_id_1
+          OR e.id = rp.event_id_2
+          OR (
+              rp.parlay_json IS NOT NULL
+              AND EXISTS (
+                  SELECT 1
+                  FROM jsonb_array_elements(COALESCE(rp.parlay_json->'legs', '[]'::jsonb)) AS lg
+                  WHERE lg->>'event_id' = e.id
+              )
+          )
+        LEFT JOIN game_results gr ON gr.event_id = e.id
+        WHERE UPPER(COALESCE(rp.league, 'NCAAM')) = 'NCAAM'
+          AND rp.locked_at IS NOT NULL
+          AND e.start_time < NOW() - INTERVAL '2 hours'
+          AND (
+              COALESCE(gr.final, FALSE) IS NOT TRUE
+              OR (
+                  rp.parlay_json::text LIKE '%%_1H%%'
+                  AND (gr.home_score_1h IS NULL OR gr.away_score_1h IS NULL)
+              )
+          )
+    ),
+    grouped_dates AS (
+        SELECT league, day_et, MAX(start_time) AS latest_start
+        FROM pending_events
+        WHERE day_et IS NOT NULL
         GROUP BY 1, 2
     )
     SELECT league, day_et
-    FROM pending_events
-    WHERE day_et IS NOT NULL
+    FROM grouped_dates
     ORDER BY latest_start DESC
     LIMIT %s
     """

@@ -243,6 +243,15 @@ def evaluate_value_underdog_ml_leg(
         return None
 
 
+_MAX_PARLAY_SPREAD_LINE = 20.0
+_PARLAY_EARLY_LOCK_DRIVERS = frozenset({
+    "sharp_price_edge",
+    "lagging_book_edge",
+    "rlm_confirmed",
+    "sharp_backing",
+    "our_public_steam",
+})
+
 _INTERNAL_LEG_KEYS = (
     "_min_leg_ev",
     "_book_times",
@@ -1598,6 +1607,19 @@ def compute_ncaam_parlays_today(
                     mkt = str(leg.get("market_type") or "MONEYLINE").upper()
                     if mkt in ("SPREAD_1H", "TOTAL_1H"):
                         return False
+                    if mkt == "SPREAD":
+                        line_val = leg.get("market_line")
+                        if line_val is None:
+                            pick_txt = str(leg.get("team_pick") or leg.get("selection") or "").strip()
+                            m_ln = re.search(r"([+-]\d+(?:\.\d+)?)\s*$", pick_txt)
+                            if m_ln:
+                                line_val = m_ln.group(1)
+                        if line_val is not None:
+                            try:
+                                if abs(float(line_val)) > _MAX_PARLAY_SPREAD_LINE:
+                                    return False
+                            except Exception:
+                                pass
                     if bool(leg.get("is_smart_risk")) and not (allow_value_underdog and bool(leg.get("is_value_underdog"))):
                         return False
                     raw_conv = leg.get("conviction_sources")
@@ -1647,10 +1669,18 @@ def compute_ncaam_parlays_today(
                     if st_dt is not None and (earliest_tip is None or st_dt < earliest_tip):
                         earliest_tip = st_dt
 
-                timing_action = str(((chosen.get("bet_timing") or {}).get("action")) or "").upper()
+                timing_obj = chosen.get("bet_timing") or {}
+                timing_action = str(timing_obj.get("action") or "").upper()
+                timing_drivers = {str(d or "") for d in (timing_obj.get("drivers") or [])}
                 is_pre_tip = earliest_tip is not None and earliest_tip > now_utc
                 near_cutoff = is_pre_tip and earliest_tip <= (now_utc + timedelta(minutes=35))
-                timing_triggers_lock = is_pre_tip and timing_action == "BET_NOW"
+                within_rating_lock_window = is_pre_tip and earliest_tip <= (now_utc + timedelta(minutes=180))
+                has_market_lock_driver = bool(timing_drivers & _PARLAY_EARLY_LOCK_DRIVERS)
+                timing_triggers_lock = (
+                    is_pre_tip
+                    and timing_action == "BET_NOW"
+                    and (within_rating_lock_window or has_market_lock_driver)
+                )
                 should_lock = bool(persist) or (is_today_et and (timing_triggers_lock or near_cutoff))
                 lock_reason = (
                     "manual_persist"

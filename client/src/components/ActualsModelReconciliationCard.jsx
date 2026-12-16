@@ -18,7 +18,10 @@ const fmtCurrency = (val) =>
     maximumFractionDigits: 2,
   }).format(Number(val || 0));
 
-export default function ActualsModelReconciliationCard() {
+export default function ActualsModelReconciliationCard({
+  onOpenModelPerformance = null,
+  onOpenSync = null,
+}) {
   const cachedInit = loadCache('/api/actuals/model-reconciliation', { lookback_days: 120, league: 'NCAAM' })?.payload || null;
   const [data, setData] = useState(cachedInit);
   const [loading, setLoading] = useState(!cachedInit);
@@ -69,15 +72,26 @@ export default function ActualsModelReconciliationCard() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={loadReconciliation}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 disabled:opacity-60 cursor-pointer"
-        >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-          <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenModelPerformance && (
+            <button
+              type="button"
+              onClick={onOpenModelPerformance}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/35 text-xs font-semibold text-indigo-200 cursor-pointer"
+            >
+              <span>View Model Performance →</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={loadReconciliation}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 disabled:opacity-60 cursor-pointer"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+            <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -89,7 +103,18 @@ export default function ActualsModelReconciliationCard() {
       {!loading && !error && matches.length === 0 && (
         <div className="p-4 rounded-xl bg-slate-950/50 border border-slate-800 text-xs text-slate-400">
           No recent DraftKings or FanDuel bets matched graded model picks yet. Sync your slips in{' '}
-          <strong className="text-slate-200">Sync DK &amp; FanDuel</strong> to compare your placed odds and profit against the model.
+          {onOpenSync ? (
+            <button
+              type="button"
+              onClick={onOpenSync}
+              className="font-semibold text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+            >
+              Sync DK / FanDuel
+            </button>
+          ) : (
+            <strong className="text-slate-200">Sync DK / FanDuel</strong>
+          )}{' '}
+          to compare your placed odds and profit against the model.
         </div>
       )}
 

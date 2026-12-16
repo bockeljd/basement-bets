@@ -36,7 +36,8 @@ DEFAULT_LATE_FOUL_BOOST_PTS = 3.5
 DEFAULT_LATE_BLOWOUT_DRAG_PTS = 2.5
 DEFAULT_OT_EXTRA_PTS = 15.5
 DEFAULT_OT_PROB_SCALE = 1.0
-MIN_LIVE_CAL_OBS = 25
+MIN_LIVE_CAL_OBS = 75
+MIN_LIVE_CAL_GAMES = 25
 CALIBRATION_BLEND_WEIGHT = 0.75
 
 LEARNABLE_LIVE_PARAM_KEYS = (
@@ -187,13 +188,28 @@ def get_active_live_calibration(*, force_refresh: bool = False) -> Dict[str, Any
         except Exception:
             loaded = None
 
+    if isinstance(loaded, dict) and loaded.get("active"):
+        try:
+            loaded_obs = int(loaded.get("n_obs") or 0)
+        except Exception:
+            loaded_obs = 0
+        raw_games = loaded.get("distinct_games")
+        try:
+            loaded_games = int(raw_games) if raw_games is not None else loaded_obs
+        except Exception:
+            loaded_games = loaded_obs
+        if loaded_obs < MIN_LIVE_CAL_OBS or loaded_games < MIN_LIVE_CAL_GAMES:
+            loaded = None
+
     if loaded is None:
         loaded = {
             "status": "collecting",
             "active": False,
             "season_start": season_start,
             "min_obs_required": MIN_LIVE_CAL_OBS,
+            "min_distinct_games_required": MIN_LIVE_CAL_GAMES,
             "n_obs": 0,
+            "distinct_games": 0,
             "params": default_live_calibration_params(),
             "points": [],
             "bins": [],
@@ -207,14 +223,26 @@ def get_active_live_calibration(*, force_refresh: bool = False) -> Dict[str, Any
     return loaded
 
 
-def fit_pava_points(observations: List[Tuple[float, float]]) -> List[Dict[str, Any]]:
+def fit_pava_points(observations: List[Tuple[float, ...]]) -> List[Dict[str, Any]]:
     """Run weighted monotonic Pool Adjacent Violators (PAVA) regression in pure Python."""
     if not observations:
         return []
 
-    xs = sorted(((_clamp(p, 0.0, 1.0), _clamp(y, 0.0, 1.0), 1.0) for p, y in observations), key=lambda o: o[0])
-    if len(xs) >= 60:
-        num_bins = min(20, max(6, len(xs) // 12))
+    norm_obs: List[Tuple[float, float, float]] = []
+    for obs in observations:
+        if len(obs) >= 3:
+            p, y, w = obs[0], obs[1], obs[2]
+        else:
+            p, y, w = obs[0], obs[1], 1.0
+        w_f = max(0.0, float(w or 0.0))
+        if w_f > 0.0:
+            norm_obs.append((_clamp(p, 0.0, 1.0), _clamp(y, 0.0, 1.0), w_f))
+    if not norm_obs:
+        return []
+
+    xs = sorted(norm_obs, key=lambda o: o[0])
+    if len(xs) >= 20:
+        num_bins = min(15, max(5, len(xs) // 8))
         binned: List[Tuple[float, float, float]] = []
         for idx in range(num_bins):
             lo = (idx * len(xs)) // num_bins
@@ -223,6 +251,8 @@ def fit_pava_points(observations: List[Tuple[float, float]]) -> List[Dict[str, A
             if not chunk:
                 continue
             tot_w = sum(c[2] for c in chunk)
+            if tot_w <= 0:
+                continue
             binned.append((
                 sum(c[0] * c[2] for c in chunk) / tot_w,
                 sum(c[1] * c[2] for c in chunk) / tot_w,
@@ -245,11 +275,17 @@ def fit_pava_points(observations: List[Tuple[float, float]]) -> List[Dict[str, A
             blocks.pop()
 
     points: List[Dict[str, Any]] = []
+    last_pcal = 0.03
     for b in blocks:
+        p_mean = b["wp"] / b["w"]
+        y_mean = b["wy"] / b["w"]
+        y_shrunk = _clamp((0.75 * y_mean) + (0.25 * p_mean), 0.03, 0.97)
+        y_shrunk = max(last_pcal, y_shrunk)
+        last_pcal = y_shrunk
         points.append({
-            "p": round(b["wp"] / b["w"], 4),
-            "p_cal": round(_clamp(b["wy"] / b["w"], 0.02, 0.98), 4),
-            "n": int(round(b["w"])),
+            "p": round(p_mean, 4),
+            "p_cal": round(y_shrunk, 4),
+            "n": max(1, int(round(b["w"]))),
         })
     return points
 
@@ -526,9 +562,15 @@ def fit_live_calibration_artifact(
     *,
     season_start: Optional[str] = None,
     min_obs: int = MIN_LIVE_CAL_OBS,
+    min_distinct_games: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Tune remaining-variance & pace weights and fit PAVA calibration on settled live snapshots."""
     eff_season = season_start or season_start_date_for_game()
+    eff_min_games = (
+        int(min_distinct_games)
+        if min_distinct_games is not None
+        else min(MIN_LIVE_CAL_GAMES, int(min_obs))
+    )
     decided: List[Dict[str, Any]] = []
     for r in rows or []:
         out = _norm_outcome(r.get("outcome"))
@@ -539,6 +581,18 @@ def fit_live_calibration_artifact(
         decided.append(item)
 
     n_obs = len(decided)
+    event_ids = [str(r.get("event_id") or "").strip() for r in decided]
+    has_event_ids = any(bool(eid) for eid in event_ids)
+    if has_event_ids:
+        from collections import Counter
+
+        eid_counts = Counter(eid for eid in event_ids if eid)
+        distinct_games = len(eid_counts)
+        row_weights = [(1.0 / eid_counts[eid]) if eid else 1.0 for eid in event_ids]
+    else:
+        distinct_games = n_obs
+        row_weights = [1.0] * n_obs
+
     default_params = default_live_calibration_params()
 
     def _eval_rows(subset: List[Dict[str, Any]], p_cfg: Dict[str, float]) -> List[Tuple[float, float]]:
@@ -562,13 +616,15 @@ def fit_live_calibration_artifact(
     raw_baseline_pairs = _eval_rows(decided, default_params) if decided else []
     brier_raw = compute_brier_score(raw_baseline_pairs)
 
-    if n_obs < min_obs:
+    if n_obs < min_obs or distinct_games < eff_min_games:
         return {
             "status": "collecting",
             "active": False,
             "season_start": eff_season,
             "min_obs_required": min_obs,
+            "min_distinct_games_required": eff_min_games,
             "n_obs": n_obs,
+            "distinct_games": distinct_games,
             "params": default_params,
             "points": [],
             "bins": build_reliability_bins(raw_baseline_pairs),
@@ -648,11 +704,12 @@ def fit_live_calibration_artifact(
                 best_params["sigma_spread_rem"] = ss
 
     tuned_pairs = _eval_rows(decided, best_params)
-    pava_points = fit_pava_points(tuned_pairs)
+    pava_points = fit_pava_points([(p, y, w) for (p, y), w in zip(tuned_pairs, row_weights)])
 
     cal_candidate = {
         "season_start": eff_season,
         "n_obs": n_obs,
+        "distinct_games": distinct_games,
         "points": pava_points,
         "params": best_params,
     }
@@ -675,7 +732,9 @@ def fit_live_calibration_artifact(
         "active": True,
         "season_start": eff_season,
         "min_obs_required": min_obs,
+        "min_distinct_games_required": eff_min_games,
         "n_obs": n_obs,
+        "distinct_games": distinct_games,
         "params": best_params,
         "points": pava_points,
         "bins": build_reliability_bins(calibrated_pairs),
@@ -967,7 +1026,7 @@ def rebuild_live_calibration(*, persist: bool = True, season_start: Optional[str
         db_rows = _exec(
             conn,
             """
-            SELECT elapsed_fraction, home_score, away_score, pregame_total, pregame_home_margin,
+            SELECT event_id, elapsed_fraction, home_score, away_score, pregame_total, pregame_home_margin,
                    market_type, side, bet_line, outcome
             FROM live_trend_snapshots
             WHERE league = 'NCAAM'
@@ -1027,7 +1086,8 @@ def get_live_calibration_summary() -> Dict[str, Any]:
     """Return full status + snapshot counts + reliability bins for the UI dashboard."""
     cal = get_active_live_calibration()
     eff_season = str(cal.get("season_start") or season_start_date_for_game())
-    min_req = int(cal.get("min_obs_required") or MIN_LIVE_CAL_OBS)
+    min_req = max(MIN_LIVE_CAL_OBS, int(cal.get("min_obs_required") or MIN_LIVE_CAL_OBS))
+    min_games_req = max(MIN_LIVE_CAL_GAMES, int(cal.get("min_distinct_games_required") or MIN_LIVE_CAL_GAMES))
 
     counts = {
         "total_snapshots": 0,
@@ -1036,6 +1096,7 @@ def get_live_calibration_summary() -> Dict[str, Any]:
         "win_count": 0,
         "loss_count": 0,
         "push_count": 0,
+        "distinct_games": 0,
     }
     raw_pairs: List[Tuple[float, float]] = []
 
@@ -1054,7 +1115,8 @@ def get_live_calibration_summary() -> Dict[str, Any]:
                       COUNT(*) FILTER (WHERE outcome IN ('WON', 'LOST')) AS decided_snapshots,
                       COUNT(*) FILTER (WHERE outcome = 'WON') AS win_count,
                       COUNT(*) FILTER (WHERE outcome = 'LOST') AS loss_count,
-                      COUNT(*) FILTER (WHERE outcome = 'PUSH') AS push_count
+                      COUNT(*) FILTER (WHERE outcome = 'PUSH') AS push_count,
+                      COUNT(DISTINCT event_id) FILTER (WHERE outcome IN ('WON', 'LOST')) AS distinct_games
                     FROM live_trend_snapshots
                     WHERE league = 'NCAAM'
                       AND captured_at >= %s::timestamptz
@@ -1062,13 +1124,19 @@ def get_live_calibration_summary() -> Dict[str, Any]:
                     (f"{eff_season[:10]}T00:00:00Z",),
                 ).fetchone()
                 if agg:
-                    for k in counts:
-                        counts[k] = int(dict(agg).get(k) or 0)
+                    agg_dict = dict(agg)
+                    for k in ("total_snapshots", "pending_snapshots", "decided_snapshots", "win_count", "loss_count", "push_count"):
+                        counts[k] = int(agg_dict.get(k) or 0)
+                    counts["distinct_games"] = (
+                        int(agg_dict.get("distinct_games") or 0)
+                        if agg_dict.get("distinct_games") is not None
+                        else counts["decided_snapshots"]
+                    )
         except Exception as exc:
             print(f"[LIVE_CAL] Summary query warning: {exc}")
 
         # Auto-fit and persist PAVA live calibration once enough settled snapshots exist.
-        if counts["decided_snapshots"] >= min_req and (
+        if counts["decided_snapshots"] >= min_req and counts["distinct_games"] >= min_games_req and (
             not cal.get("active") or counts["decided_snapshots"] >= int(cal.get("n_obs") or 0) + 15
         ):
             rebuilt = None

@@ -836,10 +836,10 @@ function App() {
                                     <div className="rounded-xl border border-slate-800 bg-slate-900/75 px-3.5 py-3">
                                         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Available cash</div>
                                         <div className="mt-0.5 text-lg font-mono font-bold text-white">
-                                            {Object.keys(balances).length ? formatCurrency(totalBankroll) : 'Balance unavailable'}
+                                            {Object.keys(balances).length ? formatCurrency(totalBankroll) : 'Not synced yet'}
                                         </div>
                                         <div className="text-[11px] font-mono text-slate-400 truncate">
-                                            Across tracked accounts
+                                            {Object.keys(balances).length ? 'Across tracked accounts' : 'Sync DK / FanDuel to track cash'}
                                         </div>
                                     </div>
                                 </div>
@@ -1013,6 +1013,7 @@ function App() {
                                     formatDateMDY={formatDateMDY}
                                     showOpenBets={false}
                                     showFinancials={false}
+                                    hidePrimaryActions
                                 />
                             ) : actualsTab === 'bankroll' ? (
                                 <Bankroll financials={financials} bets={bets} formatCurrency={formatCurrency} />
@@ -1024,6 +1025,8 @@ function App() {
                                     bets={bets}
                                     liveGames={actualsLiveGames}
                                     formatCurrency={formatCurrency}
+                                    onOpenModelPerformance={() => setPage('model')}
+                                    onOpenSync={() => setActualsTab('sync')}
                                     onOpenTransactions={(prefill) => {
                                         try { localStorage.setItem('txn_prefill', JSON.stringify(prefill || {})); } catch (e) { }
                                         setPage('actuals');
