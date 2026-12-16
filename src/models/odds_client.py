@@ -22,6 +22,7 @@ class OddsAPIClient:
     CACHE_DURATION = 3600  # 1 hour in seconds
     QUOTA_STATE_KEY = "odds_api:quota:state"
     SHARP_CACHE_KEY = "odds_api:sharp:basketball_ncaab"
+    SHARP_H2H_CACHE_KEY = "odds_api:sharp_h2h:basketball_ncaab"
 
     DEFAULT_MONTHLY_BUDGET = 460   # Free starter tier is 500/mo; reserve 40 safety buffer
     DEFAULT_DAILY_CAP = 14         # 14/day * 31 = 434/mo max (~7 calls/day at 2 credits/call)
@@ -297,37 +298,22 @@ class OddsAPIClient:
             print(f"[OddsAPI] Active tip window check failed (skipping): {e}")
             return 0, None
 
-    def fetch_ncaam_sharp_odds_budgeted(
+    def _execute_ncaam_sharp_fetch(
         self,
         *,
-        bookmakers: Optional[str] = None,
-        markets: Optional[str] = None,
-        odds_format: str = "american",
-        force: bool = False,
+        cache_key: str,
+        books: str,
+        mkts: str,
+        odds_format: str,
+        eff_ttl: float,
+        force: bool,
     ) -> Dict[str, Any]:
-        """Fetch NCAAM sharp bookmaker odds (Pinnacle/LowVig/BetOnline) strictly within free limits."""
-        books = bookmakers or os.getenv("ODDS_API_SHARP_BOOKMAKERS") or self.DEFAULT_SHARP_BOOKMAKERS
-        mkts = markets or os.getenv("ODDS_API_SHARP_MARKETS") or self.DEFAULT_SHARP_MARKETS
+        """Shared budgeted sharp-book fetch helper with Postgres cache and free-tier guards."""
         cost = self.estimate_credit_cost(mkts, bookmakers=books)
         state = self._load_quota_state()
 
-        active_games, mins_to_next = self._active_ncaam_tip_window(horizon_hours=10)
-        if not force and active_games <= 0:
-            return {
-                "status": "no_upcoming_games",
-                "source": "skipped",
-                "events": [],
-                "credits_spent": 0,
-                "budget": self.get_budget_status(),
-            }
-
-        cache_ts = self._read_cache_timestamp(self.SHARP_CACHE_KEY)
+        cache_ts = self._read_cache_timestamp(cache_key)
         cache_age = (time.time() - float(cache_ts)) if cache_ts is not None else None
-
-        # Peak pre-tip TTL (90m within 3.5h lock window), else 6h quiet TTL -> covers morning, afternoon & evening slates within 14 cr/day
-        peak_ttl = self._env_int("ODDS_API_PEAK_TTL_SECONDS", 5400)
-        quiet_ttl = self._env_int("ODDS_API_QUIET_TTL_SECONDS", 21600)
-        eff_ttl = peak_ttl if (mins_to_next is not None and mins_to_next <= 210.0) else quiet_ttl
 
         if not force and cache_age is not None and cache_age < eff_ttl:
             return {
@@ -378,7 +364,7 @@ class OddsAPIClient:
             if not isinstance(data, list):
                 data = []
             self._record_api_response(state, cost, resp.headers)
-            self._save_to_cache(self.SHARP_CACHE_KEY, data)
+            self._save_to_cache(cache_key, data)
             return {
                 "status": "ok",
                 "source": "live",
@@ -395,6 +381,81 @@ class OddsAPIClient:
                 "credits_spent": 0,
                 "budget": self.get_budget_status(),
             }
+
+    def fetch_ncaam_sharp_odds_budgeted(
+        self,
+        *,
+        bookmakers: Optional[str] = None,
+        markets: Optional[str] = None,
+        odds_format: str = "american",
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        """Fetch NCAAM sharp bookmaker odds (Pinnacle/LowVig/BetOnline) strictly within free limits."""
+        books = bookmakers or os.getenv("ODDS_API_SHARP_BOOKMAKERS") or self.DEFAULT_SHARP_BOOKMAKERS
+        mkts = markets or os.getenv("ODDS_API_SHARP_MARKETS") or self.DEFAULT_SHARP_MARKETS
+
+        active_games, mins_to_next = self._active_ncaam_tip_window(horizon_hours=10)
+        if not force and active_games <= 0:
+            return {
+                "status": "no_upcoming_games",
+                "source": "skipped",
+                "events": [],
+                "credits_spent": 0,
+                "budget": self.get_budget_status(),
+            }
+
+        # Peak pre-tip TTL (90m within 3.5h lock window), else 6h quiet TTL -> covers morning, afternoon & evening slates within 14 cr/day
+        peak_ttl = self._env_int("ODDS_API_PEAK_TTL_SECONDS", 5400)
+        quiet_ttl = self._env_int("ODDS_API_QUIET_TTL_SECONDS", 21600)
+        eff_ttl = peak_ttl if (mins_to_next is not None and mins_to_next <= 210.0) else quiet_ttl
+        return self._execute_ncaam_sharp_fetch(
+            cache_key=self.SHARP_CACHE_KEY,
+            books=books,
+            mkts=mkts,
+            odds_format=odds_format,
+            eff_ttl=eff_ttl,
+            force=force,
+        )
+
+    def fetch_ncaam_sharp_h2h_budgeted(
+        self,
+        *,
+        bookmakers: Optional[str] = None,
+        odds_format: str = "american",
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        """Fetch sharp bookmaker Moneyline (h2h) odds in prime pre-tip windows (1 credit/call)."""
+        books = bookmakers or os.getenv("ODDS_API_SHARP_BOOKMAKERS") or self.DEFAULT_SHARP_BOOKMAKERS
+
+        active_games, mins_to_next = self._active_ncaam_tip_window(horizon_hours=10)
+        if not force and active_games <= 0:
+            return {
+                "status": "no_upcoming_games",
+                "source": "skipped",
+                "events": [],
+                "credits_spent": 0,
+                "budget": self.get_budget_status(),
+            }
+
+        h2h_window_mins = float(self._env_int("ODDS_API_H2H_WINDOW_MINS", 240))
+        if not force and (mins_to_next is None or mins_to_next > h2h_window_mins):
+            return {
+                "status": "outside_h2h_window",
+                "source": "skipped",
+                "events": [],
+                "credits_spent": 0,
+                "budget": self.get_budget_status(),
+            }
+
+        eff_ttl = float(self._env_int("ODDS_API_H2H_PEAK_TTL_SECONDS", 14400))
+        return self._execute_ncaam_sharp_fetch(
+            cache_key=self.SHARP_H2H_CACHE_KEY,
+            books=books,
+            mkts="h2h",
+            odds_format=odds_format,
+            eff_ttl=eff_ttl,
+            force=force,
+        )
 
     def _request(self, endpoint: str, params: Dict = {}) -> Any:
         """Internal request method with Postgres caching + free-tier budget guard."""

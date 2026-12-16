@@ -1768,6 +1768,12 @@ def compute_ncaam_parlays_today(
                     if saved:
                         tracked_parlay["id"] = pid
                         tracked_parlay["locked_at"] = str(saved["locked_at"])
+                        try:
+                            from src.services.notification_service import notify_locked_parlay
+
+                            notify_locked_parlay(tracked_parlay)
+                        except Exception as notify_exc:
+                            print(f"[parlays] warning: lock notification failed: {notify_exc}")
                     else:
                         raced_row = _exec(
                             conn,

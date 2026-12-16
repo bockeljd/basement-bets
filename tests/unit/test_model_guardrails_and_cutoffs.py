@@ -105,8 +105,10 @@ def test_november_situational_clamp_bounds_heuristic_noise_while_keeping_injurie
 
     with_inj = _make_model(-1.2).analyze("evt_nov_sit", event_context=ev, market_snapshot=snap, relax_gates=True, persist=False)
     mu_with_inj = with_inj["debug"]["mu_spread_final"]
-    # The injury shift bypasses the situational clamp, then November market anchoring retains 75%.
-    assert abs((mu_with_inj - mu_no_inj) - (-1.2 * 0.75)) < 0.05
+    # Residual injury lag on live market line (0.35x) bypasses situational clamp, then Nov anchoring retains 75%.
+    assert abs(with_inj["debug"]["raw_injury_spread_adj"] - (-1.2)) < 1e-6
+    assert abs(with_inj["debug"]["injury_spread_adj"] - round(-1.2 * 0.35, 2)) < 1e-6
+    assert abs((mu_with_inj - mu_no_inj) - (round(-1.2 * 0.35, 2) * 0.75)) < 0.05
 
 
 def test_smart_risk_rejects_zero_consensus_retail_lag_but_allows_consensus_or_steam(monkeypatch):
@@ -872,7 +874,9 @@ def test_300_sharp_first_anchor_and_no_heuristic_home_bias(monkeypatch):
     assert abs(no_inj["debug"]["mu_spread_final"] - (-4.0)) < 1e-6
 
     with_inj = _make(1.5).analyze("evt_v3_no_bias", event_context=ev, market_snapshot=snap, relax_gates=True, persist=False)
-    assert abs((with_inj["debug"]["mu_spread_final"] - (-4.0)) - 1.5) < 0.05
+    assert abs(with_inj["debug"]["raw_injury_spread_adj"] - 1.5) < 1e-6
+    assert abs(with_inj["debug"]["injury_spread_adj"] - round(1.5 * 0.35, 2)) < 1e-6
+    assert abs((with_inj["debug"]["mu_spread_final"] - (-4.0)) - round(1.5 * 0.35, 2)) < 0.05
 
 
 def test_300_topdown_home_fav_and_total_unlock_and_contra_sharp_block(monkeypatch):

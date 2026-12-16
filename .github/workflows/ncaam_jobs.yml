@@ -92,7 +92,7 @@ jobs:
 
           is_horizon_hour = (utc_h == 11) or (utc_h == 16 and utc_m < 30) or (utc_h == 22 and utc_m < 30)
           run_pregame = full_horizon or upcoming_today > 0 or is_horizon_hour
-          run_enrichment = full_horizon or (run_pregame and (utc_h % 2 == 0))
+          run_enrichment = full_horizon or run_pregame
           run_grading = full_horizon or recent_active > 0 or utc_h in (5, 9, 11)
           has_today_games = total_today > 0
 
@@ -196,6 +196,10 @@ jobs:
         if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PICK_ALERT_WEBHOOK_URL: ${{ secrets.PICK_ALERT_WEBHOOK_URL }}
         run: |
           utc_h=$((10#$(date -u +%H)))
           if [ "${{ inputs.full_horizon }}" != "true" ] && [ "$utc_h" -ge 5 ] && [ "$utc_h" -le 10 ]; then

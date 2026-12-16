@@ -111,24 +111,47 @@ def _post_json(url: str, payload: Dict[str, Any], *, timeout: float) -> None:
         resp.read()
 
 
-def notify_locked_picks(
-    picks: List[Dict[str, Any]],
-    *,
-    timeout: float = 5.0,
-) -> Dict[str, Any]:
-    """Dispatch non-blocking alerts for newly locked picks to configured webhooks."""
-    if not picks:
-        return {"sent": [], "errors": {}, "skipped": True}
-
+def _configured_webhook_targets() -> Dict[str, Any]:
     discord_url = (os.getenv("DISCORD_WEBHOOK_URL") or "").strip()
     tg_token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
     tg_chat_id = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
     generic_url = (os.getenv("PICK_ALERT_WEBHOOK_URL") or "").strip()
+    return {
+        "discord_url": discord_url,
+        "tg_token": tg_token,
+        "tg_chat_id": tg_chat_id,
+        "generic_url": generic_url,
+    }
+
+
+def get_notification_channel_status() -> Dict[str, Any]:
+    """Return configured alert channel names without exposing secrets."""
+    cfg = _configured_webhook_targets()
+    channels: List[str] = []
+    if cfg["discord_url"]:
+        channels.append("Discord")
+    if cfg["tg_token"] and cfg["tg_chat_id"]:
+        channels.append("Telegram")
+    if cfg["generic_url"]:
+        channels.append("Webhook")
+    return {"configured": bool(channels), "channels": channels}
+
+
+def _dispatch_message(
+    message: str,
+    generic_payload: Dict[str, Any],
+    *,
+    timeout: float = 5.0,
+) -> Dict[str, Any]:
+    cfg = _configured_webhook_targets()
+    discord_url = cfg["discord_url"]
+    tg_token = cfg["tg_token"]
+    tg_chat_id = cfg["tg_chat_id"]
+    generic_url = cfg["generic_url"]
 
     if not discord_url and not (tg_token and tg_chat_id) and not generic_url:
         return {"sent": [], "errors": {}, "skipped": True}
 
-    message = format_locked_picks_text(picks)
     sent: List[str] = []
     errors: Dict[str, str] = {}
 
@@ -153,34 +176,104 @@ def notify_locked_picks(
 
     if generic_url:
         try:
-            _post_json(
-                generic_url,
-                {
-                    "event": "ncaam_picks_locked",
-                    "count": len(picks),
-                    "message": message,
-                    "picks": [
-                        {
-                            "rank": p.get("rank"),
-                            "event_id": p.get("event_id"),
-                            "selection": p.get("selection"),
-                            "market_type": p.get("market_type"),
-                            "bet_line": p.get("bet_line"),
-                            "bet_price": p.get("bet_price"),
-                            "book": p.get("book"),
-                            "home_team": p.get("home_team"),
-                            "away_team": p.get("away_team"),
-                            "start_time": p.get("start_time").isoformat()
-                            if isinstance(p.get("start_time"), dt.datetime)
-                            else p.get("start_time"),
-                        }
-                        for p in picks
-                    ],
-                },
-                timeout=timeout,
-            )
+            _post_json(generic_url, generic_payload, timeout=timeout)
             sent.append("webhook")
         except Exception as exc:
             errors["webhook"] = str(exc)
 
     return {"sent": sent, "errors": errors, "skipped": False}
+
+
+def notify_locked_picks(
+    picks: List[Dict[str, Any]],
+    *,
+    timeout: float = 5.0,
+) -> Dict[str, Any]:
+    """Dispatch non-blocking alerts for newly locked picks to configured webhooks."""
+    if not picks:
+        return {"sent": [], "errors": {}, "skipped": True}
+
+    message = format_locked_picks_text(picks)
+    return _dispatch_message(
+        message,
+        {
+            "event": "ncaam_picks_locked",
+            "count": len(picks),
+            "message": message,
+            "picks": [
+                {
+                    "rank": p.get("rank"),
+                    "event_id": p.get("event_id"),
+                    "selection": p.get("selection"),
+                    "market_type": p.get("market_type"),
+                    "bet_line": p.get("bet_line"),
+                    "bet_price": p.get("bet_price"),
+                    "book": p.get("book"),
+                    "home_team": p.get("home_team"),
+                    "away_team": p.get("away_team"),
+                    "start_time": p.get("start_time").isoformat()
+                    if isinstance(p.get("start_time"), dt.datetime)
+                    else p.get("start_time"),
+                }
+                for p in picks
+            ],
+        },
+        timeout=timeout,
+    )
+
+
+def format_locked_parlay_text(
+    parlay: Dict[str, Any],
+    dashboard_url: Optional[str] = None,
+) -> str:
+    """Format a newly locked daily NCAAM parlay into plain-English notification copy."""
+    if not isinstance(parlay, dict) or not (parlay.get("legs") or []):
+        return ""
+    legs = list(parlay.get("legs") or [])
+    odds_str = _fmt_american_odds(parlay.get("american_odds"))
+    kind = str(parlay.get("kind") or "Parlay").strip()
+    header = f"Basement Bets — NCAAM {kind} Parlay Locked" + (f" ({odds_str})" if odds_str else "")
+    lines = [header]
+    for lg in legs:
+        lines.append(
+            _fmt_pick_line(
+                {
+                    "selection": lg.get("selection") or lg.get("pick"),
+                    "market_type": lg.get("market_type"),
+                    "bet_line": lg.get("market_line") if lg.get("market_line") is not None else lg.get("bet_line"),
+                    "bet_price": lg.get("price") if lg.get("price") is not None else lg.get("bet_price"),
+                    "book": lg.get("book") or parlay.get("book"),
+                    "home_team": lg.get("home_team"),
+                    "away_team": lg.get("away_team"),
+                    "start_time": lg.get("start_time"),
+                }
+            )
+        )
+    url = (dashboard_url or os.getenv("DASHBOARD_URL") or DEFAULT_DASHBOARD_URL).strip()
+    if url:
+        lines.append(f"View slate: {url}")
+    return "\n".join(lines)
+
+
+def notify_locked_parlay(
+    parlay: Dict[str, Any],
+    *,
+    timeout: float = 5.0,
+) -> Dict[str, Any]:
+    """Dispatch non-blocking alerts when a daily NCAAM parlay locks."""
+    if not isinstance(parlay, dict) or not (parlay.get("legs") or []):
+        return {"sent": [], "errors": {}, "skipped": True}
+    message = format_locked_parlay_text(parlay)
+    return _dispatch_message(
+        message,
+        {
+            "event": "ncaam_parlay_locked",
+            "kind": parlay.get("kind"),
+            "american_odds": parlay.get("american_odds"),
+            "p_win": parlay.get("p_win"),
+            "ev": parlay.get("ev"),
+            "message": message,
+            "legs": parlay.get("legs") or [],
+        },
+        timeout=timeout,
+    )

@@ -664,6 +664,7 @@ def main():
             tune_records,
             min_bets=int(os.getenv('BACKTEST_MIN_BETS', '75')),
         )
+        summary["updated_at"] = now.isoformat()
         print(json.dumps(summary, indent=2, default=str))
         out_path = os.getenv('BACKTEST_OUTPUT_PATH', 'backtest_output.json')
         try:
@@ -671,6 +672,13 @@ def main():
                 json.dump(summary, f, indent=2, default=str)
         except Exception as e:
             print(f'[backtest] failed to write {out_path}: {e}')
+        if os.getenv("REQUIRE_DATABASE") != "0":
+            try:
+                from src.database import upsert_model_param
+                upsert_model_param("ncaam_walkforward_weights", summary)
+                print('[backtest] persisted ncaam_walkforward_weights to DB model_params_store')
+            except Exception as e:
+                print(f'[backtest] walk-forward DB persist warning: {e}')
         return
 
     # Metrics (MAE mode)

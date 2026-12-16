@@ -2439,7 +2439,14 @@ def _build_data_health() -> dict:
             d = dict(r)
             d["human_notes"] = _format_data_health_notes(d.get("source"), d.get("notes"), d.get("last_row_count"))
             items.append(d)
-        return {"status": "success", "items": items}
+        alerts = {"configured": False, "channels": []}
+        try:
+            from src.services.notification_service import get_notification_channel_status
+
+            alerts = get_notification_channel_status()
+        except Exception:
+            pass
+        return {"status": "success", "items": items, "alerts": alerts}
 
 
 @app.get("/api/data-health")
@@ -6594,6 +6601,23 @@ async def get_ncaam_edge_clv_diagnostics(
     from src.services.ncaam_price_edge_backtest import run_price_edge_and_clv_report
 
     return run_price_edge_and_clv_report(days=days, limit_games=limit_games)
+
+
+@app.get("/api/ncaam/walkforward-weights")
+def get_ncaam_walkforward_weights(response: Response):
+    """Return latest weekly walk-forward weight study summary from DB."""
+    response.headers["Cache-Control"] = "public, max-age=120"
+    if os.getenv("REQUIRE_DATABASE") == "0":
+        return {"available": False, "status": "collecting"}
+    try:
+        from src.database import get_model_param
+
+        payload = get_model_param("ncaam_walkforward_weights")
+        if isinstance(payload, dict) and payload.get("mode") == "tune_weights":
+            return {"available": True, **payload}
+    except Exception:
+        pass
+    return {"available": False, "status": "collecting"}
 
 
 @app.api_route("/api/jobs/ingest_events/{league}", methods=["GET", "POST"])

@@ -1864,6 +1864,59 @@ def test_parlays_today_hardening_official_daily_days_ago_and_ev_floor(monkeypatc
     assert all(c["ev"] >= 0.02 for c in (body["high_confidence"] + body["payout_band"]))
 
 
+def test_odds_client_sharp_h2h_budgeted_and_ml_extraction(monkeypatch):
+    from src.models.odds_client import OddsAPIClient
+    from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+    from src.services.odds_selection_service import OddsSelectionService
+
+    monkeypatch.setenv("REQUIRE_DATABASE", "0")
+    monkeypatch.setenv("ODDS_API_KEY", "test-key")
+    client = OddsAPIClient()
+    calls = []
+
+    class FakeResp:
+        status_code = 200
+        headers = {"x-requests-remaining": "490", "x-requests-last": "1"}
+        text = ""
+
+        def json(self):
+            return [{"id": "ev1", "bookmakers": []}]
+
+    monkeypatch.setattr("src.models.odds_client.requests.get", lambda *a, **kw: calls.append(kw) or FakeResp())
+
+    # Outside prime h2h window (>240m) -> skips spending credits
+    monkeypatch.setattr(client, "_active_ncaam_tip_window", lambda horizon_hours=10: (2, 320.0))
+    res_skip = client.fetch_ncaam_sharp_h2h_budgeted()
+    assert res_skip["status"] == "outside_h2h_window"
+    assert res_skip["credits_spent"] == 0
+    assert len(calls) == 0
+
+    # Inside 4h window -> spends 1 credit for h2h, then hits fresh cache
+    monkeypatch.setattr(client, "_active_ncaam_tip_window", lambda horizon_hours=10: (2, 120.0))
+    res_live = client.fetch_ncaam_sharp_h2h_budgeted()
+    assert res_live["status"] == "ok"
+    assert res_live["credits_spent"] == 1
+    assert len(calls) == 1
+    assert calls[0]["params"]["markets"] == "h2h"
+
+    res_cached = client.fetch_ncaam_sharp_h2h_budgeted()
+    assert res_cached["status"] == "cache_fresh"
+    assert len(calls) == 1
+
+    # Model extracts Pinnacle ML prices and computes normalized no-vig probabilities
+    m = object.__new__(NCAAMMarketFirstModelV2)
+    m.odds_selector = OddsSelectionService()
+    sharp_ml = m._extract_sharp_ml_fields([
+        {"market_type": "MONEYLINE", "side": "HOME", "book": "Pinnacle", "price": -150},
+        {"market_type": "MONEYLINE", "side": "AWAY", "book": "Pinnacle", "price": 130},
+    ])
+    assert sharp_ml["_sharp_ml_book"] == "Pinnacle"
+    assert sharp_ml["_sharp_ml_home"] == -150
+    assert sharp_ml["_sharp_ml_away"] == 130
+    assert sharp_ml["_sharp_ml_prob_home"] + sharp_ml["_sharp_ml_prob_away"] == pytest.approx(1.0)
+    assert 0.56 < sharp_ml["_sharp_ml_prob_home"] < 0.60
+
+
 
 
 

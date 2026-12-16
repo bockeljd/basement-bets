@@ -96,6 +96,31 @@ class NCAAMMarketFirstModelV2(BaseModel):
         """Points the bettable retail line beats (+) or trails (-) the sharp benchmark line."""
         return compute_sharp_edge_pts(market, side, bet_line, sharp_spread_home=sharp_spread_home, sharp_total=sharp_total)
 
+    def _extract_sharp_ml_fields(self, raw_snaps: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Extract sharp benchmark moneyline prices and no-vig win probabilities."""
+        selector = getattr(self, "odds_selector", None)
+        if not raw_snaps or selector is None:
+            return {}
+        ml_h = selector.get_sharp_benchmark_snapshot(raw_snaps, "MONEYLINE", "HOME")
+        ml_a = selector.get_sharp_benchmark_snapshot(raw_snaps, "MONEYLINE", "AWAY")
+        out: Dict[str, Any] = {}
+        if ml_h and ml_h.get("price") is not None:
+            out["_sharp_ml_home"] = int(ml_h["price"])
+            out["_sharp_ml_book"] = ml_h.get("book")
+        if ml_a and ml_a.get("price") is not None:
+            out["_sharp_ml_away"] = int(ml_a["price"])
+            out.setdefault("_sharp_ml_book", ml_a.get("book"))
+        if "_sharp_ml_home" in out and "_sharp_ml_away" in out:
+            from src.utils.ev import implied_prob_american
+
+            ip_h = implied_prob_american(out["_sharp_ml_home"])
+            ip_a = implied_prob_american(out["_sharp_ml_away"])
+            if ip_h is not None and ip_a is not None and (ip_h + ip_a) > 0:
+                denom = float(ip_h + ip_a)
+                out["_sharp_ml_prob_home"] = float(ip_h) / denom
+                out["_sharp_ml_prob_away"] = float(ip_a) / denom
+        return out
+
     def __init__(self, aggressive: bool = False, cap_spread: float = None, cap_total: float = None, manual_adjustments: dict = None):
         """Initialize model with configurable parameters.
 
@@ -891,6 +916,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 sharp_total_val = float(sharp_total_under_snap['line_value'])
                 sharp_total_book = sharp_total_under_snap.get('book')
 
+            sharp_ml_fields = self._extract_sharp_ml_fields(raw_snaps)
+
             spread_target_home = consensus_spread['line_value'] if consensus_spread else None
             spread_target_away = (
                 consensus_spread_away['line_value']
@@ -945,6 +972,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 '_sharp_spread_book': sharp_spread_book,
                 '_sharp_total': sharp_total_val,
                 '_sharp_total_book': sharp_total_book,
+                **sharp_ml_fields,
                 # Movement / derived
                 '_market_consensus': mc,
                 'open_spread_home': (mc.get('open_spread_home') if mc else None),
@@ -983,6 +1011,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 if t_s and t_s.get('line_value') is not None:
                     market_snapshot['_sharp_total'] = float(t_s['line_value'])
                     market_snapshot['_sharp_total_book'] = t_s.get('book')
+            if raw_snaps and market_snapshot.get('_sharp_ml_prob_home') is None:
+                market_snapshot.update(self._extract_sharp_ml_fields(raw_snaps))
 
         # VALIDATION: If *both* spread and total are missing (or out of sane D1 bounds), we can't do anything.
         # Otherwise, proceed and only generate recommendations for markets with valid lines.
@@ -1935,11 +1965,23 @@ class NCAAMMarketFirstModelV2(BaseModel):
         if enable_heuristics:
             mu_spread_final -= fatigue_adj
 
-        # -- Automated Player-Level Injury Impact (computed here, applied outside situational cap) --
-        inj_spread_adj = float((injury_context or {}).get('spread_adj') or 0.0)
-        inj_total_adj = float((injury_context or {}).get('total_adj') or 0.0)
-        inj_spread_adj = max(-3.0, min(3.0, inj_spread_adj))
-        inj_total_adj = max(-3.0, min(0.5, inj_total_adj))
+        # -- Automated Player-Level Injury Impact (full adjustment on lagging power ratings, residual lag only on live market line) --
+        raw_inj_spread_adj = max(-3.0, min(3.0, float((injury_context or {}).get('spread_adj') or 0.0)))
+        raw_inj_total_adj = max(-3.0, min(0.5, float((injury_context or {}).get('total_adj') or 0.0)))
+        if raw_inj_spread_adj != 0.0:
+            raw_basement_line += raw_inj_spread_adj
+        inj_spread_mkt_scale = (
+            float(os.getenv("NCAAM_INJURY_MARKET_RESIDUAL_SCALE", "0.35"))
+            if has_spread
+            else 1.0
+        )
+        inj_total_mkt_scale = (
+            float(os.getenv("NCAAM_INJURY_TOTAL_RESIDUAL_SCALE", "0.40"))
+            if has_total
+            else 1.0
+        )
+        inj_spread_adj = round(raw_inj_spread_adj * inj_spread_mkt_scale, 2)
+        inj_total_adj = round(raw_inj_total_adj * inj_total_mkt_scale, 2)
         if inj_total_adj != 0.0 and mu_total_final is not None:
             mu_total_final += inj_total_adj
 
@@ -1959,7 +2001,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             if h_mom is not None and a_mom is not None:
                 mom_adj = max(-0.5, min(0.5, (h_mom - a_mom) * 2.5))
             h_inc = _safe_float(h_hasla.get('inc'))
-            a_inc = _safe_float(h_hasla.get('inc'))
+            a_inc = _safe_float(a_hasla.get('inc'))
             if h_inc is not None and a_inc is not None:
                 avg_inc = max(0.0, (h_inc + a_inc) / 2.0)
                 if avg_inc > 0.10:
@@ -2178,11 +2220,16 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "spread_home": market_snapshot.get("_sharp_spread_home"),
                 "total_book": market_snapshot.get("_sharp_total_book"),
                 "total": market_snapshot.get("_sharp_total"),
+                "ml_book": market_snapshot.get("_sharp_ml_book"),
+                "ml_home": market_snapshot.get("_sharp_ml_home"),
+                "ml_away": market_snapshot.get("_sharp_ml_away"),
                 "anchored_spread_home": market_snapshot.get("_anchored_spread_home"),
                 "anchored_total": market_snapshot.get("_anchored_total"),
             } if (
                 market_snapshot.get("_sharp_spread_home") is not None
                 or market_snapshot.get("_sharp_total") is not None
+                or market_snapshot.get("_sharp_ml_home") is not None
+                or market_snapshot.get("_sharp_ml_away") is not None
             ) else None,
             "weights": {
                 "torvik": round(float(w_base), 3),
@@ -2202,6 +2249,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "shooting_adj": round(float(shooting_adj), 2),
                 "injury_spread_adj": round(float(inj_spread_adj), 2),
                 "injury_total_adj": round(float(inj_total_adj), 2),
+                "raw_injury_spread_adj": round(float(raw_inj_spread_adj), 2),
+                "raw_injury_total_adj": round(float(raw_inj_total_adj), 2),
                 "fav_compression_adj": round(float(fav_compression_adj), 3),
                 "total_script_adj": round(float(total_script_adj), 3),
                 "blowout_sigma_add": round(float(blowout_sigma_add), 2),
@@ -2239,6 +2288,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             "fatigue_adj": fatigue_adj,
             "injury_spread_adj": inj_spread_adj,
             "injury_total_adj": inj_total_adj,
+            "raw_injury_spread_adj": raw_inj_spread_adj,
+            "raw_injury_total_adj": raw_inj_total_adj,
             "bell_curve_spread": bell_curve_spread,
             "bell_curve_total": bell_curve_total,
             "torvik_refresh": datetime.now().strftime('%Y-%m-%d %H:%M'),  # When Torvik data was fetched
@@ -2284,6 +2335,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             'shooting_adj': round(float(shooting_adj), 2),
             'injury_spread_adj': round(float(inj_spread_adj), 2),
             'injury_total_adj': round(float(inj_total_adj), 2),
+            'raw_injury_spread_adj': round(float(raw_inj_spread_adj), 2),
+            'raw_injury_total_adj': round(float(raw_inj_total_adj), 2),
             'closest_lean': closest_lean,
             'projected_home_score': proj_home_score,
             'projected_away_score': proj_away_score,
@@ -3138,6 +3191,14 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 wp = prob_home if side == 'HOME' else prob_away
                 ev = ev_home if side == 'HOME' else ev_away
 
+                sharp_ml_price = (
+                    market_snapshot.get('_sharp_ml_home') if side == 'HOME' else market_snapshot.get('_sharp_ml_away')
+                ) if isinstance(market_snapshot, dict) else None
+                sharp_prob_side = (
+                    market_snapshot.get('_sharp_ml_prob_home') if side == 'HOME' else market_snapshot.get('_sharp_ml_prob_away')
+                ) if isinstance(market_snapshot, dict) else None
+                sharp_ml_book = market_snapshot.get('_sharp_ml_book') if isinstance(market_snapshot, dict) else None
+
                 if side == 'HOME' and is_home_fav_parlay_leg and ev_home >= 0.015:
                     should_persist_ml = bool(team is not None and str(team).strip() != '')
                 else:
@@ -3148,6 +3209,14 @@ class NCAAMMarketFirstModelV2(BaseModel):
                         price=price,
                     )
                     should_persist_ml = should_persist_ml and team is not None and str(team).strip() != ''
+
+                    # Block standalone ML picks worse than both sharp no-vig prob and sharp price
+                    if should_persist_ml and sharp_prob_side is not None and not relax_gates:
+                        retail_ip = implied_prob_american(int(price))
+                        beats_sharp_prob = float(wp) >= (float(sharp_prob_side) - 0.005)
+                        beats_sharp_price = (retail_ip is not None) and (float(sharp_prob_side) > float(retail_ip))
+                        if not (beats_sharp_prob or beats_sharp_price):
+                            should_persist_ml = False
 
                     # Prevent correlated same-game double exposure: if we already persisted a SPREAD
                     # bet on the exact same team/side (either as best_rec or secondary rec), skip
@@ -3200,6 +3269,9 @@ class NCAAMMarketFirstModelV2(BaseModel):
                             "side": side, "raw_win_prob": prob_home_raw if side == "HOME" else 1.0-prob_home_raw,
                             "win_prob": wp, "price": price, "book": book,
                             "captured_at": (best_ml_home if side == "HOME" else best_ml_away)["captured_at"],
+                            "sharp_ml_book": sharp_ml_book,
+                            "sharp_ml_price": sharp_ml_price,
+                            "sharp_ml_prob": (round(float(sharp_prob_side), 4) if sharp_prob_side is not None else None),
                         }}
                         doc_ml = {
                             **{k: res.get(k) for k in ("event_id", "user_id", "analyzed_at", "model_version", "outputs_json", "narrative_json", "context_json")},

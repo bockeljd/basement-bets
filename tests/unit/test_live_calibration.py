@@ -221,7 +221,7 @@ def test_live_calibration_summary_auto_rebuilds_when_threshold_reached(monkeypat
     assert summary["brier_calibrated"] == 0.148
 
 
-def test_rebuild_live_calibration_returns_active_even_if_persist_fails(monkeypatch):
+def test_rebuild_live_calibration_returns_active_even_if_persist_fails(monkeypatch, tmp_path):
     from contextlib import contextmanager
     import src.database as db_mod
 
@@ -259,6 +259,7 @@ def test_rebuild_live_calibration_returns_active_even_if_persist_fails(monkeypat
     monkeypatch.setattr(db_mod, "upsert_model_param", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("readonly")))
     monkeypatch.setattr(lcs, "_ensure_table", lambda conn: None)
     monkeypatch.setattr(lcs, "grade_pending_live_snapshots", lambda conn=None: 0)
+    monkeypatch.setattr(lcs, "resolve_model_param_path", lambda fname: str(tmp_path / fname))
 
     res = lcs.rebuild_live_calibration(persist=True, season_start="2026-11-01")
     assert res["status"] == "calibrated"

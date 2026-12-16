@@ -375,3 +375,62 @@ def test_empty_pregame_pava_applies_symmetric_raw_shrinkage():
 
     p_late = model._calibrate_win_prob(0.60, is_early_season=False)
     assert p_early < p_late < 0.60
+
+
+def test_ncaam_calibration_main_publishes_and_guards_holdout_brier(monkeypatch, tmp_path):
+    from scripts import build_winprob_calibration_ncaam as builder
+
+    good_obs = [
+        Obs(p=0.58 if i % 2 == 0 else 0.42, y=1 if i % 2 == 0 else 0)
+        for i in range(100)
+    ]
+    out_file = tmp_path / "winprob_calibration_ncaam.json"
+    monkeypatch.setattr(builder, "evaluate_ncaam_candidates", lambda *a, **kw: {})
+    monkeypatch.setattr(builder, "_fetch_obs_for_window", lambda **kw: good_obs)
+    art = builder.main(days=90, min_obs=75, league="NCAAM", out_path=str(out_file))
+    assert art is not None
+    assert art["n_obs"] == 100
+    assert art["holdout_validation"]["passed"] is True
+    assert out_file.exists()
+
+    # Inverted holdout outcomes degrade Brier vs raw -> refuses to publish
+    bad_train = [Obs(p=0.70 if i % 2 == 0 else 0.30, y=1 if i % 2 == 0 else 0) for i in range(80)]
+    bad_hold = [Obs(p=0.80, y=0) for _ in range(20)]
+    out_bad = tmp_path / "bad_winprob.json"
+    monkeypatch.setattr(builder, "_fetch_obs_for_window", lambda **kw: bad_train + bad_hold)
+    blocked = builder.main(days=90, min_obs=75, league="NCAAM", out_path=str(out_bad))
+    assert blocked is None
+    assert not out_bad.exists()
+
+
+def test_walkforward_weights_api_endpoint(monkeypatch):
+    from fastapi.testclient import TestClient
+    from src import api as api_mod
+    from src.config import settings
+    import src.database as db
+
+    monkeypatch.setattr(settings, "BASEMENT_PASSWORD", "test-secret")
+    client = TestClient(api_mod.app)
+
+    monkeypatch.setenv("REQUIRE_DATABASE", "0")
+    resp_off = client.get("/api/ncaam/walkforward-weights", headers={"X-BASEMENT-KEY": "test-secret"})
+    assert resp_off.status_code == 200
+    assert resp_off.json()["available"] is False
+
+    monkeypatch.setenv("REQUIRE_DATABASE", "1")
+    monkeypatch.setattr(
+        db,
+        "get_model_param",
+        lambda key: {
+            "mode": "tune_weights",
+            "status": "recommendation_ready",
+            "n_games": 140,
+            "recommended_weights": {"NCAAM_W_BASE": 0.25, "NCAAM_W_KENPOM": 0.25, "NCAAM_W_HASLA": 0.08},
+        },
+    )
+    resp_on = client.get("/api/ncaam/walkforward-weights", headers={"X-BASEMENT-KEY": "test-secret"})
+    assert resp_on.status_code == 200
+    body = resp_on.json()
+    assert body["available"] is True
+    assert body["status"] == "recommendation_ready"
+    assert body["n_games"] == 140

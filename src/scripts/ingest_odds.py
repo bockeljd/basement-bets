@@ -17,17 +17,31 @@ def ingest_ncaam_sharp_odds(adapter: OddsAdapter) -> dict:
     status = str(res.get("status") or "unknown")
     source = str(res.get("source") or "skipped")
     events = res.get("events") or []
-    budget = res.get("budget") or {}
     credits_spent = int(res.get("credits_spent") or 0)
 
     stored_count = 0
     if source == "live" and events:
         stored_count = adapter.normalize_and_store(events, league="NCAAM", provider="odds_api")
 
+    h2h_res: dict = {"status": "skipped", "source": "skipped", "events": [], "credits_spent": 0}
+    h2h_stored = 0
+    try:
+        h2h_res = client.fetch_ncaam_sharp_h2h_budgeted()
+        h2h_events = h2h_res.get("events") or []
+        if h2h_res.get("source") == "live" and h2h_events:
+            h2h_stored = adapter.normalize_and_store(h2h_events, league="NCAAM", provider="odds_api")
+    except Exception as e:
+        print(f"[ingest_odds][sharp_h2h] failed (continuing): {e}")
+        h2h_res = {"status": "error", "source": "error", "events": [], "credits_spent": 0}
+
+    budget = h2h_res.get("budget") or res.get("budget") or {}
+    h2h_status = str(h2h_res.get("status") or "unknown")
+    total_spent = credits_spent + int(h2h_res.get("credits_spent") or 0)
+
     print(
         "[ingest_odds][sharp] "
-        f"status={status} source={source} events={len(events)} stored={stored_count} "
-        f"spent={credits_spent} day={budget.get('day_credits_used')}/{budget.get('daily_cap')} "
+        f"status={status} h2h={h2h_status} source={source} events={len(events)} stored={stored_count}+{h2h_stored} "
+        f"spent={total_spent} day={budget.get('day_credits_used')}/{budget.get('daily_cap')} "
         f"month={budget.get('month_credits_used')}/{budget.get('monthly_budget')} "
         f"api_remaining={budget.get('last_remaining')}"
     )
@@ -35,9 +49,9 @@ def ingest_ncaam_sharp_odds(adapter: OddsAdapter) -> dict:
     try:
         from src.scripts.update_data_health import upsert
         health_status = "ok" if status in ("ok", "cache_fresh", "no_upcoming_games") else "stale"
-        row_count = stored_count if source == "live" else len(events)
+        row_count = (stored_count if source == "live" else len(events)) + h2h_stored
         notes = (
-            f"status={status},source={source},spent={credits_spent},"
+            f"status={status},h2h={h2h_status},source={source},spent={total_spent},"
             f"day={budget.get('day_credits_used')}/{budget.get('daily_cap')},"
             f"month={budget.get('month_credits_used')}/{budget.get('monthly_budget')},"
             f"remaining={budget.get('last_remaining')}"
@@ -46,6 +60,7 @@ def ingest_ncaam_sharp_odds(adapter: OddsAdapter) -> dict:
     except Exception as e:
         print(f"[ingest_odds] sharp data_health upsert failed: {e}")
 
+    res["h2h"] = h2h_res
     return res
 
 def main():

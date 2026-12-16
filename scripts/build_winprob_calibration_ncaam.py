@@ -231,6 +231,7 @@ def _fetch_obs_for_window(
       AND m.win_prob IS NOT NULL
       AND m.outcome IS NOT NULL
       AND UPPER(COALESCE(m.pick, '')) NOT IN ('', 'NONE', 'NO BET', 'PASS')
+    ORDER BY COALESCE(e.start_time, m.analyzed_at) ASC, m.analyzed_at ASC
     """
     obs: List[Obs] = []
     with get_db_connection() as conn:
@@ -320,6 +321,42 @@ def evaluate_ncaam_candidates(days, cutoff, season_start, min_obs):
     return report
 
 
+def _validate_ncaam_holdout_brier(
+    obs: List[Obs],
+    days: int,
+    *,
+    blend_weight: float = 0.30,
+    max_brier_degradation: float = 0.002,
+) -> Dict[str, Any]:
+    """Check chronological 80/20 holdout Brier score before publishing an NCAAM curve."""
+    from src.utils.model_calibration import interpolate_pava_prob
+
+    if len(obs) < 60:
+        return {"checked": False, "passed": True, "n_obs": len(obs)}
+    split_idx = int(len(obs) * 0.8)
+    train = obs[:split_idx]
+    holdout = obs[split_idx:]
+    if len(train) < 40 or len(holdout) < 20:
+        return {"checked": False, "passed": True, "n_obs": len(obs)}
+
+    train_curve = fit_calibration_artifact(train, days=days, min_points=12)
+    brier_raw = sum((o.p - o.y) ** 2 for o in holdout) / len(holdout)
+    brier_cal_preds = [
+        interpolate_pava_prob(o.p, train_curve, min_obs=len(train), blend_weight=blend_weight)
+        for o in holdout
+    ]
+    brier_candidate = sum((p - o.y) ** 2 for p, o in zip(brier_cal_preds, holdout)) / len(holdout)
+    passed = brier_candidate <= (brier_raw + max_brier_degradation)
+    return {
+        "checked": True,
+        "passed": passed,
+        "train_n": len(train),
+        "holdout_n": len(holdout),
+        "brier_raw": round(brier_raw, 6),
+        "brier_candidate": round(brier_candidate, 6),
+    }
+
+
 def main(
     days: int = 30,
     out_path: str | None = None,
@@ -348,9 +385,12 @@ def main(
     obs: List[Obs] = []
     used_days = int(days)
     training_cutoff = datetime.now(timezone.utc)
+    market_report: Optional[Dict[str, Any]] = None
     if lg == "NCAAM":
-        evaluate_ncaam_candidates(max(windows), training_cutoff, season_start, int(min_obs))
-        return None
+        try:
+            market_report = evaluate_ncaam_candidates(max(windows), training_cutoff, season_start, int(min_obs))
+        except Exception as e:
+            print(f"[calibration:NCAAM] Candidate evaluation skipped ({e})")
 
     for w in windows:
         candidate = _fetch_obs_for_window(days=w, league=lg, season_start=season_start, training_cutoff=training_cutoff)
@@ -367,6 +407,19 @@ def main(
             return None
         raise SystemExit(msg)
 
+    holdout_check = None
+    if lg == "NCAAM":
+        holdout_check = _validate_ncaam_holdout_brier(obs, days=used_days)
+        if not holdout_check.get("passed", True):
+            msg = (
+                f"[calibration:NCAAM] Refusing to publish PAVA curve: holdout Brier degraded "
+                f"({holdout_check.get('brier_candidate')} > {holdout_check.get('brier_raw')})."
+            )
+            if allow_insufficient:
+                print(msg)
+                return None
+            raise SystemExit(msg)
+
     artifact = fit_calibration_artifact(obs, days=used_days, min_points=12)
     artifact["training_cutoff"] = training_cutoff.isoformat()
     artifact["fit_completed_at"] = datetime.now(timezone.utc).isoformat()
@@ -375,9 +428,15 @@ def main(
         artifact["season"] = season_label
     if season_start:
         artifact["season_start"] = season_start
+    if holdout_check:
+        artifact["holdout_validation"] = {
+            **holdout_check,
+            **({"market_candidates": market_report} if market_report else {}),
+        }
 
-    if not is_valid_winprob_calibration(artifact, min_obs=int(min_obs), min_max_pcal=0.52):
-        msg = f"[calibration:{lg}] Refusing to publish degenerate PAVA curve (max p_cal < 0.52 across {len(obs)} obs)."
+    min_max_pcal = 0.55 if lg == "NCAAM" else 0.52
+    if not is_valid_winprob_calibration(artifact, min_obs=int(min_obs), min_max_pcal=min_max_pcal):
+        msg = f"[calibration:{lg}] Refusing to publish degenerate PAVA curve (max p_cal < {min_max_pcal} across {len(obs)} obs)."
         if allow_insufficient:
             print(msg)
             return None

@@ -2816,3 +2816,140 @@ def test_normalize_history_row_computes_close_price_and_clv_cents():
     assert ml_row["close_price"] == -110
     # 110/210 (52.38%) - 100/220 (45.45%) -> +6.93 cents
     assert ml_row["clv_cents"] == pytest.approx(6.93, abs=0.05)
+
+
+def test_injury_service_excludes_redshirt_and_dampens_stale_reports():
+    from datetime import timedelta
+
+    svc = InjuryService()
+    roster = [{"player_name": "Star Guard", "metrics": {"min_pct": 85, "usg": 30, "ortg": 120, "ppg": 19.5}}]
+
+    # Season-long / redshirt absences must be treated as already priced in (0 impact, no sigma inflation)
+    priced = svc.evaluate_injuries(
+        [
+            {"team": "Duke", "player": "Star Guard", "status": "Out for season", "description": "Knee"},
+            {"team": "Duke", "player": "Backup Wing", "status": "Redshirt", "description": "Medical redshirt"},
+        ],
+        "Duke",
+        "North Carolina",
+        home_players=roster,
+    )
+    assert priced["priced_in_count"] == 2
+    assert priced["home_out_count"] == 0
+    assert priced["spread_adj"] == 0.0
+    assert priced["total_adj"] == 0.0
+    assert priced["sigma_mult"] == 1.0
+    assert priced["injuries"][0].get("priced_in") is True
+
+    # Stale >72h report is damped relative to fresh report
+    fresh_ts = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    stale_ts = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+    fresh = svc.evaluate_injuries(
+        [{"team": "Duke", "player": "Star Guard", "status": "Out", "reported_at": fresh_ts}],
+        "Duke",
+        "North Carolina",
+        home_players=roster,
+    )
+    stale = svc.evaluate_injuries(
+        [{"team": "Duke", "player": "Star Guard", "status": "Out", "reported_at": stale_ts}],
+        "Duke",
+        "North Carolina",
+        home_players=roster,
+    )
+    assert fresh["spread_adj"] > 0.0
+    assert stale["spread_adj"] == pytest.approx(round(fresh["spread_adj"] * 0.35, 2), abs=0.15)
+    assert stale["spread_adj"] < fresh["spread_adj"]
+
+
+def test_ncaam_model_damps_injury_on_market_line_and_uses_away_hasla_inc():
+    model = NCAAMMarketFirstModelV2()
+    model.kenpom_client = MagicMock()
+    model.kenpom_client.get_player_stats_for_team.return_value = []
+    model.kenpom_client.get_team_rating.return_value = None
+    model.kenpom_client.get_team_player_agg.return_value = None
+    model.kenpom_client.calculate_kenpom_adjustment.return_value = {"summary": "KenPom data not available"}
+    model.kenpom_client.get_home_court.return_value = None
+    model.geo_service = MagicMock()
+    model.geo_service.get_altitude_adjustment.return_value = 0.0
+    model.geo_service.calculate_distance.return_value = 100
+    model.news_service = MagicMock()
+    model.news_service.fetch_game_context.return_value = {}
+    model.news_service.summarize_impact.return_value = ""
+    model._get_council_verdict = lambda *a, **kw: None
+    model._get_market_consensus = lambda *a, **kw: None
+    model._load_winprob_calibration = lambda: {"points": []}
+    model._load_adaptive_learning = lambda: {}
+    model._calculate_shooting_regression = lambda *a, **kw: 0.0
+    model._calculate_situational_spots = lambda *a, **kw: 0.0
+    model._calculate_fatigue_penalty = lambda *a, **kw: 0.0
+    model._apply_referee_signal = lambda eid, mu, **kw: mu
+    model._get_matchup_referees = lambda *a, **kw: None
+
+    model.injury_service = MagicMock()
+    model.injury_service.get_matchup_injuries.return_value = {
+        "has_injuries": True,
+        "injuries": [{"player": "Star", "status": "Out"}],
+        "home_out_count": 1,
+        "away_out_count": 0,
+        "gtd_count": 0,
+        "sigma_mult": 1.0,
+        "spread_adj": 2.0,
+        "total_adj": -1.0,
+    }
+    model.torvik_service = MagicMock()
+    model.torvik_service.get_projection.return_value = {
+        "lean": "Home",
+        "margin": 4.0,
+        "official_margin": 4.0,
+        "total": 144.0,
+    }
+    model.torvik_service.get_matchup_team_stats.return_value = {
+        "game_tempo": 68.0,
+        "home": {"luck": 0.0, "continuity": 0.75, "record": "12-4"},
+        "away": {"luck": 0.0, "continuity": 0.75, "record": "12-4"},
+    }
+
+    def _run_with_inc(home_inc: float, away_inc: float):
+        model.haslametrics_client = MagicMock()
+        model.haslametrics_client.calculate_projection.return_value = {
+            "available": True,
+            "margin": 4.0,
+            "total": 144.0,
+            "home": {"inc": home_inc},
+            "away": {"inc": away_inc},
+        }
+        return model.analyze(
+            event_id="evt_inj_hasla",
+            event_context={
+                "id": "evt_inj_hasla",
+                "home_team": "Duke",
+                "away_team": "UNC",
+                "start_time": "2027-01-15T23:00:00Z",
+                "neutral_site": False,
+            },
+            market_snapshot={
+                "spread_home": -4.0,
+                "spread_price_home": -110,
+                "spread_price_away": -110,
+                "total": 144.0,
+                "total_over_price": -110,
+                "total_under_price": -110,
+            },
+            relax_gates=True,
+            persist=False,
+        )
+
+    res_away_volatile = _run_with_inc(0.0, 0.30)
+    res_home_volatile = _run_with_inc(0.30, 0.0)
+    res_baseline = _run_with_inc(0.0, 0.0)
+
+    # Away Haslametrics inconsistency must inflate sigma_spread symmetrically with Home inconsistency
+    assert res_away_volatile["debug"]["sigma_spread"] > res_baseline["debug"]["sigma_spread"]
+    assert res_away_volatile["debug"]["sigma_spread"] == pytest.approx(res_home_volatile["debug"]["sigma_spread"], rel=1e-4)
+
+    # Injury spread/total applied to market line uses residual lag scale (0.35 / 0.40), not 1.0x
+    dbg = res_baseline["debug"]
+    assert dbg["raw_injury_spread_adj"] == pytest.approx(2.0)
+    assert dbg["injury_spread_adj"] == pytest.approx(0.70)
+    assert dbg["raw_injury_total_adj"] == pytest.approx(-1.0)
+    assert dbg["injury_total_adj"] == pytest.approx(-0.40)

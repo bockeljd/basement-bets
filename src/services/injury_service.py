@@ -48,6 +48,49 @@ def _safe_num(val: Any) -> Optional[float]:
         return None
 
 
+def _is_long_term_priced_in(status: Optional[str], desc: Optional[str] = None) -> bool:
+    """Return True for season-long, redshirt, or long-term absences already priced into market odds."""
+    text = f"{status or ''} {desc or ''}".strip().lower()
+    if not text:
+        return False
+    return any(
+        tok in text
+        for tok in (
+            "redshirt",
+            "medical redshirt",
+            "out for season",
+            "out for the season",
+            "for season",
+            "season-ending",
+            "season ending",
+            "academically ineligible",
+        )
+    )
+
+
+def _freshness_scale(reported_at: Any, now_utc: datetime) -> float:
+    """Dampen older injury reports (>72h) that sportsbooks have already absorbed into market lines."""
+    if not reported_at:
+        return 1.0
+    parsed: Optional[datetime] = None
+    if isinstance(reported_at, datetime):
+        parsed = reported_at
+    elif isinstance(reported_at, str):
+        raw = reported_at.strip()
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(raw)
+        except ValueError:
+            return 1.0
+    if parsed is None:
+        return 1.0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    age_seconds = (now_utc - parsed.astimezone(timezone.utc)).total_seconds()
+    return 0.35 if age_seconds > 72.0 * 3600.0 else 1.0
+
+
 def classify_injury_severity(status: Optional[str]) -> str:
     """Classify injury status string into OUT, DOUBTFUL, QUESTIONABLE, or INFO."""
     s = str(status or "").strip().lower()
@@ -423,10 +466,12 @@ class InjuryService:
         home_out = 0
         away_out = 0
         gtd_count = 0
+        priced_in_count = 0
         home_impact_pts = 0.0
         away_impact_pts = 0.0
         impact_players: List[Dict[str, Any]] = []
         cleaned: List[Dict[str, Any]] = []
+        now_utc = datetime.now(timezone.utc)
 
         # Stored reports are newest first. A later status replaces the earlier
         # report for that player before counts, uncertainty, or points are updated.
@@ -437,6 +482,7 @@ class InjuryService:
             team_ref = item.get("team_id") or item.get("team") or ""
             desc = item.get("description") or item.get("injury") or ""
             sev = classify_injury_severity(status)
+            priced_in = _is_long_term_priced_in(status, desc)
 
             side = None
             if _team_names_match(self.matcher, team_ref, home_team):
@@ -452,7 +498,9 @@ class InjuryService:
                 seen_players.add(identity)
 
             sev_weight = 0.0
-            if sev == "OUT":
+            if priced_in:
+                priced_in_count += 1
+            elif sev == "OUT":
                 sev_weight = 1.0
                 if side == "home":
                     home_out += 1
@@ -468,13 +516,14 @@ class InjuryService:
                 sev_weight = 0.25
                 gtd_count += 1
 
+            fresh_scale = _freshness_scale(item.get("reported_at"), now_utc)
             est_pts = 0.0
             if sev_weight > 0 and side in ("home", "away"):
                 roster = home_players if side == "home" else away_players
                 raw_pts, player_meta = self._estimate_player_point_impact_details(
                     player, roster, desc=desc
                 )
-                est_pts = round(raw_pts * sev_weight, 2)
+                est_pts = round(raw_pts * sev_weight * fresh_scale, 2)
                 if side == "home":
                     home_impact_pts += est_pts
                 else:
@@ -501,6 +550,7 @@ class InjuryService:
                     "severity": sev,
                     "detail": desc,
                     "est_pts": est_pts if est_pts > 0 else None,
+                    **({"priced_in": True} if priced_in else {}),
                 }
             )
 
@@ -527,6 +577,7 @@ class InjuryService:
             "home_out_count": home_out,
             "away_out_count": away_out,
             "gtd_count": gtd_count,
+            "priced_in_count": priced_in_count,
             "sigma_mult": sigma_mult,
             "home_impact_pts": home_impact_pts,
             "away_impact_pts": away_impact_pts,

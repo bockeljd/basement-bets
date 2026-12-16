@@ -3,7 +3,13 @@ import io
 import json
 import urllib.error
 
-from src.services.notification_service import format_locked_picks_text, notify_locked_picks
+from src.services.notification_service import (
+    format_locked_parlay_text,
+    format_locked_picks_text,
+    get_notification_channel_status,
+    notify_locked_parlay,
+    notify_locked_picks,
+)
 
 
 class _DummyResp:
@@ -110,3 +116,58 @@ def test_notify_locked_picks_dispatches_and_isolates_failures(monkeypatch):
     assert hook_payload["event"] == "ncaam_picks_locked"
     assert hook_payload["count"] == 1
     assert hook_payload["picks"][0]["start_time"] == "2026-12-05T00:00:00+00:00"
+
+
+def test_notification_channel_status_and_locked_parlay_alerts(monkeypatch):
+    monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    monkeypatch.delenv("PICK_ALERT_WEBHOOK_URL", raising=False)
+
+    assert get_notification_channel_status() == {"configured": False, "channels": []}
+
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/hook")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot999")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    assert get_notification_channel_status() == {"configured": True, "channels": ["Discord", "Telegram"]}
+
+    parlay = {
+        "kind": "ML2",
+        "american_odds": 165,
+        "legs": [
+            {
+                "selection": "Duke",
+                "market_type": "MONEYLINE",
+                "price": -145,
+                "book": "FanDuel",
+                "away_team": "UNC",
+                "home_team": "Duke",
+                "start_time": "2026-12-16T23:00:00Z",
+            },
+            {
+                "selection": "Kansas -3.5",
+                "market_type": "SPREAD",
+                "market_line": -3.5,
+                "price": -110,
+                "book": "FanDuel",
+                "away_team": "Baylor",
+                "home_team": "Kansas",
+                "start_time": "2026-12-17T01:00:00Z",
+            },
+        ],
+    }
+    text = format_locked_parlay_text(parlay)
+    assert "NCAAM ML2 Parlay Locked (+165)" in text
+    assert "Duke (-145)" in text
+    assert "Kansas -3.5 (-110)" in text
+
+    posted = []
+    monkeypatch.setattr(
+        "src.services.notification_service._post_json",
+        lambda url, payload, timeout=5.0: posted.append((url, payload)),
+    )
+    res = notify_locked_parlay(parlay)
+    assert res["skipped"] is False
+    assert res["sent"] == ["discord", "telegram"]
+    assert len(posted) == 2
+    assert "NCAAM ML2 Parlay Locked (+165)" in posted[0][1]["content"]

@@ -101,6 +101,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   const [rowTopPicksByKey, setRowTopPicksByKey] = useState({});
   const [matchupProfiles, setMatchupProfiles] = useState({});
   const [dataHealth, setDataHealth] = useState([]);
+  const [dataHealthAlerts, setDataHealthAlerts] = useState(null);
   const [publicationStatus, setPublicationStatus] = useState(
     () => loadCache('/api/ncaam/publication-status', { date: getTodayEtStr() })?.payload || null
   );
@@ -198,6 +199,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         applyMatchupProfiles(cachedBundle.matchup_profiles);
         if (Array.isArray(cachedBundle.data_health?.items)) {
           setDataHealth(cachedBundle.data_health.items);
+          if (cachedBundle.data_health.alerts) setDataHealthAlerts(cachedBundle.data_health.alerts);
         }
       } else {
         const cachedBoard = loadCache('/api/board', boardParams);
@@ -226,6 +228,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         const cachedHealth = loadCache('/api/data-health');
         if (Array.isArray(cachedHealth?.payload?.items)) {
           setDataHealth(cachedHealth.payload.items);
+          if (cachedHealth.payload.alerts) setDataHealthAlerts(cachedHealth.payload.alerts);
         }
       }
     }
@@ -253,6 +256,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           if (controller.signal.aborted || scheduleReqSeqRef.current !== reqSeq) return;
           if (Array.isArray(healthRes?.data?.items)) {
             setDataHealth(healthRes.data.items);
+            if (healthRes.data.alerts) setDataHealthAlerts(healthRes.data.alerts);
           }
         })
         .catch(() => {});
@@ -312,6 +316,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
             applyMatchupProfiles(b.matchup_profiles);
             if (Array.isArray(b.data_health?.items)) {
               setDataHealth(b.data_health.items);
+              if (b.data_health.alerts) setDataHealthAlerts(b.data_health.alerts);
             }
           } else {
             ({ boardRes, topPicksRes, mlbRes } = await fetchLegacySchedule());
@@ -1425,6 +1430,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                 <TodayDataHealthStrip
                   embedded
                   dataHealth={dataHealth}
+                  alertStatus={dataHealthAlerts}
                   edges={edges}
                   leagueFilter={leagueFilter}
                   onOpenKenpomUpload={() => {

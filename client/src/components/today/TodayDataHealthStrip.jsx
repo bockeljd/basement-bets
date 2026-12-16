@@ -173,6 +173,7 @@ export const summarizeDataHealth = (dataHealth = [], edges = [], leagueFilter = 
 
 const TodayDataHealthStrip = ({
   dataHealth = [],
+  alertStatus = null,
   edges = [],
   leagueFilter = 'NCAAM',
   onOpenKenpomUpload,
@@ -229,6 +230,25 @@ const TodayDataHealthStrip = ({
           {leagueFilter === 'NCAAM' && !kenpomOk && (
             <span className="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] font-semibold">
               KenPom Needs Update
+            </span>
+          )}
+
+          {alertStatus && typeof alertStatus === 'object' && (
+            <span
+              className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                alertStatus.configured
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-slate-900 border-slate-700 text-slate-400'
+              }`}
+              title={
+                alertStatus.configured
+                  ? `Lock alerts enabled via ${(alertStatus.channels || []).join(', ')}`
+                  : 'No Discord, Telegram, or generic webhook configured for pick/parlay lock alerts'
+              }
+            >
+              {alertStatus.configured
+                ? `Alerts: ${(alertStatus.channels || []).join(', ')}`
+                : 'Alerts: Off'}
             </span>
           )}
         </div>

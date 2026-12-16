@@ -127,6 +127,7 @@ export default function Picks({ onAddBet }) {
   const [gradeMessage, setGradeMessage] = useState(null);
   const [rawParlays, setRawParlays] = useState(initialParlays);
   const [parlayError, setParlayError] = useState(false);
+  const [walkforward, setWalkforward] = useState(null);
   const [showEarlier, setShowEarlier] = useState(false);
   const [historyTab, setHistoryTab] = useState('all'); // all | main | risk | parlays
   const [clvDim, setClvDim] = useState('market'); // market | conviction | timing
@@ -251,6 +252,20 @@ export default function Picks({ onAddBet }) {
       active = false;
     };
   }, [updated, season]);
+
+  useEffect(() => {
+    if (!updated) return;
+    let active = true;
+    api
+      .get('/api/ncaam/walkforward-weights')
+      .then(({ data }) => {
+        if (active && data && typeof data === 'object') setWalkforward(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [updated]);
 
   const seasonParlays = useMemo(
     () => (rawParlays ? computeParlayAnalytics(rawParlays, { selectedSeason: season }) : null),
@@ -627,6 +642,20 @@ export default function Picks({ onAddBet }) {
                 <p className="text-xs text-slate-400">
                   Live since {shortDate(updateStartDay)} · Simulated results at $10 per bet.
                 </p>
+                {walkforward?.available && (
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Weekly weight check ({walkforward.n_games ?? 0} games):{' '}
+                    {walkforward.recommended_weights ? (
+                      <span className="text-emerald-300 font-medium">
+                        suggests Torvik {Math.round(Number(walkforward.recommended_weights.NCAAM_W_BASE || 0) * 100)}% / KenPom {Math.round(Number(walkforward.recommended_weights.NCAAM_W_KENPOM || 0) * 100)}% / Hasla {Math.round(Number(walkforward.recommended_weights.NCAAM_W_HASLA || 0) * 100)}%
+                      </span>
+                    ) : walkforward.status === 'keep_defaults' ? (
+                      <span className="text-slate-300">current Torvik/KenPom/Hasla weights outperforming alternatives</span>
+                    ) : (
+                      <span>collecting {walkforward.n_games ?? 0}/{walkforward.min_bets ?? 75} games</span>
+                    )}
+                  </p>
+                )}
               </div>
               {recentForm.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
