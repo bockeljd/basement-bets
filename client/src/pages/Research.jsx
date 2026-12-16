@@ -55,6 +55,7 @@ import {
   fetchWithRetry,
   mapTopPicksPayload,
   officialSlatePlays,
+  sortPlaysByLivePriority,
 } from '../components/today/todayHelpers';
 import '../styles/todayDashboard.css';
 
@@ -468,6 +469,20 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   }, [edges, selectedDate]);
 
   const lastLivePollAtRef = useRef(0);
+  const [lastLivePollAt, setLastLivePollAt] = useState(null);
+  const [liveNowTick, setLiveNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!hasActiveLiveWindow || !lastLivePollAt) return undefined;
+    const t = setInterval(() => setLiveNowTick(Date.now()), 15000);
+    return () => clearInterval(t);
+  }, [hasActiveLiveWindow, lastLivePollAt]);
+
+  useEffect(() => {
+    if (hasActiveLiveWindow && !lastLivePollAt) {
+      setLastLivePollAt(Date.now());
+    }
+  }, [hasActiveLiveWindow, lastLivePollAt]);
 
   // Quietly poll live scores (zero-DB ESPN feed every 45s for NCAAM; 3m fallback for other leagues)
   useEffect(() => {
@@ -486,6 +501,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           });
           if (active && Array.isArray(res?.data?.games)) {
             setEdges((prev) => mergeLiveScoresIntoBoard(prev, res.data.games));
+            setLastLivePollAt(Date.now());
           }
         } else {
           const res = await api.get('/api/board', {
@@ -493,6 +509,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           });
           if (active && Array.isArray(res?.data)) {
             setEdges(dedupeBoardGames(res.data));
+            setLastLivePollAt(Date.now());
           }
         }
       } catch {
@@ -1018,8 +1035,9 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
 
   const filteredTopPlays = useMemo(() => {
     const nowMs = Date.now();
-    return scopedTopPlays.filter(({ game, rec, conf }) => {
+    const filtered = scopedTopPlays.filter(({ game, rec, conf, context }) => {
       const mkt = String(rec?.bet_type || rec?.market_type || '').toUpperCase();
+      if (pickTypeFilter === 'live') return getLiveGameStatus(game, rec, context).isLive;
       if (pickTypeFilter === 'spread') return mkt === 'SPREAD' || mkt === 'SPREAD_1H';
       if (pickTypeFilter === 'total') return mkt === 'TOTAL' || mkt === 'TOTAL_1H';
       if (pickTypeFilter === 'ml') return mkt === 'MONEYLINE' || mkt === 'ML';
@@ -1031,17 +1049,20 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       }
       return true;
     });
+    return sortPlaysByLivePriority(filtered);
   }, [scopedTopPlays, pickTypeFilter]);
 
   const pickFilterCounts = useMemo(() => {
     const nowMs = Date.now();
+    let live = 0;
     let spread = 0;
     let total = 0;
     let ml = 0;
     let first_half = 0;
     let high_conf = 0;
     let soon = 0;
-    scopedTopPlays.forEach(({ game, rec, conf }) => {
+    scopedTopPlays.forEach(({ game, rec, conf, context }) => {
+      if (getLiveGameStatus(game, rec, context).isLive) live += 1;
       const mkt = String(rec?.bet_type || rec?.market_type || '').toUpperCase();
       if (mkt === 'SPREAD' || mkt === 'SPREAD_1H') spread += 1;
       else if (mkt === 'TOTAL' || mkt === 'TOTAL_1H') total += 1;
@@ -1053,6 +1074,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     });
     return {
       all: scopedTopPlays.length,
+      live,
       high_conf,
       spread,
       total,
@@ -1520,12 +1542,13 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               onUpdate={setPublicationStatus}
             />
           )}
-          {(scopedTopPlays.length > 1 || actionablePlays.length > top6SlatePlays.length) && (
+          {(scopedTopPlays.length > 1 || actionablePlays.length > top6SlatePlays.length || (hasActiveLiveWindow && slateSummary.liveCount > 0)) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               {scopedTopPlays.length > 1 ? (
                 <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter best bets">
                   {[
                     { id: 'all', label: `All (${pickFilterCounts.all})`, show: true },
+                    { id: 'live', label: `Live (${pickFilterCounts.live})`, show: pickFilterCounts.live > 0 || pickTypeFilter === 'live' },
                     { id: 'high_conf', label: `Strongest (${pickFilterCounts.high_conf})`, show: pickFilterCounts.high_conf > 0 || pickTypeFilter === 'high_conf' },
                     { id: 'spread', label: `Spreads (${pickFilterCounts.spread})`, show: pickFilterCounts.spread > 0 || pickTypeFilter === 'spread' },
                     { id: 'total', label: `Over / Under (${pickFilterCounts.total})`, show: pickFilterCounts.total > 0 || pickTypeFilter === 'total' },
@@ -1557,19 +1580,31 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                 <span />
               )}
 
-              {actionablePlays.length > top6SlatePlays.length && (
-                <button
-                  type="button"
-                  onClick={() => setPickViewMode((m) => (m === 'top6' ? 'all' : 'top6'))}
-                  className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
-                >
-                  {pickViewMode === 'top6'
-                    ? `Show all ${actionablePlays.length} qualified bets`
-                    : leagueFilter === 'NCAAM' && top6SlatePlays.length < 6
-                      ? 'Show official picks only'
-                      : 'Show Top 6 only'}
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-3">
+                {hasActiveLiveWindow && slateSummary.liveCount > 0 && lastLivePollAt && (() => {
+                  const ageSecs = Math.max(0, Math.round((liveNowTick - lastLivePollAt) / 1000));
+                  const ageText = ageSecs < 60 ? `${ageSecs}s ago` : `${Math.round(ageSecs / 60)}m ago`;
+                  return (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-rose-200/90">
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
+                      <span>Live scores · {ageText}</span>
+                    </span>
+                  );
+                })()}
+                {actionablePlays.length > top6SlatePlays.length && (
+                  <button
+                    type="button"
+                    onClick={() => setPickViewMode((m) => (m === 'top6' ? 'all' : 'top6'))}
+                    className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
+                  >
+                    {pickViewMode === 'top6'
+                      ? `Show all ${actionablePlays.length} qualified bets`
+                      : leagueFilter === 'NCAAM' && top6SlatePlays.length < 6
+                        ? 'Show official picks only'
+                        : 'Show Top 6 only'}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -1586,7 +1621,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
               </h3>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
                 {actionablePlays.length === 0
-                  ? 'None of today’s games have a strong enough edge on DraftKings or FanDuel yet.'
+                  ? 'None of today’s games have a strong enough edge yet.'
                   : scopedTopPlays.length > 0
                     ? 'Try switching back to All bets.'
                     : 'No Top 6 picks yet.'}

@@ -3308,3 +3308,83 @@ export function summarizeParlayLiveStatus(legs, gamesById, gamesByMatchup, combo
     upcomingCount,
   };
 }
+
+/**
+ * Extract up to 2 short, plain-English "why" signals for a pre-game Best Bet tile.
+ */
+export const getPlayCardWhySignals = (rec = null, context = null) => {
+  if (!rec || typeof rec !== 'object') return [];
+  const signals = [];
+  const bt = String(rec.bet_type || rec.market_type || rec.market || '').toUpperCase();
+  const isTotal = bt === 'TOTAL' || bt === 'TOTAL_1H';
+  const agreeRaw = isTotal
+    ? (rec.conviction_sources_total ?? context?.conviction_sources_total)
+    : (rec.conviction_sources ?? context?.conviction_sources);
+  const agreeN = Number(agreeRaw);
+  if (Number.isFinite(agreeN) && agreeN >= 2) {
+    signals.push(`${Math.min(3, Math.round(agreeN))}/3 models agree`);
+  }
+
+  const sharpEdge = toNum(rec.sharp_edge_pts);
+  const sharpBook = String(rec.sharp_book || '').trim();
+  if (sharpEdge !== null && sharpEdge >= 0.5) {
+    signals.push(sharpBook ? `Beats ${sharpBook} ${fmtSigned(sharpEdge, 1)}` : `Sharp edge ${fmtSigned(sharpEdge, 1)}`);
+  }
+
+  const tags = Array.isArray(rec.movement_tags) ? rec.movement_tags : [];
+  if (signals.length < 2 && tags.includes('rlm_confirmed')) {
+    signals.push('Sharp line move aligned');
+  } else if (signals.length < 2 && tags.includes('sharp_backing')) {
+    signals.push('Sharp money aligned');
+  }
+
+  if (
+    signals.length < 2 &&
+    (tags.includes('top_down_spread_edge') || tags.includes('top_down_total_edge'))
+  ) {
+    signals.push('Best market price');
+  }
+
+  return signals.slice(0, 2);
+};
+
+/**
+ * Compute simulated bet profit in dollars for WON / LOST / PUSH given American odds.
+ */
+export const getSimulatedBetPayout = (price, verdict, stake = 10) => {
+  const s = Number(stake);
+  if (!Number.isFinite(s) || s <= 0) return null;
+  const v = String(verdict || '').toUpperCase();
+  if (v === 'PUSH') return 0;
+  if (v === 'LOST') return -s;
+  if (v === 'WON') {
+    const p = Number(price);
+    if (!Number.isFinite(p) || p === 0) return null;
+    return p > 0 ? s * (p / 100) : s * (100 / Math.abs(p));
+  }
+  return null;
+};
+
+/**
+ * Prioritize live plays first, upcoming plays second, and final/settled plays last,
+ * preserving slateRank ordering inside each tier.
+ */
+export const sortPlaysByLivePriority = (plays = []) => {
+  const list = Array.isArray(plays) ? plays : [];
+  const tierFor = (item) => {
+    const status = getLiveGameStatus(item?.game, item?.rec, item?.context);
+    if (status.isLive && !status.isBetSettled) return 0;
+    if (!status.isLive && !status.isFinal && !status.isBetSettled) return 1;
+    return 2;
+  };
+  return list
+    .map((item, idx) => ({ item, idx, tier: tierFor(item) }))
+    .sort((a, b) => {
+      if (a.tier !== b.tier) return a.tier - b.tier;
+      const rankA = a.item?.slateRank ?? a.idx;
+      const rankB = b.item?.slateRank ?? b.idx;
+      if (rankA !== rankB) return Number(rankA) - Number(rankB);
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.item);
+};

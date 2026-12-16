@@ -147,33 +147,45 @@ function ComboCard({
             <div className={`flex items-center gap-1 px-2 py-1 rounded-md border font-black text-[10px] uppercase tracking-wider ${surface.badgeCls}`}>
               {out}
             </div>
-          ) : (parlayLive.hasLive || parlayLive.hasAnyScore) && parlayLive.trendLabel ? (
-            <div
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-bold ${
-                parlayLive.trendTone === 'win'
-                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                  : parlayLive.trendTone === 'loss'
-                    ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
-                    : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-              }`}
-            >
-              {parlayLive.hasLive && (
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
-              )}
-              {parlayLive.trendTone === 'win' ? (
-                <TrendingUp size={12} aria-hidden="true" />
-              ) : parlayLive.trendTone === 'loss' ? (
-                <TrendingDown size={12} aria-hidden="true" />
-              ) : (
-                <Activity size={12} aria-hidden="true" />
-              )}
-              <span>
-                {parlayLive.hasLive ? 'LIVE · ' : ''}
-                {parlayLive.trendLabel}
-                {liveProbText}
-              </span>
-            </div>
-          ) : null}
+          ) : (parlayLive.hasLive || parlayLive.hasAnyScore || parlayLive.wonCount > 0 || parlayLive.lostCount > 0) ? (() => {
+            const isBusted = parlayLive.lostCount > 0;
+            const isAllCashed = legs.length > 0 && parlayLive.wonCount === legs.length;
+            const sweatTone = isBusted ? 'loss' : isAllCashed ? 'win' : parlayLive.trendTone;
+            const sweatLabel = isBusted
+              ? `Parlay Busted · ${parlayLive.lostCount} leg missed`
+              : isAllCashed
+                ? `All ${legs.length} Legs Cashed`
+                : parlayLive.wonCount > 0 && parlayLive.liveCount > 0
+                  ? `${parlayLive.wonCount}/${legs.length} Cashed · ${parlayLive.liveCount} Live${liveProbText}`
+                  : parlayLive.wonCount > 0
+                    ? `${parlayLive.wonCount}/${legs.length} Cashed · ${parlayLive.upcomingCount} Upcoming${liveProbText}`
+                    : parlayLive.liveCount > 0
+                      ? `LIVE · ${parlayLive.liveCount}/${legs.length} Active${liveProbText}${parlayLive.trendLabel ? ` · ${parlayLive.trendLabel}` : ''}`
+                      : `${parlayLive.trendLabel || 'In Progress'}${liveProbText}`;
+            return (
+              <div
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-[11px] font-bold ${
+                  sweatTone === 'win'
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : sweatTone === 'loss'
+                      ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                      : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                }`}
+              >
+                {parlayLive.hasLive && !isBusted && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" aria-hidden="true" />
+                )}
+                {sweatTone === 'win' ? (
+                  <TrendingUp size={12} aria-hidden="true" />
+                ) : sweatTone === 'loss' ? (
+                  <TrendingDown size={12} aria-hidden="true" />
+                ) : (
+                  <Activity size={12} aria-hidden="true" />
+                )}
+                <span>{sweatLabel}</span>
+              </div>
+            );
+          })() : null}
           <div className={`flex items-center gap-1 px-2 py-1 rounded-md border ${ac.bg} ${ac.border}`}>
             <TrendingUp size={13} className={ac.text} />
             <span className={`text-xs font-bold ${ac.text}`}>+{fmtPct(c?.ev)} Edge</span>
@@ -382,13 +394,16 @@ function ComboCard({
                         )}
                       </div>
                       <div
-                        className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                        className="relative w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
                         role="progressbar"
                         aria-label={`Live progress for ${legMatchupDisplay || 'parlay leg'}`}
                         aria-valuenow={liveInfo.progressPct || 0}
                         aria-valuemin={0}
                         aria-valuemax={100}
                       >
+                        {!liveInfo.isFirstHalfBet && (
+                          <span aria-hidden="true" className="absolute top-0 bottom-0 left-1/2 w-px bg-slate-500/80 z-10" />
+                        )}
                         <div
                           className={`h-full transition-all ${
                             liveInfo.coverTone === 'win'
@@ -412,7 +427,7 @@ function ComboCard({
       </div>
 
       {/* Add Bet footer */}
-      {onAddBet && legs.length >= 2 && (
+      {onAddBet && legs.length >= 2 && !out && !parlayLive.hasLive && parlayLive.wonCount === 0 && parlayLive.lostCount === 0 && (
         <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-2.5 border-t border-slate-800/70">
           <button
             type="button"

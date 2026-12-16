@@ -77,12 +77,10 @@ export default function SlatePublication({ day, initialData, onUpdate }) {
 
   const contextNote =
     slate?.status === 'rolling' && !hasLockedPicks && !hasProvisional
-      ? 'Checking DraftKings & FanDuel until 30 min before tip'
+      ? 'Checking odds until 30 min before tip'
       : slate?.status === 'rolling' && hasProvisional
-        ? 'Locks before tipoff · DraftKings & FanDuel'
-        : isToday
-          ? 'DraftKings & FanDuel'
-          : null;
+        ? 'Locks before tipoff'
+        : null;
 
   const secondaryParts = [
     contextNote,

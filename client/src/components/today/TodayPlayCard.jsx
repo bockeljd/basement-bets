@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   PlusCircle,
   BarChart2,
@@ -24,6 +24,8 @@ import {
   getRecommendedBetSize,
   getBetTimingGuidance,
   getOutcomeOutlineClasses,
+  getPlayCardWhySignals,
+  getSimulatedBetPayout,
   formatTeamWithRecord,
   resolveMatchupRecords,
 } from './todayHelpers';
@@ -122,9 +124,35 @@ const TodayPlayCard = ({
         ? `${isSpreadType ? fmtSigned(rec.fair_line, 1) : Number(rec.fair_line).toFixed(1)}`
         : '—';
 
+  const scoreKey = liveInfo.hasScore ? `${liveInfo.awayScore}-${liveInfo.homeScore}` : null;
+  const prevScoreRef = useRef(scoreKey);
+  const [scoreFlashing, setScoreFlashing] = useState(false);
+
+  useEffect(() => {
+    if (!liveInfo.isLive || !scoreKey) {
+      prevScoreRef.current = scoreKey;
+      return undefined;
+    }
+    if (prevScoreRef.current && prevScoreRef.current !== scoreKey) {
+      setScoreFlashing(true);
+      const t = setTimeout(() => setScoreFlashing(false), 1400);
+      prevScoreRef.current = scoreKey;
+      return () => clearTimeout(t);
+    }
+    prevScoreRef.current = scoreKey;
+    return undefined;
+  }, [liveInfo.isLive, scoreKey]);
+
+  const isSettledView = isBetSettled || liveInfo.isFinal;
+  const whySignals = !liveInfo.isLive && !isSettledView ? getPlayCardWhySignals(rec, context) : [];
+  const simPayout = isSettledView ? getSimulatedBetPayout(rec?.price, liveInfo.trendVerdict, 10) : null;
+  const liveWinPct = liveInfo.liveWinProb != null ? Math.round(liveInfo.liveWinProb * 100) : null;
+  const preWinPct = winProb != null ? Math.round(Number(winProb) * 100) : null;
+  const winDeltaPp = liveWinPct != null && preWinPct != null ? liveWinPct - preWinPct : null;
+
   return (
     <article
-      className={`today-play-card h-full rounded-2xl p-4 sm:p-5 shadow-lg flex flex-col gap-3.5 transition-colors ${betSurface.cardCls}`}
+      className={`today-play-card h-full rounded-2xl ${isSettledView ? 'p-3.5 sm:p-4 gap-2.5' : 'p-4 sm:p-5 gap-3.5'} shadow-lg flex flex-col transition-colors ${betSurface.cardCls}`}
       aria-label={`Top play ${rank}: ${pickLabel}`}
     >
       {/* 1. Quiet Header: rank, market, status/timing chip, matchup */}
@@ -202,7 +230,7 @@ const TodayPlayCard = ({
               <span>Details</span>
             </button>
 
-            {!isBetSettled && !liveInfo.isFinal && (
+            {!liveInfo.isLive && !isBetSettled && !liveInfo.isFinal && (
               <button
                 type="button"
                 onClick={() =>
@@ -235,19 +263,20 @@ const TodayPlayCard = ({
       </header>
 
       {/* 2. Primary Content Region */}
-      <div className="space-y-3.5 min-w-0">
+      <div className={`${isSettledView ? 'space-y-2.5' : 'space-y-3.5'} min-w-0`}>
         {/* Typographic Hero Bet Callout (borderless focal point) */}
         <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
-            <span className="font-semibold text-slate-200">{bookName}</span>
-            {game?.start_time && <time dateTime={game.start_time}>· {fmtTimeEt(game.start_time)} ET</time>}
-            {!isLocked && !liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-slate-400">Not locked yet</span>
-              </>
-            )}
-          </div>
+          {!liveInfo.isLive && !isSettledView && (game?.start_time || !isLocked) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+              {game?.start_time && <time dateTime={game.start_time}>{fmtTimeEt(game.start_time)} ET</time>}
+              {!isLocked && (
+                <>
+                  {game?.start_time && <span aria-hidden="true">·</span>}
+                  <span className="text-slate-400">Not locked yet</span>
+                </>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
             <h3 className="today-play-bet-heading text-xl font-extrabold tracking-tight text-white leading-snug">
@@ -265,6 +294,19 @@ const TodayPlayCard = ({
               </span>
             )}
           </div>
+
+          {whySignals.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {whySignals.map((sig) => (
+                <span
+                  key={sig}
+                  className="inline-flex items-center rounded-full bg-slate-800/80 border border-slate-700/70 px-2 py-0.5 text-[11px] font-medium text-slate-300"
+                >
+                  {sig}
+                </span>
+              ))}
+            </div>
+          )}
 
           {!liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && isLocked && effLiveQuote && (
             <div
@@ -285,12 +327,12 @@ const TodayPlayCard = ({
               )}
               <span>
                 {effLiveQuote.status === 'MOVED_PAST'
-                  ? `Line moved — skip if you missed ${lockedLineDisplay || fmtOdds(rec?.price)} (now ${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)} at ${effLiveQuote.book})`
+                  ? `Line moved — skip if you missed ${lockedLineDisplay || fmtOdds(rec?.price)} (now ${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)})`
                   : effLiveQuote.status === 'MOVED_SLIGHT'
-                    ? `Line shifted slightly to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)} at ${effLiveQuote.book}`
+                    ? `Line shifted slightly to ${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)}`
                     : effLiveQuote.status === 'BETTER'
-                      ? `Better line available now: ${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)} at ${effLiveQuote.book}`
-                      : `Still available at ${effLiveQuote.book} (${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)})`}
+                      ? `Better line available now (${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)})`
+                      : `Still available (${liveLineDisplay ? `${liveLineDisplay} ` : ''}${fmtOdds(effLiveQuote.price)})`}
               </span>
             </div>
           )}
@@ -318,7 +360,7 @@ const TodayPlayCard = ({
                       ? 'Final Score'
                       : 'Live Score'}
                 </span>
-                <span>
+                <span className={`transition-colors ${scoreFlashing ? 'score-flash px-1.5 -mx-1.5' : ''}`}>
                   {liveInfo.isFirstHalfBet && liveInfo.homeScore1H != null && liveInfo.awayScore1H != null && isBetSettled
                     ? `${game?.away_team} ${liveInfo.awayScore1H} – ${game?.home_team} ${liveInfo.homeScore1H}`
                     : `${game?.away_team} ${liveInfo.awayScore} – ${game?.home_team} ${liveInfo.homeScore}`}
@@ -378,13 +420,20 @@ const TodayPlayCard = ({
                   )}
                 </div>
                 <div
-                  className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                  className="relative w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
                   role="progressbar"
                   aria-label="Live game progress"
                   aria-valuenow={liveInfo.progressPct || 0}
                   aria-valuemin={0}
                   aria-valuemax={100}
                 >
+                  {!liveInfo.isFirstHalfBet && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 bottom-0 left-1/2 w-px bg-slate-500/80 z-10"
+                      title="Halftime"
+                    />
+                  )}
                   <div
                     className={`h-full transition-all ${
                       liveInfo.coverTone === 'win'
@@ -403,48 +452,180 @@ const TodayPlayCard = ({
           </div>
         )}
 
-        {/* Unified Hairline-Divided 3-Column Metrics Strip */}
-        <div className="today-play-metrics border-t border-slate-800/80 pt-2.5">
-          <div className="today-play-metric min-w-0">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              {isMoneyline ? 'Win chance' : 'Our line'}
+        {/* Unified Hairline-Divided 3-Column Metrics Strip (adapts for Live and Settled states) */}
+        {isSettledView ? (
+          <div className="today-play-metrics border-t border-slate-800/80 pt-2">
+            <div className="today-play-metric min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Result
+              </div>
+              <div
+                className={`mt-0.5 text-sm font-mono font-bold leading-snug ${
+                  isBetWon ? 'text-emerald-300' : isBetLost ? 'text-rose-300' : 'text-slate-100'
+                }`}
+              >
+                {isBetWon ? 'Won' : isBetLost ? 'Lost' : isBetPush ? 'Push' : 'Final'}
+              </div>
+              <div className="text-[11px] text-slate-400 leading-snug break-words">
+                {liveInfo.coverText || 'Settled'}
+              </div>
             </div>
-            <div className="mt-0.5 text-sm font-mono font-bold text-sky-300 leading-snug">
-              {fairDisplay}
-            </div>
-            <div className="text-[11px] text-emerald-400/90 leading-snug">
-              {!isMoneyline && rec?.edge_points != null && `${fmtSigned(rec.edge_points, 1)} pts better`}
-            </div>
-          </div>
 
-          <div className="today-play-metric min-w-0">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Win chance
+            <div className="today-play-metric min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Sim P/L ($10)
+              </div>
+              <div
+                className={`mt-0.5 text-sm font-mono font-bold leading-snug ${
+                  simPayout != null && simPayout > 0
+                    ? 'text-emerald-300'
+                    : simPayout != null && simPayout < 0
+                      ? 'text-rose-300'
+                      : 'text-slate-200'
+                }`}
+              >
+                {simPayout != null
+                  ? `${simPayout > 0 ? '+' : simPayout < 0 ? '−' : ''}$${Math.abs(simPayout).toFixed(2)}`
+                  : '—'}
+              </div>
+              <div className="text-[11px] text-slate-400 leading-snug">
+                {rec?.price != null ? `Odds ${fmtOdds(rec.price)}` : '1u base'}
+              </div>
             </div>
-            <div className="mt-0.5 text-sm font-mono font-bold text-emerald-300 leading-snug">
-              {winProb != null ? fmtPct(winProb, 1) : '—'}
-            </div>
-            <div className="text-[11px] text-slate-400 leading-snug">
-              {evDecimal !== null && `${fmtSigned(evDecimal * 100, 1)}% edge`}
-            </div>
-          </div>
 
-          <div className="today-play-metric min-w-0">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Projected score
-            </div>
-            <div className="mt-0.5 text-sm font-mono font-bold text-slate-100 leading-snug">
-              {projectedScore ? projectedScore.shortText : '—'}
-            </div>
-            <div className="text-[11px] text-slate-400 leading-snug break-words">
-              {projectedScore
-                ? projectedScore.margin === 0
-                  ? 'Toss-up'
-                  : `${projectedScore.winner} by ~${projectedScore.margin}`
-                : '—'}
+            <div className="today-play-metric min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Pre-game line
+              </div>
+              <div className="mt-0.5 text-sm font-mono font-bold text-slate-200 leading-snug">
+                {fairDisplay}
+              </div>
+              <div className="text-[11px] text-slate-400 leading-snug">
+                {lockedLineDisplay ? `Took ${lockedLineDisplay}` : evDecimal != null ? `${fmtSigned(evDecimal * 100, 1)}% edge` : '—'}
+              </div>
             </div>
           </div>
-        </div>
+        ) : liveInfo.isLive ? (
+          <div className="today-play-metrics border-t border-slate-800/80 pt-2.5">
+            <div className="today-play-metric min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Live Win %
+              </div>
+              <div
+                className={`mt-0.5 text-sm font-mono font-bold leading-snug ${
+                  liveInfo.coverTone === 'win'
+                    ? 'text-emerald-300'
+                    : liveInfo.coverTone === 'loss'
+                      ? 'text-rose-300'
+                      : 'text-amber-300'
+                }`}
+              >
+                {liveWinPct != null ? `${liveWinPct}%` : '—'}
+              </div>
+              <div className="text-[11px] text-slate-400 leading-snug">
+                {winDeltaPp != null
+                  ? `${winDeltaPp > 0 ? '↑ +' : winDeltaPp < 0 ? '↓ −' : ''}${Math.abs(winDeltaPp)}% vs pre-tip`
+                  : 'In progress'}
+              </div>
+              {liveWinPct != null && (
+                <div
+                  className="relative w-full h-1 rounded-full bg-slate-800 overflow-hidden mt-1"
+                  aria-hidden="true"
+                >
+                  <span className="absolute top-0 bottom-0 left-1/2 w-px bg-slate-500/80 z-10" />
+                  <div
+                    className={`h-full transition-all ${
+                      liveInfo.coverTone === 'win'
+                        ? 'bg-emerald-400'
+                        : liveInfo.coverTone === 'loss'
+                          ? 'bg-rose-400'
+                          : 'bg-amber-400'
+                    }`}
+                    style={{ width: `${Math.min(99, Math.max(2, liveWinPct))}%` }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="today-play-metric min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Cover Cushion
+              </div>
+              <div
+                className={`mt-0.5 text-sm font-mono font-bold leading-snug ${
+                  liveInfo.projectedBetMargin != null && liveInfo.projectedBetMargin > 0
+                    ? 'text-emerald-300'
+                    : liveInfo.projectedBetMargin != null && liveInfo.projectedBetMargin < 0
+                      ? 'text-rose-300'
+                      : 'text-slate-100'
+                }`}
+              >
+                {liveInfo.projectedBetMargin != null ? `${fmtSigned(liveInfo.projectedBetMargin, 1)} pts` : '—'}
+              </div>
+              <div className="text-[11px] text-slate-400 leading-snug">
+                {liveInfo.pointsPerMinute != null ? `${liveInfo.pointsPerMinute.toFixed(1)} pts/min` : (liveInfo.periodLabel || 'Pace')}
+              </div>
+            </div>
+
+            <div className="today-play-metric min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                {liveInfo.isFirstHalfBet ? 'Proj. 1H Finish' : 'Proj. Finish'}
+              </div>
+              <div className="mt-0.5 text-sm font-mono font-bold text-slate-100 leading-snug">
+                {liveInfo.liveProjAwayScore != null && liveInfo.liveProjHomeScore != null
+                  ? `${liveInfo.liveProjAwayScore}–${liveInfo.liveProjHomeScore}`
+                  : projectedScore
+                    ? projectedScore.shortText
+                    : '—'}
+              </div>
+              <div className="text-[11px] text-slate-400 leading-snug break-words">
+                {liveInfo.periodLabel || liveInfo.trendLabel || 'In progress'}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="today-play-metrics border-t border-slate-800/80 pt-2.5">
+            <div className="today-play-metric min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                {isMoneyline ? 'Win chance' : 'Our line'}
+              </div>
+              <div className="mt-0.5 text-sm font-mono font-bold text-sky-300 leading-snug">
+                {fairDisplay}
+              </div>
+              <div className="text-[11px] text-emerald-400/90 leading-snug">
+                {!isMoneyline && rec?.edge_points != null && `${fmtSigned(rec.edge_points, 1)} pts better`}
+              </div>
+            </div>
+
+            <div className="today-play-metric min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Win chance
+              </div>
+              <div className="mt-0.5 text-sm font-mono font-bold text-emerald-300 leading-snug">
+                {winProb != null ? fmtPct(winProb, 1) : '—'}
+              </div>
+              <div className="text-[11px] text-slate-400 leading-snug">
+                {evDecimal !== null && `${fmtSigned(evDecimal * 100, 1)}% edge`}
+              </div>
+            </div>
+
+            <div className="today-play-metric min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Projected score
+              </div>
+              <div className="mt-0.5 text-sm font-mono font-bold text-slate-100 leading-snug">
+                {projectedScore ? projectedScore.shortText : '—'}
+              </div>
+              <div className="text-[11px] text-slate-400 leading-snug break-words">
+                {projectedScore
+                  ? projectedScore.margin === 0
+                    ? 'Toss-up'
+                    : `${projectedScore.winner} by ~${projectedScore.margin}`
+                  : '—'}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </article>
   );

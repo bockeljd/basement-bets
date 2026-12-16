@@ -26,6 +26,9 @@ import {
   mergeLiveScoresIntoBoard,
   normLiveTeamKey,
   officialSlatePlays,
+  getPlayCardWhySignals,
+  getSimulatedBetPayout,
+  sortPlaysByLivePriority,
   summarizeParlayLiveStatus,
   normalizeBoardTeamKey,
   normalizeMovementTag,
@@ -1364,5 +1367,58 @@ describe('summarizeParlayLiveStatus', () => {
     expect(summary.bySource.injuries?.last_row_count).toBe(14);
     expect(summary.withOdds).toBe(1);
     expect(summary.missingOddsCount).toBe(1);
+  });
+
+  it('extracts up to 2 plain-English why signals for Best Bets cards', () => {
+    const spreadSig = getPlayCardWhySignals(
+      {
+        bet_type: 'SPREAD',
+        conviction_sources: 3,
+        sharp_book: 'Pinnacle',
+        sharp_edge_pts: 1.0,
+        movement_tags: ['rlm_confirmed'],
+      },
+      null
+    );
+    expect(spreadSig).toEqual(['3/3 models agree', 'Beats Pinnacle +1.0']);
+
+    const totalSig = getPlayCardWhySignals(
+      {
+        bet_type: 'TOTAL',
+        movement_tags: ['sharp_backing', 'top_down_total_edge'],
+      },
+      { conviction_sources_total: 2 }
+    );
+    expect(totalSig).toEqual(['2/3 models agree', 'Sharp money aligned']);
+  });
+
+  it('computes simulated payout and prioritizes live -> upcoming -> final plays', () => {
+    expect(getSimulatedBetPayout(-110, 'WON', 10)).toBeCloseTo(9.09, 2);
+    expect(getSimulatedBetPayout(135, 'WON', 10)).toBeCloseTo(13.5, 2);
+    expect(getSimulatedBetPayout(-110, 'LOST', 10)).toBe(-10);
+    expect(getSimulatedBetPayout(-110, 'PUSH', 10)).toBe(0);
+    expect(getSimulatedBetPayout(-110, null, 10)).toBeNull();
+
+    const ordered = sortPlaysByLivePriority([
+      {
+        id: 'final',
+        slateRank: 1,
+        game: { sport: 'NCAAM', status: 'FINAL', home_score: 80, away_score: 70, home_team: 'Duke', away_team: 'UNC' },
+        rec: { bet_type: 'SPREAD', selection: 'Duke -4.5', market_line: -4.5 },
+      },
+      {
+        id: 'upcoming',
+        slateRank: 2,
+        game: { sport: 'NCAAM', status: 'PRE', home_team: 'Kansas', away_team: 'Baylor' },
+        rec: { bet_type: 'SPREAD', selection: 'Kansas -3.5', market_line: -3.5 },
+      },
+      {
+        id: 'live',
+        slateRank: 3,
+        game: { sport: 'NCAAM', status: 'LIVE', period: 2, clock: '10:00', home_score: 50, away_score: 48, home_team: 'UConn', away_team: 'Xavier' },
+        rec: { bet_type: 'SPREAD', selection: 'UConn -2.5', market_line: -2.5 },
+      },
+    ]);
+    expect(ordered.map((x) => x.id)).toEqual(['live', 'upcoming', 'final']);
   });
 });

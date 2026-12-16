@@ -86,8 +86,6 @@ const TodayCloseCallCard = ({
             ) : (
               <time dateTime={game?.start_time || ''}>{fmtTimeEt(game?.start_time)} ET</time>
             )}
-            <span aria-hidden="true">·</span>
-            <span className="font-medium text-slate-300">{bookName}</span>
             {Boolean(game?.neutral_site) && (
               <>
                 <span aria-hidden="true">·</span>
@@ -198,14 +196,14 @@ const TodayCloseCallCard = ({
           onClick={() => onOpenDetails(game)}
           aria-label={`Details for ${matchupLabel}`}
           className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 cursor-pointer ${
-            !onAddBet || isLeanSettled || liveInfo.isFinal ? 'col-span-2 sm:col-span-1' : ''
+            !onAddBet || liveInfo.isLive || isLeanSettled || liveInfo.isFinal ? 'col-span-2 sm:col-span-1' : ''
           }`}
         >
           <BarChart2 size={12} aria-hidden="true" />
           <span>Details</span>
         </button>
 
-        {onAddBet && !isLeanSettled && !liveInfo.isFinal && (
+        {onAddBet && !liveInfo.isLive && !isLeanSettled && !liveInfo.isFinal && (
           <button
             type="button"
             onClick={() =>
