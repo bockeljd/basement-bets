@@ -101,6 +101,28 @@ class TestBracketSeedSeasonGating(unittest.TestCase):
             src = f.read()
         self.assertIn("master_rosters_{current_ncaam_season_end_year()}.json", src)
         self.assertNotIn('"data/static/master_rosters_2026.json"', src)
+        self.assertNotIn("google.generativeai", src)
+        with open("requirements.txt", "r", encoding="utf-8") as req_f:
+            reqs = [ln.strip() for ln in req_f if ln.strip() and not ln.lstrip().startswith("#")]
+        self.assertFalse(any(r.startswith("google-generativeai") for r in reqs))
+
+    def test_profile_generator_calls_gemini_rest_api_with_header_key(self):
+        from unittest.mock import MagicMock
+        from src.services.profile_generator import ProfileGeneratorService
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-gem-key"}, clear=False):
+            svc = ProfileGeneratorService()
+            mock_resp = MagicMock()
+            mock_resp.json.return_value = {
+                "candidates": [{"content": {"parts": [{"text": "```json\n{\"summary\": \"ok\"}\n```"}]}}]
+            }
+            with patch("src.services.profile_generator.requests.post", return_value=mock_resp) as mock_post:
+                out = svc._call_gemini_json("Test prompt", timeout=25)
+                self.assertEqual(out, {"summary": "ok"})
+                called_url, kwargs = mock_post.call_args[0][0], mock_post.call_args[1]
+                self.assertIn("generativelanguage.googleapis.com", called_url)
+                self.assertEqual(kwargs["headers"]["x-goog-api-key"], "test-gem-key")
+                self.assertEqual(kwargs["timeout"], 25)
 
     def test_barttorvik_defaults_to_current_season_url(self):
         from unittest.mock import MagicMock

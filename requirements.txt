@@ -5,11 +5,11 @@ requests
 python-dotenv
 beautifulsoup4
 python-jose
-google-generativeai
 python-dateutil
 brotli
 
 # NOTE: keep Vercel serverless bundle small (< 250MB).
+# Gemini uses lightweight `requests` REST directly (avoiding ~175MB google-generativeai/grpc/googleapiclient).
 # lxml, numpy, pandas, scikit-learn, scipy are TOO LARGE for Vercel.
 # Only use pure python or small libs for deployment.
 # Historical data/ is excluded via .vercelignore.

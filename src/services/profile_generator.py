@@ -2,16 +2,12 @@ import os
 import json
 from datetime import datetime, timedelta
 import hashlib
+import requests
 
 try:
     from openai import OpenAI
 except ImportError:
     OpenAI = None
-
-try:
-    import google.generativeai as genai
-except ImportError:
-    genai = None
 
 from src.database import get_db_connection, _exec
 from src.services.kenpom_client import KenPomClient
@@ -34,15 +30,44 @@ class ProfileGeneratorService:
         self.client = None
         if self.openai_key and OpenAI:
             self.client = OpenAI(api_key=self.openai_key)
-        
-        if self.gemini_key and genai:
-            genai.configure(api_key=self.gemini_key)
-            self.gemini_model = genai.GenerativeModel('gemini-2.5-flash-lite')
-        else:
-            self.gemini_model = None
+
+        self.gemini_model_name = os.getenv("GEMINI_PROFILE_MODEL", "gemini-2.5-flash-lite")
+        self.gemini_model = self.gemini_model_name if self.gemini_key else None
 
         self.model = "gpt-4-turbo-preview"
         self.kp_client = KenPomClient()
+
+    def _call_gemini_json(self, prompt: str, *, timeout: int = 60):
+        """Call Gemini REST API with requests to keep serverless bundle free of grpc/googleapiclient."""
+        if not self.gemini_key:
+            return None
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model_name}:generateContent"
+        resp = requests.post(
+            url,
+            headers={
+                "x-goog-api-key": self.gemini_key,
+                "Content-Type": "application/json",
+            },
+            json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json"},
+            },
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        text = (
+            payload.get("candidates", [{}])[0]
+            .get("content", {})
+            .get("parts", [{}])[0]
+            .get("text", "")
+            .strip()
+        )
+        if "```json" in text:
+            text = text.split("```json")[1].split("```")[0].strip()
+        elif "```" in text:
+            text = text.split("```")[1].split("```")[0].strip()
+        return json.loads(text) if text else None
 
     def aggregate_team_data(self, team_name: str) -> dict:
         """Fetch all raw stats for a team from the DB."""
@@ -249,19 +274,8 @@ class ProfileGeneratorService:
         if not result_json and self.gemini_model:
             print(f"[ProfileGen] Using Gemini fallback for {team_name}...")
             try:
-                # Gemini prompt needs slightly different handling for JSON
                 gemini_prompt = prompt + "\n\nIMPORTANT: Return ONLY a valid JSON object. No markdown, no triple backticks."
-                
-                response = self.gemini_model.generate_content(gemini_prompt, request_options={"timeout": 60})
-                text = response.text.strip()
-                
-                # Clean up markdown if present
-                if "```json" in text:
-                    text = text.split("```json")[1].split("```")[0].strip()
-                elif "```" in text:
-                    text = text.split("```")[1].split("```")[0].strip()
-                
-                result_json = json.loads(text)
+                result_json = self._call_gemini_json(gemini_prompt, timeout=60)
             except Exception as e:
                 print(f"[ProfileGen] Gemini Error: {e}")
 
@@ -373,16 +387,7 @@ class ProfileGeneratorService:
             print(f"[MatchupGen] Using Gemini fallback for {team_a} vs {team_b}...")
             try:
                 gemini_prompt = prompt + "\n\nIMPORTANT: Return ONLY a valid JSON object. No markdown, no triple backticks."
-                
-                response = self.gemini_model.generate_content(gemini_prompt, request_options={"timeout": 60})
-                text = response.text.strip()
-
-                if "```json" in text:
-                    text = text.split("```json")[1].split("```")[0].strip()
-                elif "```" in text:
-                    text = text.split("```")[1].split("```")[0].strip()
-                
-                result_json = json.loads(text)
+                result_json = self._call_gemini_json(gemini_prompt, timeout=60)
             except Exception as e:
                 print(f"[MatchupGen] Gemini Error: {e}")
                 
