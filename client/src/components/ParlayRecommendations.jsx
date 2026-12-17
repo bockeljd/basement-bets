@@ -379,7 +379,7 @@ function ComboCard({
                     </div>
                   </div>
 
-                  {liveInfo.trendDetail && (
+                  {!liveInfo.isLive && liveInfo.trendDetail && (
                     <p className="text-[11px] text-slate-200 leading-snug">{liveInfo.trendDetail}</p>
                   )}
 
