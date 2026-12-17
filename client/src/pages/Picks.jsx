@@ -29,6 +29,7 @@ import {
   getPerformanceDay,
   getRawOutcome,
   matchesModelSeries,
+  normalizeMarketType,
   normalizeOutcome,
   performanceGroup,
   toEtDay,
@@ -130,6 +131,7 @@ export default function Picks({ onAddBet }) {
   const [walkforward, setWalkforward] = useState(null);
   const [showEarlier, setShowEarlier] = useState(false);
   const [historyTab, setHistoryTab] = useState('all'); // all | main | risk | parlays
+  const [betTypeBreakdownMode, setBetTypeBreakdownMode] = useState('market'); // market | side
   const [clvDim, setClvDim] = useState('market'); // market | conviction | timing
   const [limit, setLimit] = useState(30);
   const historyRequest = useRef(0);
@@ -346,13 +348,45 @@ export default function Picks({ onAddBet }) {
 
   const last10Stats = useMemo(() => computeRecordStats(recentForm.slice(-10)), [recentForm]);
 
-  const { dailySeries, marketGroups } = useMemo(() => {
+  const { dailySeries, marketGroups, sideGroups } = useMemo(() => {
     const markets = new Map();
+    const sides = new Map();
     const daily = new Map();
+    const formatSideLabel = (row) => {
+      const mkt = normalizeMarketType(row);
+      const sideText = `${row?.side || ''} ${row?.selection || ''} ${row?.pick || ''}`.toUpperCase();
+      if (mkt === 'TOTAL' || mkt === 'TOTAL_1H') {
+        const prefix = mkt === 'TOTAL_1H' ? '1H Totals' : 'Totals';
+        if (sideText.includes('UNDER')) return `${prefix} · Under`;
+        if (sideText.includes('OVER')) return `${prefix} · Over`;
+        return prefix;
+      }
+      if (mkt === 'SPREAD' || mkt === 'SPREAD_1H' || mkt === 'MONEYLINE') {
+        const base =
+          mkt === 'MONEYLINE' ? 'Moneyline' : mkt === 'SPREAD_1H' ? '1H Spread' : 'Spread';
+        const sideHint = String(row?.side || '').trim().toLowerCase();
+        if (sideHint === 'home') return `${base} · Home`;
+        if (sideHint === 'away') return `${base} · Away`;
+        const homeName = String(row?.home_team || '').trim().toLowerCase();
+        const awayName = String(row?.away_team || '').trim().toLowerCase();
+        const pickLow = String(row?.selection || row?.pick || '').trim().toLowerCase();
+        if (homeName && pickLow.includes(homeName) && (!awayName || !pickLow.includes(awayName))) {
+          return `${base} · Home`;
+        }
+        if (awayName && pickLow.includes(awayName) && (!homeName || !pickLow.includes(homeName))) {
+          return `${base} · Away`;
+        }
+        return base;
+      }
+      return formatMarketLabel(row);
+    };
     for (const r of core) {
       const market = formatMarketLabel(r);
       if (!markets.has(market)) markets.set(market, []);
       markets.get(market).push(r);
+      const sideLbl = formatSideLabel(r);
+      if (!sides.has(sideLbl)) sides.set(sideLbl, []);
+      sides.get(sideLbl).push(r);
       const day = getPerformanceDay(r);
       const out = normalizeOutcome(getRawOutcome(r));
       if (day && ['WON', 'LOST', 'PUSH'].includes(out)) {
@@ -383,7 +417,10 @@ export default function Picks({ onAddBet }) {
     const mGroups = [...markets]
       .map(([name, rows]) => ({ name, ...computeRecordStats(rows), clv: computeClvStats(rows) }))
       .sort((a, b) => b.profitUnits - a.profitUnits);
-    return { dailySeries: series, marketGroups: mGroups };
+    const sGroups = [...sides]
+      .map(([name, rows]) => ({ name, ...computeRecordStats(rows), clv: computeClvStats(rows) }))
+      .sort((a, b) => b.profitUnits - a.profitUnits);
+    return { dailySeries: series, marketGroups: mGroups, sideGroups: sGroups };
   }, [core]);
 
   const seasonCompareSeries = useMemo(() => {
@@ -419,10 +456,11 @@ export default function Picks({ onAddBet }) {
 
   const updateMarkerDay = seasonCompareSeries.find((d) => d.day >= updateStartDay)?.day || null;
 
+  const activeBetGroups = betTypeBreakdownMode === 'side' ? sideGroups : marketGroups;
   const marketRowsWithParlays = useMemo(() => {
-    if (!activeParlays || !activeParlays.total) return marketGroups;
+    if (!activeParlays || !activeParlays.total) return activeBetGroups;
     return [
-      ...marketGroups,
+      ...activeBetGroups,
       {
         name: 'Parlays',
         total: activeParlays.total,
@@ -435,7 +473,7 @@ export default function Picks({ onAddBet }) {
         profitUnits: activeParlays.profitUnits,
       },
     ];
-  }, [marketGroups, activeParlays]);
+  }, [activeBetGroups, activeParlays]);
 
   const betTypeChartData = useMemo(
     () =>
@@ -881,13 +919,33 @@ export default function Picks({ onAddBet }) {
           {/* Profit by Bet Type */}
           {betTypeChartData.length > 0 && (
             <section className="ui-card p-5 space-y-4" aria-labelledby="bet-types-heading">
-              <div>
-                <h2 id="bet-types-heading" className="text-base font-semibold">
-                  Profit by Bet Type (Current Model)
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Which types of bets are making money (green) or losing money (red) since {shortDate(updateStartDay)} at $10 per bet.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 id="bet-types-heading" className="text-base font-semibold">
+                    Profit by Bet Type (Current Model)
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Which types of bets are making money (green) or losing money (red) since {shortDate(updateStartDay)} at $10 per bet.
+                  </p>
+                </div>
+                <div className="inline-flex flex-wrap gap-1 p-1 rounded-xl bg-slate-900/80 border border-slate-800" role="group" aria-label="Profit breakdown grouping">
+                  {[
+                    { id: 'market', label: 'By Market' },
+                    { id: 'side', label: 'By Side' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={betTypeBreakdownMode === opt.id}
+                      onClick={() => setBetTypeBreakdownMode(opt.id)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        betTypeBreakdownMode === opt.id ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div style={{ height: Math.max(140, betTypeChartData.length * 46) }} aria-label="Profit breakdown by bet type in dollars">

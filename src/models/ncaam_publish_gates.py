@@ -320,14 +320,17 @@ def evaluate_publish_gates(
         except Exception:
             pass
 
-    min_ev += _lookup_adaptive_ev_bump()
+    _adaptive_bump = _lookup_adaptive_ev_bump()
+    min_ev += _adaptive_bump
 
     if market == "SPREAD" and sharp_edge_pts is not None and not has_sharp and study_skip != "sharp":
         min_ev += 0.015
 
     # Prevent early-season + adaptive penalties from stacking above 4.5% on non-blowout consensus spreads
+    # unless adaptive learning explicitly flagged this role as losing (_adaptive_bump > 0).
     if (
         market == "SPREAD"
+        and _adaptive_bump <= 0.0
         and (has_sharp or sharp_edge_pts is None)
         and market_line_home is not None
         and abs(float(market_line_home)) < 14.0
@@ -383,7 +386,14 @@ def evaluate_publish_gates(
                 )
             except Exception:
                 is_away_dog_mid_plus = False
-            if market == "SPREAD" and is_away_dog_mid_plus and ev >= 0.028 and agree_sp is not None and int(agree_sp) >= 2:
+            if (
+                market == "SPREAD"
+                and is_away_dog_mid_plus
+                and _adaptive_bump <= 0.0
+                and ev >= 0.028
+                and agree_sp is not None
+                and int(agree_sp) >= 2
+            ):
                 min_lb10 = min(min_lb10, 0.502)
             elif market == "SPREAD" and ev >= 0.035 and (
                 (agree_sp is not None and int(agree_sp) >= 3)

@@ -1419,9 +1419,15 @@ class NCAAMMarketFirstModelV2(BaseModel):
             spread_sig_diffs.append(diff_hasla)
 
         agree_count = 0
+        agree_home = 0
+        agree_away = 0
         if len(spread_sig_diffs) >= 2:
-            if all(d > 0 for d in spread_sig_diffs) or all(d < 0 for d in spread_sig_diffs):
+            if all(d > 0 for d in spread_sig_diffs):
                 agree_count = len(spread_sig_diffs)
+                agree_away = agree_count
+            elif all(d < 0 for d in spread_sig_diffs):
+                agree_count = len(spread_sig_diffs)
+                agree_home = agree_count
 
         is_early_season = game_month in (11, 12)
         low_sample_teams = (min_rec_games is not None and min_rec_games < 6)
@@ -1477,18 +1483,19 @@ class NCAAMMarketFirstModelV2(BaseModel):
             + (w_hasla * diff_hasla)
             + luck_adjustment
         )
-        # Early-season Bayesian priors compress 12+ pt mismatches toward D1 average (~0),
+        # Early-season Bayesian priors compress 8+ pt mismatches toward D1 average (~0),
         # manufacturing fake underdog edges when raw efficiency ratings pull toward the underdog.
         fav_compression_adj = 0.0
         if (
             os.getenv('NCAAM_DISABLE_FAV_COMPRESSION_FIX') is None
             and is_early_season
             and mu_market_spread is not None
-            and abs(float(mu_market_spread)) >= 12.0
+            and abs(float(mu_market_spread)) >= 8.0
             and abs(float(mu_spread_final)) < abs(float(mu_market_spread))
         ):
             _raw_pull = float(mu_spread_final) - float(mu_market_spread)
-            _debiased_mu = float(mu_market_spread) + (_raw_pull * 0.35)
+            _comp_retain = 0.35 if abs(float(mu_market_spread)) >= 12.0 else 0.55
+            _debiased_mu = float(mu_market_spread) + (_raw_pull * _comp_retain)
             fav_compression_adj = round(_debiased_mu - float(mu_spread_final), 3)
             mu_spread_final = _debiased_mu
         self._last_spread_components = {
@@ -1629,9 +1636,15 @@ class NCAAMMarketFirstModelV2(BaseModel):
             tot_sig_diffs.append(diff_hs_tot)
 
         agree_count_total = 0
+        agree_over = 0
+        agree_under = 0
         if len(tot_sig_diffs) >= 2:
-            if all(d > 0 for d in tot_sig_diffs) or all(d < 0 for d in tot_sig_diffs):
+            if all(d > 0 for d in tot_sig_diffs):
                 agree_count_total = len(tot_sig_diffs)
+                agree_over = agree_count_total
+            elif all(d < 0 for d in tot_sig_diffs):
+                agree_count_total = len(tot_sig_diffs)
+                agree_under = agree_count_total
 
         if os.getenv('NCAAM_W_BASE') is None and agree_count_total >= 2:
             tot_sum = w_total_torvik + w_total_kp + w_total_hasla
@@ -2127,7 +2140,11 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "min_rec_games": min_rec_games,
                 "is_early_season": is_early_season,
                 "agree_count": agree_count,
+                "agree_home": agree_home,
+                "agree_away": agree_away,
                 "agree_count_total": agree_count_total,
+                "agree_over": agree_over,
+                "agree_under": agree_under,
                 "mean_sp_gap": mean_sp_gap,
                 "mean_tot_gap": mean_tot_gap,
                 "td_sigma_spread": td_sigma_spread,
@@ -2518,6 +2535,16 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
             is_smart_risk = bool(r.get('is_smart_risk', False))
             risk_tier = str(r.get('risk_tier') or ('SMART_RISK' if is_smart_risk else 'CORE'))
+            _rec_conv_sp = (
+                int(r["conviction_sources"])
+                if r.get("conviction_sources") is not None
+                else (int(r["_agree_count"]) if r.get("_agree_count") is not None else int(agree_count))
+            )
+            _rec_conv_tot = (
+                int(r["conviction_sources_total"])
+                if r.get("conviction_sources_total") is not None
+                else (int(r["_agree_count_total"]) if r.get("_agree_count_total") is not None else int(agree_count_total))
+            )
             quality_input = {
                 "market_type": r['market'],
                 "side": r.get('side'),
@@ -2529,8 +2556,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "ev_per_unit": float(r['ev']),
                 "win_prob_lb10": lb10,
                 "confidence_0_100": conf_score,
-                "conviction_sources": int(agree_count),
-                "conviction_sources_total": int(agree_count_total),
+                "conviction_sources": _rec_conv_sp,
+                "conviction_sources_total": _rec_conv_tot,
                 "movement_tags": r.get('movement_tags') or [],
                 "sanity_reasons": r.get('sanity_reasons') or [],
                 "is_smart_risk": is_smart_risk,
@@ -2626,8 +2653,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "quality_score": quality_score,
                 "is_smart_risk": is_smart_risk,
                 "risk_tier": risk_tier,
-                "conviction_sources": int(agree_count),
-                "conviction_sources_total": int(agree_count_total),
+                "conviction_sources": _rec_conv_sp,
+                "conviction_sources_total": _rec_conv_tot,
                 "prediction_id": r.get('prediction_id'),
                 "signals": matchup_signals,
             }
@@ -3994,7 +4021,11 @@ class NCAAMMarketFirstModelV2(BaseModel):
         g_min_games = mctx.get("min_rec_games")
         g_is_early = bool(mctx.get("is_early_season")) if "is_early_season" in mctx else (g_month in (11, 12))
         g_agree_sp = mctx.get("agree_count")
+        g_agree_home = mctx.get("agree_home") if "agree_home" in mctx else g_agree_sp
+        g_agree_away = mctx.get("agree_away") if "agree_away" in mctx else g_agree_sp
         g_agree_tot = mctx.get("agree_count_total")
+        g_agree_over = mctx.get("agree_over") if "agree_over" in mctx else g_agree_tot
+        g_agree_under = mctx.get("agree_under") if "agree_under" in mctx else g_agree_tot
         g_gap_sp = float(mctx.get("mean_sp_gap") or 0.0)
         g_gap_tot = float(mctx.get("mean_tot_gap") or 0.0)
         g_is_neutral = bool(mctx.get("is_neutral", False))
@@ -4418,7 +4449,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 game_month=g_month,
                 min_rec_games=g_min_games,
                 mean_gap=g_gap_sp,
-                agree_count=g_agree_sp,
+                agree_count=g_agree_home,
             )
 
             # Top-down lagging-book line-shopping edge (best book beats market consensus by >= 1.0 pt)
@@ -4430,13 +4461,16 @@ class NCAAMMarketFirstModelV2(BaseModel):
             home_ev_use = ev_home
             home_kelly_use = kelly_home
             home_lb10_use = (round(float(bounds_home.get('lb10')), 3) if bounds_home.get('lb10') is not None else None)
+            home_ub90_use = (round(float(bounds_home.get('ub90')), 3) if bounds_home.get('ub90') is not None else None)
             if td_home is not None:
                 home_tags.append("top_down_spread_edge")
                 home_prob_use = td_home['top_down_prob']
                 home_ev_use = td_home['top_down_ev']
                 home_kelly_use = self._calculate_kelly(home_prob_use, price_home_bet)
                 td_lb10 = round(max(0.50, float(td_home['top_down_prob']) - 0.01), 3)
+                td_ub90 = round(min(0.99, float(td_home['top_down_prob']) + 0.01), 3)
                 home_lb10_use = max(float(home_lb10_use or 0.0), td_lb10)
+                home_ub90_use = max(float(home_ub90_use or 0.0), td_ub90)
 
             cand_home = {
                 "market": "SPREAD",
@@ -4448,7 +4482,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "prob": round(home_prob_use, 3),
                 "win_prob": round(home_prob_use, 3),
                 "win_prob_lb10": home_lb10_use,
-                "win_prob_ub90": (round(float(bounds_home.get('ub90')), 3) if bounds_home.get('ub90') is not None else None),
+                "win_prob_ub90": home_ub90_use,
                 "ev": float(round(home_ev_use, 4)),
                 "kelly": float(round(home_kelly_use, 4)),
                 "book": best_home.get('book') or book_consensus,
@@ -4466,7 +4500,9 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "sharp_edge_pts": self._compute_sharp_edge_pts("SPREAD", "home", line_home_bet, snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
                 "_is_early_season": g_is_early,
                 "_min_rec_games": g_min_games,
-                "_agree_count": g_agree_sp,
+                "conviction_sources": g_agree_home,
+                "conviction_sources_total": g_agree_tot,
+                "_agree_count": g_agree_home,
                 "_agree_count_total": g_agree_tot,
             }
 
@@ -4479,7 +4515,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 game_month=g_month,
                 min_rec_games=g_min_games,
                 mean_gap=g_gap_sp,
-                agree_count=g_agree_sp,
+                agree_count=g_agree_away,
             )
 
             away_tags = ["lagging_book_edge"] if away_book_edge_pts >= 1.0 else []
@@ -4487,13 +4523,16 @@ class NCAAMMarketFirstModelV2(BaseModel):
             away_ev_use = ev_away
             away_kelly_use = kelly_away
             away_lb10_use = (round(float(bounds_away.get('lb10')), 3) if bounds_away.get('lb10') is not None else None)
+            away_ub90_use = (round(float(bounds_away.get('ub90')), 3) if bounds_away.get('ub90') is not None else None)
             if td_away is not None:
                 away_tags.append("top_down_spread_edge")
                 away_prob_use = td_away['top_down_prob']
                 away_ev_use = td_away['top_down_ev']
                 away_kelly_use = self._calculate_kelly(away_prob_use, price_away_bet)
                 td_lb10_a = round(max(0.50, float(td_away['top_down_prob']) - 0.01), 3)
+                td_ub90_a = round(min(0.99, float(td_away['top_down_prob']) + 0.01), 3)
                 away_lb10_use = max(float(away_lb10_use or 0.0), td_lb10_a)
+                away_ub90_use = max(float(away_ub90_use or 0.0), td_ub90_a)
 
             cand_away = {
                 "market": "SPREAD",
@@ -4505,7 +4544,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "prob": round(away_prob_use, 3),
                 "win_prob": round(away_prob_use, 3),
                 "win_prob_lb10": away_lb10_use,
-                "win_prob_ub90": (round(float(bounds_away.get('ub90')), 3) if bounds_away.get('ub90') is not None else None),
+                "win_prob_ub90": away_ub90_use,
                 "ev": float(round(away_ev_use, 4)),
                 "kelly": float(round(away_kelly_use, 4)),
                 "book": (best_away or {}).get('book') or book_consensus,
@@ -4523,7 +4562,9 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "sharp_edge_pts": self._compute_sharp_edge_pts("SPREAD", "away", line_away_bet, snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
                 "_is_early_season": g_is_early,
                 "_min_rec_games": g_min_games,
-                "_agree_count": g_agree_sp,
+                "conviction_sources": g_agree_away,
+                "conviction_sources_total": g_agree_tot,
+                "_agree_count": g_agree_away,
                 "_agree_count_total": g_agree_tot,
             }
 
@@ -4827,7 +4868,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 game_month=g_month,
                 min_rec_games=g_min_games,
                 mean_gap=g_gap_tot,
-                agree_count=g_agree_tot,
+                agree_count=g_agree_over,
             )
 
             over_tags: List[str] = []
@@ -4835,13 +4876,16 @@ class NCAAMMarketFirstModelV2(BaseModel):
             over_ev_use = ev_over
             over_kelly_use = kelly_over
             over_lb10_use = (round(float(bounds_over.get('lb10')), 3) if bounds_over.get('lb10') is not None else None)
+            over_ub90_use = (round(float(bounds_over.get('ub90')), 3) if bounds_over.get('ub90') is not None else None)
             if td_over is not None:
                 over_tags.extend(["sharp_price_edge", "top_down_total_edge"])
                 over_prob_use = td_over['top_down_prob']
                 over_ev_use = td_over['top_down_ev']
                 over_kelly_use = self._calculate_kelly(over_prob_use, price_over)
                 td_lb10_o = round(max(0.50, float(td_over['top_down_prob']) - 0.01), 3)
+                td_ub90_o = round(min(0.99, float(td_over['top_down_prob']) + 0.01), 3)
                 over_lb10_use = max(float(over_lb10_use or 0.0), td_lb10_o)
+                over_ub90_use = max(float(over_ub90_use or 0.0), td_ub90_o)
 
             cand_over = {
                 "market": "TOTAL",
@@ -4852,7 +4896,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "prob": round(over_prob_use, 3),
                 "win_prob": round(over_prob_use, 3),
                 "win_prob_lb10": over_lb10_use,
-                "win_prob_ub90": (round(float(bounds_over.get('ub90')), 3) if bounds_over.get('ub90') is not None else None),
+                "win_prob_ub90": over_ub90_use,
                 "ev": float(round(over_ev_use, 4)),
                 "kelly": float(round(over_kelly_use, 4)),
                 "book": book_over,
@@ -4868,8 +4912,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "sharp_edge_pts": self._compute_sharp_edge_pts("TOTAL", "over", line_over_bet, snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
                 "_is_early_season": g_is_early,
                 "_min_rec_games": g_min_games,
+                "conviction_sources": g_agree_sp,
+                "conviction_sources_total": g_agree_over,
                 "_agree_count": g_agree_sp,
-                "_agree_count_total": g_agree_tot,
+                "_agree_count_total": g_agree_over,
             }
 
             bounds_under = self._confidence_bounds_from_mu_uncertainty(
@@ -4881,7 +4927,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 game_month=g_month,
                 min_rec_games=g_min_games,
                 mean_gap=g_gap_tot,
-                agree_count=g_agree_tot,
+                agree_count=g_agree_under,
             )
 
             under_tags: List[str] = []
@@ -4889,13 +4935,16 @@ class NCAAMMarketFirstModelV2(BaseModel):
             under_ev_use = ev_under
             under_kelly_use = kelly_under
             under_lb10_use = (round(float(bounds_under.get('lb10')), 3) if bounds_under.get('lb10') is not None else None)
+            under_ub90_use = (round(float(bounds_under.get('ub90')), 3) if bounds_under.get('ub90') is not None else None)
             if td_under is not None:
                 under_tags.extend(["sharp_price_edge", "top_down_total_edge"])
                 under_prob_use = td_under['top_down_prob']
                 under_ev_use = td_under['top_down_ev']
                 under_kelly_use = self._calculate_kelly(under_prob_use, price_under)
                 td_lb10_u = round(max(0.50, float(td_under['top_down_prob']) - 0.01), 3)
+                td_ub90_u = round(min(0.99, float(td_under['top_down_prob']) + 0.01), 3)
                 under_lb10_use = max(float(under_lb10_use or 0.0), td_lb10_u)
+                under_ub90_use = max(float(under_ub90_use or 0.0), td_ub90_u)
 
             cand_under = {
                 "market": "TOTAL",
@@ -4906,7 +4955,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "prob": round(under_prob_use, 3),
                 "win_prob": round(under_prob_use, 3),
                 "win_prob_lb10": under_lb10_use,
-                "win_prob_ub90": (round(float(bounds_under.get('ub90')), 3) if bounds_under.get('ub90') is not None else None),
+                "win_prob_ub90": under_ub90_use,
                 "ev": float(round(under_ev_use, 4)),
                 "kelly": float(round(under_kelly_use, 4)),
                 "book": book_under,
@@ -4922,8 +4971,10 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "sharp_edge_pts": self._compute_sharp_edge_pts("TOTAL", "under", line_under_bet, snap.get("_sharp_spread_home"), snap.get("_sharp_total")),
                 "_is_early_season": g_is_early,
                 "_min_rec_games": g_min_games,
+                "conviction_sources": g_agree_sp,
+                "conviction_sources_total": g_agree_under,
                 "_agree_count": g_agree_sp,
-                "_agree_count_total": g_agree_tot,
+                "_agree_count_total": g_agree_under,
             }
 
             choices = [

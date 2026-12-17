@@ -259,12 +259,26 @@ const TodayPlayCard = ({
       <div className={`${isSettledView ? 'space-y-2.5' : 'space-y-3.5'} min-w-0`}>
         {/* Typographic Hero Bet Callout (borderless focal point) */}
         <div className="space-y-1.5 min-w-0">
-          {!liveInfo.isLive && !isSettledView && (game?.start_time || !isLocked) && (
+          {!liveInfo.isLive && !isSettledView && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
-              {game?.start_time && <time dateTime={game.start_time}>{fmtTimeEt(game.start_time)} ET</time>}
+              <span className="font-semibold text-slate-300">{bookName}</span>
+              {game?.start_time && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <time dateTime={game.start_time}>{fmtTimeEt(game.start_time)} ET</time>
+                </>
+              )}
+              {sizeInfo?.unitsLabel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-sky-300">
+                    Bet {sizeInfo.unitsLabel}{sizeInfo.dollarStake ? ` ($${sizeInfo.dollarStake})` : ''}
+                  </span>
+                </>
+              )}
               {!isLocked && (
                 <>
-                  {game?.start_time && <span aria-hidden="true">·</span>}
+                  <span aria-hidden="true">·</span>
                   <span className="text-slate-400">Not locked yet</span>
                 </>
               )}
@@ -617,13 +631,22 @@ const TodayPlayCard = ({
           <div className="today-play-metrics border-t border-slate-800/80 pt-2.5">
             <div className="today-play-metric min-w-0">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                {isMoneyline ? 'Win chance' : 'Our line'}
+                {isMoneyline ? 'Book implied' : 'Our line'}
               </div>
               <div className="mt-0.5 text-sm font-mono font-bold text-sky-300 leading-snug">
-                {fairDisplay}
+                {isMoneyline
+                  ? (() => {
+                      const pNum = Number(rec?.price);
+                      if (!Number.isFinite(pNum) || pNum === 0) return '—';
+                      const imp = pNum < 0 ? Math.abs(pNum) / (Math.abs(pNum) + 100) : 100 / (pNum + 100);
+                      return fmtPct(imp, 1);
+                    })()
+                  : fairDisplay}
               </div>
               <div className="text-[11px] text-emerald-400/90 leading-snug">
-                {!isMoneyline && rec?.edge_points != null && `${fmtSigned(rec.edge_points, 1)} pts better`}
+                {isMoneyline
+                  ? (rec?.price != null ? `Odds ${fmtOdds(rec.price)}` : '—')
+                  : (rec?.edge_points != null && `${fmtSigned(rec.edge_points, 1)} pts better`)}
               </div>
             </div>
 

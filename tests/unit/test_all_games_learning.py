@@ -366,3 +366,137 @@ def test_build_model_confidence_params_guards_small_samples(tmp_path, monkeypatc
     # Case B: Even with --min-obs 20, small candidate (54 < 250) must not overwrite existing n_spread=865
     conf_script.main(days=365, out_path=str(out_file), min_obs=20)
     assert json.loads(out_file.read_text(encoding="utf-8")) == baseline
+
+
+def test_side_aligned_conviction_td_bounds_adaptive_gate_and_mid_fav_compression(monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock
+    from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+    from src.models.ncaam_publish_gates import evaluate_publish_gates
+
+    # 1. Side-aligned conviction, top-down ub90 consistency, and mid-favorite (8-12 pt) compression
+    model = NCAAMMarketFirstModelV2()
+    model.torvik_service = MagicMock()
+    model.torvik_service.get_projection.return_value = {
+        "margin": 6.5,  # fair_spread_home = -6.5 (leans AWAY by +3.0 vs -9.5 market)
+        "official_margin": 6.5,
+        "total": 146.0,
+        "lean": "Home",
+    }
+    model.torvik_service.get_matchup_team_stats.return_value = {
+        "game_tempo": 68.0,
+        "home": {"luck": 0.0, "continuity": 0.75, "record": "9-2"},
+        "away": {"luck": 0.0, "continuity": 0.75, "record": "5-6"},
+    }
+    model.kenpom_client = MagicMock()
+    model.kenpom_client.calculate_kenpom_adjustment.return_value = {
+        "spread_adj": 6.8,  # -6.8 (leans AWAY by +2.7 vs -9.5 market)
+        "fair_margin": 6.8,
+        "fair_total": 146.0,
+        "total_adj": 0.0,
+        "summary": "KP",
+    }
+    model.kenpom_client.get_team_player_agg.return_value = None
+    model.kenpom_client.get_team_rating.return_value = None
+    model.kenpom_client.get_home_court.return_value = None
+    model.kenpom_client.get_player_stats_for_team.return_value = []
+    model.haslametrics_client = MagicMock()
+    model.haslametrics_client.calculate_projection.return_value = {
+        "available": True,
+        "margin": 6.2,
+        "total": 146.0,
+    }
+    model.geo_service = MagicMock()
+    model.geo_service.get_altitude_adjustment.return_value = 0.0
+    model.geo_service.calculate_distance.return_value = 100.0
+    model.injury_service = MagicMock()
+    model.injury_service.get_matchup_injuries.return_value = {"has_injuries": False, "injuries": []}
+    model.news_service = MagicMock()
+    model.news_service.fetch_game_context.return_value = {}
+    model.news_service.summarize_impact.return_value = ""
+    monkeypatch.setattr(model, "_get_council_verdict", lambda eid: None)
+    monkeypatch.setattr(model, "_apply_referee_signal", lambda eid, tot, avg_ftr=None: tot)
+    monkeypatch.setattr(model, "_load_winprob_calibration", lambda: {"points": []})
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    monkeypatch.setattr(model, "_calculate_shooting_regression", lambda t, as_of_date=None: 0.0)
+    monkeypatch.setattr(model, "_calculate_situational_spots", lambda t, ev: 0.0)
+    monkeypatch.setattr(model, "_calculate_fatigue_penalty", lambda t, eid, gd: 0.0)
+
+    from datetime import timedelta
+
+    now_utc = datetime.now(timezone.utc)
+    tip_utc = datetime(2026, 12, 18, 23, 0, tzinfo=timezone.utc)
+    quote_ts = (now_utc - timedelta(minutes=5)).isoformat()
+    ev = {
+        "id": "evt_side_conv",
+        "home_team": "Home Fav",
+        "away_team": "Away Dog",
+        "start_time": tip_utc,
+    }
+    monkeypatch.setattr(
+        model,
+        "_get_all_recent_odds",
+        lambda eid: [
+            {"book": "FanDuel", "market_type": "SPREAD", "side": "HOME", "line_value": -9.5, "price": -110, "captured_at": quote_ts},
+            {"book": "FanDuel", "market_type": "SPREAD", "side": "AWAY", "line_value": 9.5, "price": -110, "captured_at": quote_ts},
+            {"book": "DraftKings", "market_type": "SPREAD", "side": "HOME", "line_value": -11.5, "price": -110, "captured_at": quote_ts},
+            {"book": "DraftKings", "market_type": "SPREAD", "side": "AWAY", "line_value": 11.5, "price": -110, "captured_at": quote_ts},
+            {"book": "Pinnacle", "market_type": "SPREAD", "side": "HOME", "line_value": -12.0, "price": -110, "captured_at": quote_ts},
+            {"book": "Pinnacle", "market_type": "SPREAD", "side": "AWAY", "line_value": 12.0, "price": -110, "captured_at": quote_ts},
+            {"book": "DraftKings", "market_type": "TOTAL", "side": "OVER", "line_value": 146.0, "price": -110, "captured_at": quote_ts},
+            {"book": "DraftKings", "market_type": "TOTAL", "side": "UNDER", "line_value": 146.0, "price": -110, "captured_at": quote_ts},
+        ],
+    )
+    res = model.analyze("evt_side_conv", event_context=ev, market_snapshot=None, relax_gates=False, persist=False)
+    # 8-12 pt early-season favorite compression fix should engage when ratings pull toward underdog
+    assert res["debug"]["fav_compression_adj"] < 0.0
+    recs = res.get("recommendations") or []
+    home_td = next((r for r in recs if r.get("bet_type") == "SPREAD" and r.get("side") == "home"), None)
+    assert home_td is not None
+    # Models leaned AWAY while bet is top-down HOME -> side-aligned conviction on the recommendation is 0
+    assert home_td["conviction_sources"] == 0
+    assert home_td["win_prob_lb10"] <= home_td["win_prob"] <= home_td["win_prob_ub90"]
+
+    # 2. Adaptive away_dog penalty (+0.015) must NOT be erased by 0.045 cap or 0.502 lb10 discount
+    monkeypatch.setattr(
+        model,
+        "_load_adaptive_learning",
+        lambda: {"learned_adjustments": {"spread_role_ev_bump": {"away_dog": 0.015}}},
+    )
+    model._get_archetype_stats = lambda k: {"n": 80, "mean": 0.03, "sd": 0.10}
+    away_dog_rec = {
+        "market": "SPREAD",
+        "side": "away",
+        "line": 4.5,
+        "price": -110,
+        "ev": 0.046,
+        "edge_points": 2.0,
+        "win_prob": 0.545,
+        "win_prob_lb10": 0.530,
+        "sharp_edge_pts": None,
+        "movement_tags": [],
+        "_is_early_season": True,
+        "_min_rec_games": 8,
+        "_agree_count": 2,
+    }
+    # base 0.020 + early under-6 0.012 + adaptive away_dog 0.015 = 0.047 (must NOT be capped to 0.045)
+    assert evaluate_publish_gates(model, away_dog_rec, -4.5, True) is False
+    assert away_dog_rec["ev_cutoff"] == pytest.approx(0.047, abs=1e-4)
+
+    away_dog_low_lb10 = {
+        "market": "SPREAD",
+        "side": "away",
+        "line": 8.5,
+        "price": -110,
+        "ev": 0.06,
+        "edge_points": 2.0,
+        "win_prob": 0.545,
+        "win_prob_lb10": 0.504,
+        "sharp_edge_pts": 0.5,
+        "movement_tags": ["sharp_price_edge"],
+        "_is_early_season": True,
+        "_min_rec_games": 8,
+        "_agree_count": 2,
+    }
+    # Without away_dog 0.502 discount, 2-model consensus + sharp requires 0.506
+    assert evaluate_publish_gates(model, away_dog_low_lb10, -8.5, True) is False
