@@ -176,6 +176,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           PICK_ALERT_WEBHOOK_URL: ${{ secrets.PICK_ALERT_WEBHOOK_URL }}
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          NTFY_ACCESS_TOKEN: ${{ secrets.NTFY_ACCESS_TOKEN }}
         run: python3 -c "import json; from src.services.ncaam_publisher import publish_slate; res = publish_slate(); print('[TOP6_PUBLISH]', json.dumps(res, default=str))"
 
       - name: Record both DK/FD spread sides for Today
@@ -200,6 +202,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           PICK_ALERT_WEBHOOK_URL: ${{ secrets.PICK_ALERT_WEBHOOK_URL }}
+          NTFY_TOPIC_URL: ${{ secrets.NTFY_TOPIC_URL }}
+          NTFY_ACCESS_TOKEN: ${{ secrets.NTFY_ACCESS_TOKEN }}
         run: |
           utc_h=$((10#$(date -u +%H)))
           if [ "${{ inputs.full_horizon }}" != "true" ] && [ "$utc_h" -ge 5 ] && [ "$utc_h" -le 10 ]; then

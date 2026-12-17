@@ -111,16 +111,52 @@ def _post_json(url: str, payload: Dict[str, Any], *, timeout: float) -> None:
         resp.read()
 
 
+def _post_ntfy(
+    url: str,
+    message: str,
+    *,
+    title: str,
+    click_url: str,
+    token: str = "",
+    timeout: float = 5.0,
+) -> None:
+    safe_title = title.encode("ascii", "ignore").decode("ascii").strip() or "Basement Bets Alert"
+    headers: Dict[str, str] = {
+        "Title": safe_title,
+        "Priority": "default",
+        "Tags": "basketball",
+        "Content-Type": "text/plain; charset=utf-8",
+        "User-Agent": "BasementBets-Notifier/1.0",
+    }
+    if click_url:
+        headers["Click"] = click_url
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(
+        url,
+        data=message.encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        resp.read()
+
+
 def _configured_webhook_targets() -> Dict[str, Any]:
     discord_url = (os.getenv("DISCORD_WEBHOOK_URL") or "").strip()
     tg_token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
     tg_chat_id = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
     generic_url = (os.getenv("PICK_ALERT_WEBHOOK_URL") or "").strip()
+    raw_ntfy_url = (os.getenv("NTFY_TOPIC_URL") or "").strip()
+    ntfy_url = raw_ntfy_url if raw_ntfy_url.startswith("https://") else ""
+    ntfy_token = (os.getenv("NTFY_ACCESS_TOKEN") or "").strip()
     return {
         "discord_url": discord_url,
         "tg_token": tg_token,
         "tg_chat_id": tg_chat_id,
         "generic_url": generic_url,
+        "ntfy_url": ntfy_url,
+        "ntfy_token": ntfy_token,
     }
 
 
@@ -128,6 +164,8 @@ def get_notification_channel_status() -> Dict[str, Any]:
     """Return configured alert channel names without exposing secrets."""
     cfg = _configured_webhook_targets()
     channels: List[str] = []
+    if cfg["ntfy_url"]:
+        channels.append("ntfy")
     if cfg["discord_url"]:
         channels.append("Discord")
     if cfg["tg_token"] and cfg["tg_chat_id"]:
@@ -137,10 +175,19 @@ def get_notification_channel_status() -> Dict[str, Any]:
     return {"configured": bool(channels), "channels": channels}
 
 
+def _sanitize_delivery_error(exc: Exception) -> str:
+    """Return safe exception class/HTTP code without leaking secret topic URLs or tokens."""
+    code = getattr(exc, "code", None)
+    if code is not None:
+        return f"{type(exc).__name__} {code}"
+    return type(exc).__name__
+
+
 def _dispatch_message(
     message: str,
     generic_payload: Dict[str, Any],
     *,
+    title: str = "Basement Bets Alert",
     timeout: float = 5.0,
 ) -> Dict[str, Any]:
     cfg = _configured_webhook_targets()
@@ -148,12 +195,29 @@ def _dispatch_message(
     tg_token = cfg["tg_token"]
     tg_chat_id = cfg["tg_chat_id"]
     generic_url = cfg["generic_url"]
+    ntfy_url = cfg["ntfy_url"]
+    ntfy_token = cfg["ntfy_token"]
 
-    if not discord_url and not (tg_token and tg_chat_id) and not generic_url:
+    if not ntfy_url and not discord_url and not (tg_token and tg_chat_id) and not generic_url:
         return {"sent": [], "errors": {}, "skipped": True}
 
     sent: List[str] = []
     errors: Dict[str, str] = {}
+    click_url = (os.getenv("DASHBOARD_URL") or DEFAULT_DASHBOARD_URL).strip()
+
+    if ntfy_url:
+        try:
+            _post_ntfy(
+                ntfy_url,
+                message,
+                title=title,
+                click_url=click_url,
+                token=ntfy_token,
+                timeout=timeout,
+            )
+            sent.append("ntfy")
+        except Exception as exc:
+            errors["ntfy"] = _sanitize_delivery_error(exc)
 
     if discord_url:
         try:
@@ -218,6 +282,7 @@ def notify_locked_picks(
                 for p in picks
             ],
         },
+        title="Basement Bets - Picks Locked",
         timeout=timeout,
     )
 
@@ -275,5 +340,17 @@ def notify_locked_parlay(
             "message": message,
             "legs": parlay.get("legs") or [],
         },
+        title="Basement Bets - Parlay Locked",
+        timeout=timeout,
+    )
+
+
+def send_test_alert(*, timeout: float = 5.0) -> Dict[str, Any]:
+    """Dispatch a test push notification to all configured alert channels."""
+    message = "Test alert from Basement Bets - phone notifications are connected."
+    return _dispatch_message(
+        message,
+        {"event": "ncaam_test_alert", "message": message},
+        title="Basement Bets - Test Alert",
         timeout=timeout,
     )

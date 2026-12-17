@@ -9,6 +9,7 @@ from src.services.notification_service import (
     get_notification_channel_status,
     notify_locked_parlay,
     notify_locked_picks,
+    send_test_alert,
 )
 
 
@@ -61,7 +62,14 @@ def test_format_locked_picks_text_includes_details():
 
 
 def test_notify_locked_picks_skips_when_unconfigured_or_empty(monkeypatch):
-    for var in ("DISCORD_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "PICK_ALERT_WEBHOOK_URL"):
+    for var in (
+        "DISCORD_WEBHOOK_URL",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
+        "PICK_ALERT_WEBHOOK_URL",
+        "NTFY_TOPIC_URL",
+        "NTFY_ACCESS_TOKEN",
+    ):
         monkeypatch.delenv(var, raising=False)
 
     assert notify_locked_picks([]) == {"sent": [], "errors": {}, "skipped": True}
@@ -69,6 +77,8 @@ def test_notify_locked_picks_skips_when_unconfigured_or_empty(monkeypatch):
 
 
 def test_notify_locked_picks_dispatches_and_isolates_failures(monkeypatch):
+    monkeypatch.delenv("NTFY_TOPIC_URL", raising=False)
+    monkeypatch.delenv("NTFY_ACCESS_TOKEN", raising=False)
     monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot123")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "999")
@@ -119,6 +129,8 @@ def test_notify_locked_picks_dispatches_and_isolates_failures(monkeypatch):
 
 
 def test_notification_channel_status_and_locked_parlay_alerts(monkeypatch):
+    monkeypatch.delenv("NTFY_TOPIC_URL", raising=False)
+    monkeypatch.delenv("NTFY_ACCESS_TOKEN", raising=False)
     monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
@@ -171,3 +183,101 @@ def test_notification_channel_status_and_locked_parlay_alerts(monkeypatch):
     assert res["sent"] == ["discord", "telegram"]
     assert len(posted) == 2
     assert "NCAAM ML2 Parlay Locked (+165)" in posted[0][1]["content"]
+
+
+def test_ntfy_alerts_require_https_send_bearer_token_and_sanitize_errors(monkeypatch):
+    for var in (
+        "DISCORD_WEBHOOK_URL",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
+        "PICK_ALERT_WEBHOOK_URL",
+        "NTFY_TOPIC_URL",
+        "NTFY_ACCESS_TOKEN",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    # Plaintext http:// ntfy URLs are rejected
+    monkeypatch.setenv("NTFY_TOPIC_URL", "http://ntfy.sh/insecure-topic")
+    assert get_notification_channel_status() == {"configured": False, "channels": []}
+
+    # HTTPS URL + bearer token enabled
+    secret_url = "https://ntfy.sh/bb-secret-topic-xyz123"
+    secret_tok = "tk_super_secret_token"
+    monkeypatch.setenv("NTFY_TOPIC_URL", secret_url)
+    monkeypatch.setenv("NTFY_ACCESS_TOKEN", secret_tok)
+    status = get_notification_channel_status()
+    assert status == {"configured": True, "channels": ["ntfy"]}
+    assert "xyz123" not in str(status)
+
+    captured = []
+
+    class _OkResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return b"ok"
+
+    def _fake_urlopen(req, timeout=5.0):
+        captured.append((req.full_url, dict(req.header_items()), req.data.decode("utf-8"), timeout))
+        return _OkResp()
+
+    monkeypatch.setattr("src.services.notification_service.urllib.request.urlopen", _fake_urlopen)
+    res = send_test_alert(timeout=4.0)
+    assert res == {"sent": ["ntfy"], "errors": {}, "skipped": False}
+    assert len(captured) == 1
+    url, hdrs, body, to = captured[0]
+    assert url == secret_url
+    assert hdrs.get("Authorization") == f"Bearer {secret_tok}"
+    assert hdrs.get("Title") == "Basement Bets - Test Alert"
+    assert hdrs.get("Click") == "https://basement-bets.vercel.app"
+    assert "phone notifications are connected" in body
+    assert to == 4.0
+
+    # Errors never leak the secret topic URL or token
+    def _failing_urlopen(req, timeout=5.0):
+        raise RuntimeError(f"failed reaching {secret_url} with {secret_tok}")
+
+    monkeypatch.setattr("src.services.notification_service.urllib.request.urlopen", _failing_urlopen)
+    err_res = send_test_alert()
+    assert err_res["sent"] == []
+    assert err_res["errors"]["ntfy"] == "RuntimeError"
+    assert "xyz123" not in err_res["errors"]["ntfy"]
+    assert secret_tok not in err_res["errors"]["ntfy"]
+
+
+def test_api_alerts_test_endpoint_requires_auth_and_never_leaks_secrets(monkeypatch):
+    from fastapi.testclient import TestClient
+    from src import api as api_mod
+    from src.config import settings
+
+    for var in ("DISCORD_WEBHOOK_URL", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "PICK_ALERT_WEBHOOK_URL", "NTFY_TOPIC_URL", "NTFY_ACCESS_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(settings, "BASEMENT_PASSWORD", "test-secret")
+    client = TestClient(api_mod.app)
+
+    # Unauthenticated requests are blocked
+    unauth = client.post("/api/alerts/test")
+    assert unauth.status_code == 403
+
+    # Configured without webhook returns 400
+    no_cfg = client.post("/api/alerts/test", headers={"X-BASEMENT-KEY": "test-secret"})
+    assert no_cfg.status_code == 400
+
+    # Configured ntfy returns 200 without leaking secret URL
+    secret_url = "https://ntfy.sh/bb-private-test-topic-999"
+    monkeypatch.setenv("NTFY_TOPIC_URL", secret_url)
+    monkeypatch.setattr(
+        "src.services.notification_service.send_test_alert",
+        lambda timeout=5.0: {"sent": ["ntfy"], "errors": {}, "skipped": False},
+    )
+    ok_resp = client.post("/api/alerts/test", headers={"X-BASEMENT-KEY": "test-secret"})
+    assert ok_resp.status_code == 200
+    body = ok_resp.json()
+    assert body["ok"] is True
+    assert body["sent"] == ["ntfy"]
+    assert body["channels"] == ["ntfy"]
+    assert "999" not in str(body)

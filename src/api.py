@@ -2458,6 +2458,23 @@ async def get_data_health(request: Request):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/api/alerts/test")
+def trigger_test_alert(user: dict = Depends(get_current_user)):
+    """Authenticated endpoint to dispatch a test push alert without exposing webhook/topic secrets."""
+    from src.services.notification_service import get_notification_channel_status, send_test_alert
+
+    res = send_test_alert()
+    if res.get("skipped"):
+        raise HTTPException(status_code=400, detail="No alert channels configured.")
+    status = get_notification_channel_status()
+    return {
+        "ok": bool(res.get("sent")),
+        "sent": res.get("sent", []),
+        "errors": res.get("errors", {}),
+        "channels": status.get("channels", []),
+    }
+
+
 @app.post("/api/ncaam/referees")
 async def set_ncaam_referees(request: Request, user: dict = Depends(get_current_user)):
     """Manual referee assignment entry.

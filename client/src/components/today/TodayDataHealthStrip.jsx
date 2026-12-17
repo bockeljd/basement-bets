@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { CheckCircle2, AlertTriangle, XCircle, Upload, ClipboardPaste, ChevronDown, ChevronUp } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, XCircle, Upload, ClipboardPaste, ChevronDown, ChevronUp, Bell } from 'lucide-react';
+import api from '../../api/axios';
 
 const FEED_DEFS = [
   { key: 'torvik', label: 'BartTorvik' },
@@ -182,6 +183,22 @@ const TodayDataHealthStrip = ({
 }) => {
   const [detailsOpen, setDetailsOpen] = useState(embedded);
   const [selectedSource, setSelectedSource] = useState(null);
+  const [sendingTestAlert, setSendingTestAlert] = useState(false);
+  const [testAlertStatus, setTestAlertStatus] = useState(null); // 'sent' | 'failed' | null
+
+  const handleSendTestAlert = async () => {
+    if (sendingTestAlert) return;
+    setSendingTestAlert(true);
+    setTestAlertStatus(null);
+    try {
+      const res = await api.post('/api/alerts/test');
+      setTestAlertStatus(res?.data?.ok ? 'sent' : 'failed');
+    } catch {
+      setTestAlertStatus('failed');
+    } finally {
+      setSendingTestAlert(false);
+    }
+  };
 
   const {
     bySource,
@@ -234,22 +251,43 @@ const TodayDataHealthStrip = ({
           )}
 
           {alertStatus && typeof alertStatus === 'object' && (
-            <span
-              className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
-                alertStatus.configured
-                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                  : 'bg-slate-900 border-slate-700 text-slate-400'
-              }`}
-              title={
-                alertStatus.configured
-                  ? `Lock alerts enabled via ${(alertStatus.channels || []).join(', ')}`
-                  : 'No Discord, Telegram, or generic webhook configured for pick/parlay lock alerts'
-              }
-            >
-              {alertStatus.configured
-                ? `Alerts: ${(alertStatus.channels || []).join(', ')}`
-                : 'Alerts: Off'}
-            </span>
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              <span
+                className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                  alertStatus.configured
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-slate-900 border-slate-700 text-slate-400'
+                }`}
+                title={
+                  alertStatus.configured
+                    ? `Lock alerts enabled via ${(alertStatus.channels || []).join(', ')}`
+                    : 'No ntfy, Discord, Telegram, or generic webhook configured for pick/parlay lock alerts'
+                }
+              >
+                {alertStatus.configured
+                  ? `Alerts: ${(alertStatus.channels || []).join(', ')}`
+                  : 'Alerts: Off'}
+              </span>
+              {alertStatus.configured && (
+                <button
+                  type="button"
+                  disabled={sendingTestAlert}
+                  onClick={handleSendTestAlert}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[11px] font-semibold text-slate-200 transition cursor-pointer disabled:opacity-50"
+                >
+                  <Bell size={10} aria-hidden="true" />
+                  <span>
+                    {sendingTestAlert
+                      ? 'Sending…'
+                      : testAlertStatus === 'sent'
+                        ? 'Sent!'
+                        : testAlertStatus === 'failed'
+                          ? 'Failed'
+                          : 'Test Alert'}
+                  </span>
+                </button>
+              )}
+            </div>
           )}
         </div>
 
