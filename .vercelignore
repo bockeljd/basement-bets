@@ -26,7 +26,6 @@ scripts/run_council_live.py
 docs/
 tests/
 tools/
-.git/
 .github/
 node_modules/
 client/node_modules/

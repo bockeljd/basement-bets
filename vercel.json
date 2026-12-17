@@ -1,6 +1,6 @@
 {
     "$schema": "https://openapi.vercel.sh/vercel.json",
-    "ignoreCommand": "if [ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ]; then git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" \"$VERCEL_GIT_COMMIT_SHA\" -- api/ src/ client/ requirements.txt vercel.json package.json; else exit 1; fi",
+    "ignoreCommand": "if [ -d .git ] && [ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" \"$VERCEL_GIT_COMMIT_SHA\" -- api/ src/ client/ requirements.txt vercel.json package.json; then exit 0; else exit 1; fi",
     "rewrites": [
         {
             "source": "/api/:match*",
@@ -43,7 +43,7 @@
     "functions": {
         "api/**/*.py": {
             "includeFiles": "src/services/model_params/**",
-            "excludeFiles": "{tests/**,docs/**,scripts/**,client/**,data/**,**/*.db,**/*.parquet,node_modules/**,venv/**,.venv/**,chrome_profile/**,chrome_profile_fd/**,playwright_profile_fd/**,test_profile/**}",
+            "excludeFiles": "{.git/**,tests/**,docs/**,scripts/**,client/**,data/**,**/*.db,**/*.parquet,node_modules/**,venv/**,.venv/**,chrome_profile/**,chrome_profile_fd/**,playwright_profile_fd/**,test_profile/**}",
             "maxDuration": 60
         }
     },
