@@ -148,8 +148,15 @@ def _configured_webhook_targets() -> Dict[str, Any]:
     tg_chat_id = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
     generic_url = (os.getenv("PICK_ALERT_WEBHOOK_URL") or "").strip()
     raw_ntfy_url = (os.getenv("NTFY_TOPIC_URL") or "").strip()
-    ntfy_url = raw_ntfy_url if raw_ntfy_url.startswith("https://") else ""
-    ntfy_token = (os.getenv("NTFY_ACCESS_TOKEN") or "").strip()
+    ntfy_topic = (os.getenv("NTFY_TOPIC") or "").strip().lstrip("/")
+    raw_server_url = (os.getenv("NTFY_SERVER_URL") or "https://ntfy.sh").strip().rstrip("/")
+    if raw_ntfy_url.startswith("https://"):
+        ntfy_url = raw_ntfy_url
+    elif ntfy_topic and raw_server_url.startswith("https://"):
+        ntfy_url = f"{raw_server_url}/{ntfy_topic}"
+    else:
+        ntfy_url = ""
+    ntfy_token = (os.getenv("NTFY_ACCESS_TOKEN") or os.getenv("NTFY_TOKEN") or "").strip()
     return {
         "discord_url": discord_url,
         "tg_token": tg_token,

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Target } from 'lucide-react';
 import api from '../api/axios';
 import { loadCache } from '../utils/httpCache';
@@ -23,28 +23,30 @@ export default function ActualsModelReconciliationCard({
   onOpenSync = null,
 }) {
   const cachedInit = loadCache('/api/actuals/model-reconciliation', { lookback_days: 120, league: 'NCAAM' })?.payload || null;
+  const hasDataRef = useRef(Boolean(cachedInit));
   const [data, setData] = useState(cachedInit);
   const [loading, setLoading] = useState(!cachedInit);
   const [error, setError] = useState(null);
 
-  const loadReconciliation = async () => {
-    setLoading((prev) => (data ? prev : true));
+  const loadReconciliation = useCallback(async () => {
+    setLoading((prev) => (hasDataRef.current ? prev : true));
     setError(null);
     try {
       const res = await api.get('/api/actuals/model-reconciliation', {
         params: { lookback_days: 120, league: 'NCAAM' },
       });
+      hasDataRef.current = Boolean(res.data);
       setData(res.data || null);
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not load model reconciliation.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadReconciliation();
-  }, []);
+  }, [loadReconciliation]);
 
   const summary = data?.summary || {};
   const matches = Array.isArray(data?.matches) ? data.matches : [];

@@ -2953,3 +2953,97 @@ def test_ncaam_model_damps_injury_on_market_line_and_uses_away_hasla_inc():
     assert dbg["injury_spread_adj"] == pytest.approx(0.70)
     assert dbg["raw_injury_total_adj"] == pytest.approx(-1.0)
     assert dbg["injury_total_adj"] == pytest.approx(-0.40)
+
+
+def test_get_kenpom_status_no_question_mark_op_and_upsert_daily_carries_supplements(monkeypatch):
+    import json
+    from contextlib import contextmanager
+    import src.scripts.ingest_kenpom as ik
+
+    sql_log = []
+
+    class _StatusCur:
+        def __init__(self, sql):
+            self.sql = sql
+
+        def fetchone(self):
+            if "GROUP BY asof_date" in self.sql:
+                return {"asof_date": "2026-12-18", "n": 365}
+            if "FROM data_health" in self.sql:
+                return {"status": "ok", "notes": "synced", "last_success_at": None}
+            if "AS ff_n" in self.sql:
+                return {"ff_n": 360, "hgt_n": 355}
+            if "SELECT COUNT(*) AS c" in self.sql:
+                return {"c": 365}
+            return None
+
+    class _FakeConn:
+        def commit(self):
+            pass
+
+    @contextmanager
+    def _fake_conn():
+        yield _FakeConn()
+
+    def _fake_exec_status(conn, sql, params=None):
+        sql_log.append(sql)
+        return _StatusCur(sql)
+
+    monkeypatch.setattr(ik, "get_db_connection", _fake_conn)
+    monkeypatch.setattr(ik, "_exec", _fake_exec_status)
+    st = ik.get_kenpom_status()
+    assert st["datasets"]["four_factors"] == 360
+    assert st["datasets"]["height_experience"] == 355
+    for q in sql_log:
+        if "AS ff_n" in q:
+            assert "?" not in q
+            assert "raw->>'off_efg'" in q
+
+    # Test upsert_daily carries prior supplemental keys forward while incoming overrides
+    recorded_inserts = []
+
+    class _UpsertCur:
+        def __init__(self, sql, params):
+            self.sql = sql
+            self.params = params
+
+        def fetchall(self):
+            if "SELECT DISTINCT ON (LOWER(team_name))" in self.sql:
+                return [
+                    {
+                        "team_key": "duke",
+                        "raw": {"off_efg": 56.2, "experience": 2.1, "continuity": 62.0},
+                    }
+                ]
+            return []
+
+    def _fake_exec_upsert(conn, sql, params=None):
+        if "INSERT INTO kenpom_team_ratings_daily" in sql:
+            recorded_inserts.append(json.loads(params["raw"]))
+        return _UpsertCur(sql, params)
+
+    monkeypatch.setattr(ik, "_exec", _fake_exec_upsert)
+    n = ik.upsert_daily(
+        "kenpom_team_ratings_daily",
+        "2026-12-18",
+        [
+            {
+                "team_name": "Duke",
+                "rank": 1,
+                "adj_em": 32.0,
+                "adj_o": 124.0,
+                "adj_d": 92.0,
+                "adj_t": 68.0,
+                "conf": "ACC",
+                "record": "10-1",
+                "raw": {"luck": 0.03, "off_efg": 57.0},
+            }
+        ],
+        ["team_name"],
+    )
+    assert n == 1
+    assert len(recorded_inserts) == 1
+    assert recorded_inserts[0]["off_efg"] == 57.0  # incoming overrides prior
+    assert recorded_inserts[0]["experience"] == 2.1  # prior supplemental preserved
+    assert recorded_inserts[0]["continuity"] == 62.0
+    assert recorded_inserts[0]["luck"] == 0.03

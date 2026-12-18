@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -114,7 +114,7 @@ function BetTypeTooltip({ active, payload }) {
 
 export default function Picks({ onAddBet }) {
   const season = getCurrentNcaamSeasonShort();
-  const historyParams = { sport: 'NCAAM', season, limit: 20000, lookback_days: 400 };
+  const historyParams = useMemo(() => ({ sport: 'NCAAM', season, limit: 20000, lookback_days: 400 }), [season]);
   const initialCachedHistory = loadCache('/api/research/history', historyParams)?.payload;
   const initialHistory = Array.isArray(initialCachedHistory) ? initialCachedHistory : [];
   const initialCachedParlays = loadCache('/api/ncaam/parlays/performance-report', { days: 400, season })?.payload;
@@ -122,6 +122,7 @@ export default function Picks({ onAddBet }) {
   const [history, setHistory] = useState(initialHistory);
   const [version, setVersion] = useState(null);
   const [updated, setUpdated] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [loading, setLoading] = useState(initialHistory.length === 0);
   const [err, setErr] = useState(null);
   const [isGrading, setIsGrading] = useState(false);
@@ -135,10 +136,11 @@ export default function Picks({ onAddBet }) {
   const [clvDim, setClvDim] = useState('market'); // market | conviction | timing
   const [limit, setLimit] = useState(30);
   const historyRequest = useRef(0);
+  const hasHistoryRef = useRef(initialHistory.length > 0);
 
-  const load = async ({ checkPending = true } = {}) => {
+  const load = useCallback(async ({ checkPending = true } = {}) => {
     const request = ++historyRequest.current;
-    if (history.length === 0) setLoading(true);
+    if (!hasHistoryRef.current) setLoading(true);
     setErr(null);
 
     try {
@@ -154,6 +156,7 @@ export default function Picks({ onAddBet }) {
       if (!Array.isArray(rows)) throw new Error('The history service returned an invalid response.');
 
       if (request !== historyRequest.current) return;
+      hasHistoryRef.current = rows.length > 0;
       setHistory(rows);
 
       // Auto-grade once per 15-minute cooldown if yesterday or finished today (>3.5h since tip) still has open picks
@@ -189,6 +192,7 @@ export default function Picks({ onAddBet }) {
       }
 
       if (request !== historyRequest.current) return;
+      hasHistoryRef.current = rows.length > 0;
       setHistory(rows);
       setUpdated(new Date());
     } catch (e) {
@@ -197,14 +201,15 @@ export default function Picks({ onAddBet }) {
     } finally {
       if (request === historyRequest.current) setLoading(false);
     }
-  };
+  }, [historyParams]);
 
   useEffect(() => {
     load();
+    const reqRef = historyRequest;
     return () => {
-      historyRequest.current++;
+      reqRef.current += 1;
     };
-  }, []);
+  }, [load]);
 
   const gradeNow = async () => {
     try {
@@ -230,6 +235,7 @@ export default function Picks({ onAddBet }) {
         `Checked ${checkedGames.toLocaleString()} final game scores and updated ${gradedCount.toLocaleString()} pending pick(s).`
       );
       await load();
+      setRefreshTick((t) => t + 1);
     } catch (e) {
       setErr(e?.response?.data?.detail || e?.message || 'Could not update past pick results right now.');
     } finally {
@@ -238,7 +244,6 @@ export default function Picks({ onAddBet }) {
   };
 
   useEffect(() => {
-    if (!updated) return;
     let active = true;
     setParlayError(false);
     api
@@ -253,10 +258,9 @@ export default function Picks({ onAddBet }) {
     return () => {
       active = false;
     };
-  }, [updated, season]);
+  }, [season, refreshTick]);
 
   useEffect(() => {
-    if (!updated) return;
     let active = true;
     api
       .get('/api/ncaam/walkforward-weights')
@@ -267,7 +271,7 @@ export default function Picks({ onAddBet }) {
     return () => {
       active = false;
     };
-  }, [updated]);
+  }, [refreshTick]);
 
   const seasonParlays = useMemo(
     () => (rawParlays ? computeParlayAnalytics(rawParlays, { selectedSeason: season }) : null),
@@ -325,7 +329,7 @@ export default function Picks({ onAddBet }) {
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('focus', refresh);
     };
-  }, [updated, loading, isGrading, core]);
+  }, [updated, loading, isGrading, core, load]);
 
   const stats = useMemo(() => computeRecordStats(core), [core]);
   const fullSeasonMainStats = useMemo(() => computeRecordStats(allCore), [allCore]);

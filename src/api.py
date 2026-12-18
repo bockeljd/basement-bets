@@ -349,7 +349,7 @@ def health_check():
     return {
         "status": "Healthy" if db_ok else "Degraded",
         "version": "1.2.1-prod",
-        "env": settings.APP_ENV,
+        "env": os.environ.get("VERCEL_ENV") or settings.APP_ENV,
         "database_connected": db_ok,
         "database_url_present": bool(settings.DATABASE_URL),
         "basement_password_present": bool(settings.BASEMENT_PASSWORD),
@@ -365,9 +365,10 @@ def health_check():
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     print(f"Global Exception: {exc}") # Log it for debugging
+    is_prod = os.environ.get("VERCEL_ENV") == "production"
     return JSONResponse(
         status_code=500,
-        content={"message": f"Internal Server Error: {str(exc)}"},
+        content={"message": "Internal Server Error" if is_prod else f"Internal Server Error: {str(exc)}"},
     )
 
 from datetime import datetime, timedelta, timezone
@@ -707,7 +708,7 @@ async def get_settled_bet_ledger(user: dict = Depends(get_current_user)):
         out.setdefault(p, []).append(d)
 
     return {
-        "generated_at": datetime.utcnow().isoformat() + 'Z',
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "providers": out,
     }
 
@@ -837,7 +838,7 @@ async def get_inplay_series(days: int = 90, user: dict = Depends(get_current_use
     ]
 
     return {
-        "generated_at": datetime.utcnow().isoformat() + 'Z',
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "days": int(days),
         "series": series,
     }
@@ -4225,7 +4226,7 @@ def _get_ncaam_top_picks_data(
                     run_meta = None
 
                 data = {
-                    'generated_at': datetime.utcnow().isoformat() + 'Z',
+                    'generated_at': datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                     'date': date,
                     'days': days,
                     'limit_games': limit_games,
@@ -4454,7 +4455,7 @@ def _get_ncaam_top_picks_data(
                 pass
 
     data = {
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "date": date,
         "days": days,
         "limit_games": limit_games,
@@ -5477,8 +5478,12 @@ def ncaam_release_history():
 
 
 @app.get("/api/ncaam/publication-status")
-def ncaam_publication_status(request: Request, date: str):
+def ncaam_publication_status(request: Request, date: Optional[str] = None):
     """Report provisional candidates and immutable per-game publications."""
+    from zoneinfo import ZoneInfo
+
+    if not date or not str(date).strip():
+        date = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
     try:
         day = datetime.strptime(date, "%Y-%m-%d").date()
     except ValueError:
@@ -5507,7 +5512,7 @@ def _cached_payload_value(key: str, ttl_s: int, build_fn: Callable[[], Any], byp
 async def get_ncaam_today_bundle(
     request: Request,
     date: Optional[str] = None,
-    days: int = 3,
+    days: int = 1,
     limit_games: int = 250,
     refresh: bool = False,
 ):
@@ -5520,7 +5525,7 @@ async def get_ncaam_today_bundle(
     try:
         days = max(1, min(int(days), 7))
     except Exception:
-        days = 3
+        days = 1
 
     try:
         limit_games = max(1, min(int(limit_games), 250))
@@ -5649,7 +5654,7 @@ async def ncaam_top6_rank_performance(days: int = 365):
         ).fetchall()
 
     return {
-        'generated_at': datetime.utcnow().isoformat() + 'Z',
+        'generated_at': datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         'league': 'NCAAM',
         'window_days': int(days),
         'rows': [dict(r) for r in rows],
@@ -6143,7 +6148,7 @@ async def ncaam_performance_report(days: int = 30):
         })
 
     return {
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "league": "NCAAM",
         "windows": {
             "7d": window_stats(7),
@@ -6253,7 +6258,7 @@ async def get_model_performance_scatter(days: int = 60, min_ev_per_unit: float =
     out.sort(key=lambda x: (x.get('sport') or '', x.get('market_type') or ''))
 
     return {
-        "generated_at": datetime.utcnow().isoformat() + 'Z',
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "days": int(days),
         "min_ev_per_unit": float(min_ev),
         "points": out,
@@ -6516,7 +6521,7 @@ async def get_ncaam_model_performance_series(days: int = 30, min_ev_per_unit: fl
         })
 
     return {
-        "generated_at": datetime.utcnow().isoformat() + 'Z',
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "league": 'NCAAM',
         "days": int(days),
         "min_ev_per_unit": float(min_ev_per_unit),
@@ -7286,7 +7291,7 @@ async def trigger_run_mlb_predictions(
                 doc = {
                     "event_id": event_id,
                     "user_id": None,
-                    "analyzed_at": dt_mod.datetime.utcnow().isoformat() + "Z",
+                    "analyzed_at": dt_mod.datetime.now(dt_mod.timezone.utc).isoformat().replace("+00:00", "Z"),
                     "market_type": rec.get("market_type"),
                     "pick": rec.get("pick"),
                     "selection": rec.get("selection"),

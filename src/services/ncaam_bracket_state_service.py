@@ -291,7 +291,7 @@ class NCAAMBracketStateService:
                 "degraded_simulation": False,
                 "data_issues": [],
                 "status": "preseason",
-                "updated_at": datetime.utcnow().isoformat(),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
                 "v": "7-actual-first-pair-match",
             }
 
@@ -352,7 +352,7 @@ class NCAAMBracketStateService:
             season=self.season,
             source=getattr(self, "seed_source", "manual_bracket_data"),
         )
-        payload["updated_at"] = datetime.utcnow().isoformat()
+        payload["updated_at"] = datetime.now(timezone.utc).isoformat()
         payload["model_version"] = payload.get("model_version", "tournament_ensemble_v1")
 
         overrides_by_slot: Dict[SlotKey, Dict[str, Any]] = {}

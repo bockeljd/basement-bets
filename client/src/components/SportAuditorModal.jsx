@@ -12,6 +12,10 @@ export default function SportAuditorModal({
 }) {
   const [mode, setMode] = React.useState('all'); // all | unknown | mismatches
   const [sportEdits, setSportEdits] = React.useState({}); // bet_id -> chosen sport
+  const itemsKey = React.useMemo(
+    () => JSON.stringify((items || []).map((x) => [x?.bet_id, x?.suggested_sport])),
+    [items]
+  );
 
   React.useEffect(() => {
     // When new items arrive, default edit value to suggested_sport.
@@ -21,7 +25,7 @@ export default function SportAuditorModal({
       next[it.bet_id] = String(it?.suggested_sport || '').toUpperCase().trim() || '';
     }
     setSportEdits(next);
-  }, [JSON.stringify((items || []).map(x => [x?.bet_id, x?.suggested_sport]))]);
+  }, [items, itemsKey]);
 
   const filteredItems = (items || []).filter((it) => {
     const cur = String(it?.sport || '').toUpperCase().trim();

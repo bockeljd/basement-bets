@@ -1931,6 +1931,38 @@ def test_security_removed_diag_auth_and_version_hides_password_len():
     assert "debug_password_len" not in r_ver.json()
 
 
+def test_publication_status_default_date_and_health_vercel_env(monkeypatch):
+    from contextlib import contextmanager
+    from fastapi.testclient import TestClient
+    import src.api as api
+
+    monkeypatch.setenv("VERCEL_ENV", "production")
+
+    class _DummyCur:
+        def fetchone(self):
+            return None
+
+    class _DummyConn:
+        pass
+
+    @contextmanager
+    def _fake_db():
+        yield _DummyConn()
+
+    monkeypatch.setattr("src.database.get_db_connection", _fake_db)
+    monkeypatch.setattr("src.database._exec", lambda conn, sql, params=None: _DummyCur())
+    monkeypatch.setattr(api, "_build_ncaam_publication_status_payload", lambda day: {"day": day.isoformat(), "open": True})
+
+    client = TestClient(api.app)
+    r_pub = client.get("/api/ncaam/publication-status")
+    assert r_pub.status_code == 200
+    assert r_pub.json()["open"] is True
+
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200
+    assert r_health.json()["env"] == "production"
+
+
 
 
 

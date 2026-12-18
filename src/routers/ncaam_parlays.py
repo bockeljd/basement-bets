@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Response
@@ -369,7 +369,7 @@ async def ncaam_parlay_performance_report(
     roi_pct = round((sum(roi_vals) / settled) * 100.0, 2) if settled > 0 else 0.0
 
     payload = {
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "league": "NCAAM",
         "kind": "ALL",
         "days": int(days),

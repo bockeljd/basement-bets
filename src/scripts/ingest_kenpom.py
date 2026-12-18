@@ -1102,11 +1102,55 @@ def upsert_daily(table: str, asof_date: str, rows: list[dict], key_fields: list[
 
     with get_db_connection() as conn:
         n = 0
+        prior_supplements: dict[str, dict] = {}
+        if table == 'kenpom_team_ratings_daily':
+            _supp_keys = (
+                "off_efg", "def_efg", "off_to", "def_to", "off_or", "def_or",
+                "off_ftr", "def_ftr", "avg_hgt", "eff_hgt", "experience",
+                "bench_pct", "continuity",
+            )
+            try:
+                from src.utils.ncaam_season import season_start_date_for_game
+                season_floor = str(season_start_date_for_game(asof_date))
+                prev_rows = _exec(
+                    conn,
+                    """
+                    SELECT DISTINCT ON (LOWER(team_name)) LOWER(team_name) AS team_key, raw
+                    FROM kenpom_team_ratings_daily
+                    WHERE asof_date < %(asof_date)s
+                      AND asof_date >= %(season_floor)s
+                      AND raw IS NOT NULL
+                    ORDER BY LOWER(team_name), asof_date DESC
+                    """,
+                    {"asof_date": asof_date, "season_floor": season_floor},
+                ).fetchall()
+                for pr in prev_rows or []:
+                    pr_d = dict(pr)
+                    raw_p = pr_d.get("raw")
+                    if isinstance(raw_p, str):
+                        try:
+                            raw_p = json.loads(raw_p)
+                        except Exception:
+                            raw_p = {}
+                    if isinstance(raw_p, dict):
+                        kept = {k: raw_p[k] for k in _supp_keys if raw_p.get(k) is not None}
+                        if kept and pr_d.get("team_key"):
+                            prior_supplements[str(pr_d["team_key"])] = kept
+            except Exception:
+                prior_supplements = {}
+
         for r in rows:
             payload = dict(r)
             payload["asof_date"] = asof_date
 
             if table == 'kenpom_team_ratings_daily':
+                merged_raw = dict(payload.get("raw") or {})
+                team_key = str(payload.get("team_name") or "").strip().lower()
+                if team_key and team_key in prior_supplements:
+                    for sk, sv in prior_supplements[team_key].items():
+                        if merged_raw.get(sk) is None:
+                            merged_raw[sk] = sv
+                payload["raw"] = merged_raw
                 # Update snapshot table
                 _exec(conn, """
                 INSERT INTO kenpom_team_ratings_daily(asof_date, team_name, rank, adj_em, adj_o, adj_d, adj_t, conf, record, raw, updated_at)
@@ -1758,8 +1802,8 @@ def get_kenpom_status() -> dict:
                         conn,
                         """
                         SELECT
-                          COUNT(*) FILTER (WHERE raw ? 'off_efg') AS ff_n,
-                          COUNT(*) FILTER (WHERE raw ? 'experience' OR raw ? 'continuity') AS hgt_n
+                          COUNT(*) FILTER (WHERE raw->>'off_efg' IS NOT NULL) AS ff_n,
+                          COUNT(*) FILTER (WHERE raw->>'experience' IS NOT NULL OR raw->>'continuity' IS NOT NULL) AS hgt_n
                         FROM kenpom_team_ratings_daily
                         WHERE asof_date = %s
                         """,

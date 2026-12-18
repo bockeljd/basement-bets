@@ -281,3 +281,37 @@ def test_api_alerts_test_endpoint_requires_auth_and_never_leaks_secrets(monkeypa
     assert body["sent"] == ["ntfy"]
     assert body["channels"] == ["ntfy"]
     assert "999" not in str(body)
+
+
+def test_ntfy_topic_and_server_env_configuration(monkeypatch):
+    from src.services.notification_service import _configured_webhook_targets, get_notification_channel_status
+
+    for var in (
+        "DISCORD_WEBHOOK_URL",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
+        "PICK_ALERT_WEBHOOK_URL",
+        "NTFY_TOPIC_URL",
+        "NTFY_TOPIC",
+        "NTFY_SERVER_URL",
+        "NTFY_ACCESS_TOKEN",
+        "NTFY_TOKEN",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    # NTFY_TOPIC + default server + NTFY_TOKEN fallback
+    monkeypatch.setenv("NTFY_TOPIC", "/bb-topic-123")
+    monkeypatch.setenv("NTFY_TOKEN", "tok-abc")
+    cfg = _configured_webhook_targets()
+    assert cfg["ntfy_url"] == "https://ntfy.sh/bb-topic-123"
+    assert cfg["ntfy_token"] == "tok-abc"
+    assert get_notification_channel_status() == {"configured": True, "channels": ["ntfy"]}
+
+    # Custom https server strips trailing slash
+    monkeypatch.setenv("NTFY_SERVER_URL", "https://alerts.example.com/")
+    assert _configured_webhook_targets()["ntfy_url"] == "https://alerts.example.com/bb-topic-123"
+
+    # Non-https NTFY_SERVER_URL rejected
+    monkeypatch.setenv("NTFY_SERVER_URL", "http://insecure.example.com")
+    assert _configured_webhook_targets()["ntfy_url"] == ""
+    assert get_notification_channel_status() == {"configured": False, "channels": []}

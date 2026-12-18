@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshCw,
   CheckCircle2,
@@ -8,8 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Award,
-  BarChart2,
-  PlusCircle,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -35,10 +33,6 @@ const prefetchParlaysTab = () => {
 import {
   getTodayEtStr,
   shiftEtDateStr,
-  fmtTimeEt,
-  fmtOdds,
-  fmtSigned,
-  safeReasonText,
   makeMatchupKey,
   lookupTopPickForGame,
   getConfidenceMeta,
@@ -46,11 +40,9 @@ import {
   getRecQualityScore,
   hasTop6RiskFlag,
   decodeKenpomHashImport,
-  getProjectedScore,
   getLiveGameStatus,
   dedupeBoardGames,
   mergeLiveScoresIntoBoard,
-  getOutcomeOutlineClasses,
   buildCachedAnalysisResult,
   fetchWithRetry,
   mapTopPicksPayload,
@@ -152,7 +144,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
     setToolsFallbackOpen(false);
   };
 
-  const BOARD_DAYS_DEFAULT = showModelPerformanceTab ? 3 : 1;
+  const BOARD_DAYS_DEFAULT = leagueFilter === 'NCAAM' ? 1 : (showModelPerformanceTab ? 3 : 1);
 
   const fetchSchedule = async (opts = {}) => {
     const forceRefresh = Boolean(opts && typeof opts === 'object' && opts.forceRefresh === true);
