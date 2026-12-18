@@ -2866,15 +2866,13 @@ const sleepWithAbort = (ms, signal) =>
  * Execute an async request with bounded retry on transient network/5xx/timeout errors.
  */
 export async function fetchWithRetry(requestFn, { retries = 1, delayMs = 600, signal = null } = {}) {
-  let attempt = 0;
-  while (true) {
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       return await requestFn();
     } catch (err) {
       if (attempt >= retries || !isRetryableRequestError(err, signal)) {
         throw err;
       }
-      attempt += 1;
       if (delayMs > 0) {
         await sleepWithAbort(delayMs, signal);
       }

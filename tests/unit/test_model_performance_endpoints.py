@@ -1917,6 +1917,20 @@ def test_odds_client_sharp_h2h_budgeted_and_ml_extraction(monkeypatch):
     assert 0.56 < sharp_ml["_sharp_ml_prob_home"] < 0.60
 
 
+def test_security_removed_diag_auth_and_version_hides_password_len():
+    from fastapi.testclient import TestClient
+    import src.api as api
+
+    client = TestClient(api.app)
+
+    r_diag = client.get("/api/jobs/diag_auth")
+    assert r_diag.status_code == 404
+
+    r_ver = client.get("/api/version")
+    assert r_ver.status_code == 200
+    assert "debug_password_len" not in r_ver.json()
+
+
 
 
 

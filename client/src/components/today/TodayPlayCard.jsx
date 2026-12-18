@@ -150,10 +150,12 @@ const TodayPlayCard = ({
     >
       {/* 1. Quiet Header: rank, market, status/timing chip, matchup */}
       <header className="space-y-1 min-w-0">
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <span className="font-mono font-bold text-indigo-300">#{rank}</span>
-            <span className="font-semibold text-slate-300">{marketLabel}</span>
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span className="font-mono font-bold text-indigo-300">#{rank}</span>
+              <span className="font-semibold text-slate-300">{marketLabel}</span>
+            </span>
             {((isBetSettled || liveInfo.isLive || liveInfo.isFinal)) && <span aria-hidden="true">·</span>}
             {isBetSettled ? (
               <span

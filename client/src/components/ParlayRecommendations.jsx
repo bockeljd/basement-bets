@@ -239,10 +239,13 @@ function ComboCard({
 
           const legProf = matchupProfiles?.[leg.event_id];
           const { awayRecord: legAwayRec, homeRecord: legHomeRec } = resolveMatchupRecords(leg, legProf);
+          const isNeutralLeg = Boolean(leg.neutral_site || liveGame?.neutral_site);
           const legMatchupDisplay =
             leg.away_team && leg.home_team
-              ? `${formatTeamWithRecord(leg.away_team, legAwayRec)} @ ${formatTeamWithRecord(leg.home_team, legHomeRec)}`
-              : leg.matchup;
+              ? `${formatTeamWithRecord(leg.away_team, legAwayRec)} ${isNeutralLeg ? 'vs' : '@'} ${formatTeamWithRecord(leg.home_team, legHomeRec)}`
+              : isNeutralLeg && typeof leg.matchup === 'string'
+                ? leg.matchup.replace(' @ ', ' vs ')
+                : leg.matchup;
 
           const awayShort = leg.away_team || liveGame?.away_team || 'Away';
           const homeShort = leg.home_team || liveGame?.home_team || 'Home';

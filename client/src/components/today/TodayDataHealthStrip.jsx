@@ -5,10 +5,10 @@ import api from '../../api/axios';
 const FEED_DEFS = [
   { key: 'torvik', label: 'BartTorvik' },
   { key: 'haslametrics', label: 'Haslametrics' },
-  { key: 'ncaa_net', label: 'NET' },
+  { key: 'ncaa_net', label: 'NCAA NET' },
   { key: 'kenpom', label: 'KenPom' },
   { key: 'odds', label: 'Odds' },
-  { key: 'action_splits', label: 'Splits' },
+  { key: 'action_splits', label: 'Public Splits' },
   { key: 'injuries', label: 'Injuries' },
 ];
 
@@ -336,16 +336,19 @@ const TodayDataHealthStrip = ({
 
       {(detailsOpen || embedded) && (
         <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 text-xs space-y-2.5">
-          <div className={`grid grid-cols-1 sm:grid-cols-2 ${embedded ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-2`}>
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${embedded ? '' : 'lg:grid-cols-4'} gap-2`}>
             {FEED_DEFS.map((feed) => {
               const row = bySource[feed.key];
               const state = getFeedState(row, feed.key);
               const Icon = state.Icon;
               const isSelected = selectedSource === feed.key;
+              const fullTitle = FEED_LABEL_MAP[feed.key] || feed.label;
+              const displayLabel = embedded ? feed.label : fullTitle;
               return (
                 <button
                   key={feed.key}
                   type="button"
+                  title={fullTitle}
                   onClick={() => setSelectedSource(isSelected ? null : feed.key)}
                   className={`text-left rounded-lg border px-2.5 py-2 transition cursor-pointer ${
                     isSelected
@@ -354,7 +357,7 @@ const TodayDataHealthStrip = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5 min-w-0">
-                    <span className="font-semibold text-slate-100 min-w-0 truncate">{FEED_LABEL_MAP[feed.key] || feed.label}</span>
+                    <span className="font-semibold text-slate-100 min-w-0 truncate">{displayLabel}</span>
                     <Icon size={12} className={`${state.textCls} shrink-0`} aria-hidden="true" />
                   </div>
                   <div className={`mt-0.5 text-[11px] ${state.textCls}`}>{state.statusText}</div>

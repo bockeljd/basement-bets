@@ -2081,4 +2081,32 @@ def test_historical_locked_value2_hydrates_and_ml2_rejects_sub36_winprob(monkeyp
     assert res_sub["official_daily_parlay"] is None
 
 
+def test_parlay_combine_leg_outcomes_settles_lost_with_pending_1h_and_grades_1h():
+    from src.services.ncaam_parlay_service import combine_leg_outcomes, grade_parlay_leg_from_scores
+
+    assert combine_leg_outcomes(["LOST", "PENDING"]) == "LOST"
+    assert combine_leg_outcomes(["PENDING", "LOST"]) == "LOST"
+    assert combine_leg_outcomes(["WON", "PENDING"]) == "PENDING"
+    assert combine_leg_outcomes(["WON", "PUSH"]) == "WON (partial)"
+
+    # 1H leg grades strictly off 1H scores even when full-game scores are None
+    res_won = grade_parlay_leg_from_scores(
+        {"market_type": "TOTAL_1H", "side": "OVER", "market_line": 65.5, "selection": "1H OVER 65.5"},
+        {"home_score": None, "away_score": None, "home_score_1h": 36, "away_score_1h": 32},
+    )
+    assert res_won == "WON"
+
+    res_missing_1h = grade_parlay_leg_from_scores(
+        {"market_type": "TOTAL_1H", "side": "OVER", "market_line": 65.5, "selection": "1H OVER 65.5"},
+        {"home_score": 78, "away_score": 70, "home_score_1h": None, "away_score_1h": None},
+    )
+    assert res_missing_1h is None
+
+    res_missing_fg = grade_parlay_leg_from_scores(
+        {"market_type": "SPREAD", "side": "HOME", "market_line": -4.5, "selection": "Home -4.5"},
+        {"home_score": None, "away_score": None},
+    )
+    assert res_missing_fg is None
+
+
 

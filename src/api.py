@@ -151,8 +151,6 @@ def get_version():
             "git_ref": os.environ.get("VERCEL_GIT_COMMIT_REF"),
             "git_msg": os.environ.get("VERCEL_GIT_COMMIT_MESSAGE"),
         },
-        # keep a small auth sanity signal without leaking secrets
-        "debug_password_len": len(settings.BASEMENT_PASSWORD) if settings.BASEMENT_PASSWORD else 0,
     }
 
 
@@ -2575,45 +2573,6 @@ async def verify_cron_secret(request: Request):
         err_detail += " (No Authorization or X-BASEMENT-KEY header found)"
     
     raise HTTPException(status_code=403, detail=err_detail)
-
-@app.get("/api/jobs/diag_auth")
-async def diagnostic_auth_check(request: Request):
-    """Diagnostic endpoint to debug 403 issues safely."""
-    from src.config import settings
-    
-    def mask(s):
-        if not s: return "None"
-        s = str(s).strip()
-        if len(s) <= 3: return "***"
-        return f"{s[:3]}...({len(s)} chars)"
-
-    auth_h = request.headers.get("Authorization", "")
-    bearer_token = ""
-    if auth_h.lower().startswith("bearer "):
-        bearer_token = auth_h.split(" ")[1]
-
-    client_key = request.headers.get("X-BASEMENT-KEY", "")
-
-    return {
-        "status": "diagnostic",
-        "timestamp": time.time(),
-        "headers_received": {
-            "authorization": mask(auth_h),
-            "x-basement-key": mask(client_key),
-            "x-vercel-cron": request.headers.get("x-vercel-cron")
-        },
-        "server_configuration": {
-            "has_cron_secret": bool(settings.CRON_SECRET),
-            "has_basement_password": bool(settings.BASEMENT_PASSWORD),
-            "cron_secret_mask": mask(settings.CRON_SECRET),
-            "basement_password_mask": mask(settings.BASEMENT_PASSWORD),
-        },
-        "matches": {
-            "bearer_matches_cron": bool(settings.CRON_SECRET and bearer_token == settings.CRON_SECRET),
-            "bearer_matches_password": bool(settings.BASEMENT_PASSWORD and bearer_token == settings.BASEMENT_PASSWORD),
-            "key_matches_password": bool(settings.BASEMENT_PASSWORD and client_key == settings.BASEMENT_PASSWORD),
-        }
-    }
 
 @app.api_route("/api/jobs/policy_refresh", methods=["GET", "POST"])
 async def trigger_policy_refresh(request: Request, authorized: bool = Depends(verify_cron_secret)):
@@ -7487,38 +7446,13 @@ async def clear_stale_sync_jobs(
     cancelled = clear_stale_queued_jobs(user_id=user_id, older_than_minutes=older_than_minutes)
     return {"status": "ok", "cancelled": int(cancelled)}
 
-@app.post("/api/sync/draftkings")
-def sync_draftkings(payload: dict):
-    """Deprecated legacy endpoint.
-
-    DraftKings syncing now uses the DK_INGEST job queue (see /api/sync/request and
-    /api/jobs/queue_sync/draftkings). This endpoint is kept only to avoid breaking
-    older clients, and returns a 410.
-    """
-    raise HTTPException(status_code=410, detail="DraftKings sync moved to queued DK_INGEST pipeline. Use POST /api/sync/request {provider:'draftkings', account_id:'Main'|'User2'}. ")
-
 @app.post("/api/sync/fanduel")
 def sync_fanduel(payload: dict):
-    # from src.scrapers.user_fanduel import FanDuelScraper # SELENIUM (Blocked)
-    from src.scrapers.user_fanduel_pw import FanDuelScraperPW # PLAYWRIGHT
-    from src.parsers.fanduel import FanDuelParser
-    
-    try:
-        scraper = FanDuelScraperPW()
-        raw_text = scraper.scrape()
-        
-        parser = FanDuelParser()
-        parsed_bets = parser.parse(raw_text)
-        
-        return {
-            "source": "FanDuel", 
-            "status": "success", 
-            "count": len(parsed_bets),
-            "bets": parsed_bets
-        }
-    except Exception as e:
-        print(f"Sync failed: {e}")
-        return {"status": "error", "message": str(e)}
+    """Removed legacy Playwright FanDuel endpoint (incompatible with serverless)."""
+    raise HTTPException(
+        status_code=410,
+        detail="Legacy FanDuel Playwright sync was removed. Use POST /api/sync/fanduel/token.",
+    )
 
 
 # --- Debug endpoints (results/graded coverage) ---

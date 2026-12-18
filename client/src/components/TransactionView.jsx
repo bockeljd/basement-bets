@@ -404,7 +404,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
         // Fallback to combined regex
         const raw = sources.join(' \n ').replace(/\s+/g, ' ').trim();
         if (!raw) return '';
-        const m = raw.match(/([A-Za-z0-9\.'\-\s&]+?)\s*(?:@|vs\.?|versus)\s*([A-Za-z0-9\.'\-\s&]+?)(?:\s*\||\s*$)/i);
+        const m = raw.match(/([A-Za-z0-9.'\-\s&]+?)\s*(?:@|vs\.?|versus)\s*([A-Za-z0-9.'\-\s&]+?)(?:\s*\||\s*$)/i);
         if (m) {
             const a = cleanSide(m[1]);
             const b = cleanSide(m[2]);

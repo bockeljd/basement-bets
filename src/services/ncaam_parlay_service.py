@@ -52,10 +52,10 @@ def leg_has_contra_risk(raw_tags: Any) -> bool:
 
 def combine_leg_outcomes(outcomes: Sequence[Any]) -> str:
     norm = [str(o or "").upper() for o in outcomes]
-    if not norm or any(o in ("PENDING", "") for o in norm):
-        return "PENDING"
     if any(o == "LOST" for o in norm):
         return "LOST"
+    if not norm or any(o in ("PENDING", "") for o in norm):
+        return "PENDING"
     if any(o == "VOID" for o in norm):
         return "VOID"
     if all(o == "WON" for o in norm):
@@ -69,8 +69,6 @@ def combine_leg_outcomes(outcomes: Sequence[Any]) -> str:
 
 def grade_parlay_leg_from_scores(lg: dict, gr: dict) -> Optional[str]:
     """Grade a single parlay leg (MONEYLINE, SPREAD, SPREAD_1H, TOTAL, TOTAL_1H) against final scores."""
-    hs = float(gr["home_score"])
-    as_ = float(gr["away_score"])
     h_team = str(gr.get("home_team") or "").strip().lower()
     a_team = str(gr.get("away_team") or "").strip().lower()
     pick_str = str(lg.get("team_pick") or lg.get("selection") or lg.get("pick") or "").strip()
@@ -87,6 +85,11 @@ def grade_parlay_leg_from_scores(lg: dict, gr: dict) -> Optional[str]:
             return None
         hs = float(gr["home_score_1h"])
         as_ = float(gr["away_score_1h"])
+    else:
+        if gr.get("home_score") is None or gr.get("away_score") is None:
+            return None
+        hs = float(gr["home_score"])
+        as_ = float(gr["away_score"])
 
     if "SPREAD" in mkt:
         m_ln = re.search(r"([+-]\d+(?:\.\d+)?)\s*$", pick_str)

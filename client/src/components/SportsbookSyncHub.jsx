@@ -525,8 +525,8 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
               rows={3}
-              autocorrect="off"
-              autocapitalize="none"
+              autoCorrect="off"
+              autoCapitalize="none"
               spellCheck={false}
               placeholder="Date,Type,Description,Amount,Balance..."
               className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-xs text-white font-mono focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
@@ -557,8 +557,8 @@ export default function SportsbookSyncHub({ onSyncComplete, initialMethod = 'boo
               value={fdTokenInput}
               onChange={(e) => setFdTokenInput(e.target.value)}
               rows={4}
-              autocorrect="off"
-              autocapitalize="none"
+              autoCorrect="off"
+              autoCapitalize="none"
               spellCheck={false}
               placeholder="Paste X-Auth-Token or right-click getBetHistory -> Copy as cURL..."
               className="w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs text-white font-mono focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500"

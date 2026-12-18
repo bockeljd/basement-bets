@@ -460,7 +460,7 @@ def find_pending_backfill_dates(conn, max_dates: int = 250) -> Dict[str, List[st
           AND (
               COALESCE(gr.final, FALSE) IS NOT TRUE
               OR (
-                  rp.parlay_json::text LIKE '%%_1H%%'
+                  UPPER(rp.parlay_json::text) LIKE '%%1H%%'
                   AND (gr.home_score_1h IS NULL OR gr.away_score_1h IS NULL)
               )
           )

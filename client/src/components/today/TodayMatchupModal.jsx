@@ -411,7 +411,7 @@ const TodayMatchupModal = ({
                 )}
               </div>
               <h2 id="matchup-dialog-title" className="mt-1 text-lg sm:text-xl font-bold text-white truncate">
-                {awayLabelWithRecord} {Boolean(game?.neutral_site || analysisResult?.neutral_site) ? 'vs' : '@'} {homeLabelWithRecord}
+                {awayLabelWithRecord} {(game?.neutral_site || analysisResult?.neutral_site) ? 'vs' : '@'} {homeLabelWithRecord}
               </h2>
               {Boolean(game?.neutral_site || analysisResult?.neutral_site || game?.venue || analysisResult?.venue) && (
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">

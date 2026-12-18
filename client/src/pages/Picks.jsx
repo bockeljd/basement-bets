@@ -534,8 +534,8 @@ export default function Picks({ onAddBet }) {
                   ? 'Value 2-Leg'
                   : '2-Leg Parlay';
             return (
-              <li key={`parlay-${r.id}`} className="flex flex-wrap justify-between gap-3 py-3">
-                <div className="min-w-0">
+              <li key={`parlay-${r.id}`} className="flex items-start justify-between gap-3 py-3">
+                <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold">{(r.legs || []).map((l) => l.team_pick).join(' + ')}</span>
                     <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
@@ -546,7 +546,7 @@ export default function Picks({ onAddBet }) {
                     {shortDate(r.date_et)} · {formatLineAndOdds({ price: r.american_odds })}
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="shrink-0 text-right flex flex-col items-end gap-0.5">
                   <strong className={gradeColor[result] || 'text-sky-300'}>
                     {partial ? 'Won' : gradeLabel[result] || 'Waiting'}
                   </strong>
@@ -562,8 +562,8 @@ export default function Picks({ onAddBet }) {
           const clv = computeRowClvPoints(r);
           const clvCents = computeRowClvCents(r);
           return (
-            <li key={r.prediction_id || r.id || r.event_id} className="flex flex-wrap justify-between gap-3 py-3">
-              <div className="min-w-0">
+            <li key={r.prediction_id || r.id || r.event_id} className="flex items-start justify-between gap-3 py-3">
+              <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold">{formatPickLabel(r)}</span>
                   {isHigherRisk && (
@@ -594,13 +594,13 @@ export default function Picks({ onAddBet }) {
                   ) : null}
                 </div>
               </div>
-              <div className="text-right">
+              <div className="shrink-0 text-right flex flex-col items-end gap-0.5">
                 <strong className={gradeColor[outcome] || 'text-sky-300'}>{gradeLabel[outcome] || 'Waiting'}</strong>
                 {r.final && r.score && <div className="text-xs text-slate-300">Final: {r.score}</div>}
                 {outcome && outcome !== 'VOID' && <div className="text-xs">{dollars(computeRowProfitUnits(r))} at $10</div>}
                 {onAddBet && outcome !== 'VOID' && (
                   <button
-                    className="block ml-auto text-xs text-indigo-300 underline cursor-pointer"
+                    className="mt-1 text-xs text-indigo-300 underline cursor-pointer"
                     onClick={() =>
                       onAddBet({
                         sport: 'NCAAM',
@@ -859,29 +859,41 @@ export default function Picks({ onAddBet }) {
                   </span>
                 </div>
               </div>
-              {seasonCompareSeries.length > 0 ? (
-                <div className="mt-4 h-52" aria-label="Full season running profit comparing Main Picks and Parlays at $10 per bet">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={seasonCompareSeries} margin={{ top: 24, right: 16, left: 4, bottom: 0 }}>
-                      <CartesianGrid vertical={false} stroke="#334155" />
-                      <XAxis dataKey="day" tickFormatter={shortDate} stroke="#94a3b8" fontSize={11} />
-                      <YAxis width={58} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
-                      <ReferenceLine y={0} stroke="#64748b" />
-                      {updateMarkerDay && (
-                        <ReferenceLine
-                          x={updateMarkerDay}
-                          stroke="#818cf8"
-                          strokeDasharray="4 4"
-                          label={{ value: 'Current Model', position: 'top', fill: '#a5b4fc', fontSize: 11 }}
-                        />
-                      )}
-                      <Tooltip content={<CompareProfitTooltip />} />
-                      <Line type="linear" dataKey="mainDollars" stroke="#34d399" strokeWidth={2.5} dot={false} />
-                      <Line type="linear" dataKey="parlayDollars" stroke="#a78bfa" strokeWidth={2.5} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              ) : (
+              {seasonCompareSeries.length > 0 ? (() => {
+                const updateMarkerIdx = updateMarkerDay
+                  ? seasonCompareSeries.findIndex((p) => p.day === updateMarkerDay)
+                  : -1;
+                const markerNearYAxis = updateMarkerIdx >= 0 && updateMarkerIdx <= 2;
+                return (
+                  <div className="mt-4 h-52" aria-label="Full season running profit comparing Main Picks and Parlays at $10 per bet">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={seasonCompareSeries} margin={{ top: 28, right: 16, left: 4, bottom: 0 }}>
+                        <CartesianGrid vertical={false} stroke="#334155" />
+                        <XAxis dataKey="day" tickFormatter={shortDate} stroke="#94a3b8" fontSize={11} />
+                        <YAxis width={58} tickFormatter={(v) => formatSignedDollars(v)} stroke="#94a3b8" fontSize={11} />
+                        <ReferenceLine y={0} stroke="#64748b" />
+                        {updateMarkerDay && (
+                          <ReferenceLine
+                            x={updateMarkerDay}
+                            stroke="#818cf8"
+                            strokeDasharray="4 4"
+                            label={{
+                              value: 'Current Model',
+                              position: markerNearYAxis ? 'insideTopRight' : 'top',
+                              fill: '#a5b4fc',
+                              fontSize: 11,
+                              dy: markerNearYAxis ? 4 : -4,
+                            }}
+                          />
+                        )}
+                        <Tooltip content={<CompareProfitTooltip />} />
+                        <Line type="linear" dataKey="mainDollars" stroke="#34d399" strokeWidth={2.5} dot={false} />
+                        <Line type="linear" dataKey="parlayDollars" stroke="#a78bfa" strokeWidth={2.5} dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                );
+              })() : (
                 <p className="mt-6 text-sm text-slate-400">No finished games yet.</p>
               )}
             </section>
@@ -1050,17 +1062,17 @@ export default function Picks({ onAddBet }) {
                 {activeClvRows.length === 0 ? (
                   <p className="text-xs text-slate-400">No tracked picks in this view yet.</p>
                 ) : (
-                  <div role="region" aria-labelledby="clv-breakdown-heading" tabIndex={0} className="overflow-x-auto">
+                  <div role="region" aria-labelledby="clv-breakdown-heading" tabIndex={0} className="overflow-x-auto max-w-full">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-800 text-slate-400">
-                          <th className="py-2 pr-3 font-medium">Bucket</th>
-                          <th className="py-2 px-3 text-right font-medium">Tracked</th>
-                          <th className="py-2 px-3 text-right font-medium">Beat Close</th>
-                          <th className="py-2 px-3 text-right font-medium">Avg CLV</th>
-                          <th className="py-2 px-3 text-right font-medium">Edge (¢)</th>
-                          <th className="py-2 px-3 text-right font-medium">Record / ROI</th>
-                          <th className="py-2 pl-3 text-right font-medium">Sizing Signal</th>
+                          <th scope="col" className="sticky left-0 z-10 bg-slate-900/95 py-2 pr-3 font-medium whitespace-nowrap">Bucket</th>
+                          <th scope="col" className="py-2 px-2 sm:px-3 text-right font-medium whitespace-nowrap">Tracked</th>
+                          <th scope="col" className="py-2 px-2 sm:px-3 text-right font-medium whitespace-nowrap">Beat Close</th>
+                          <th scope="col" className="py-2 px-2 sm:px-3 text-right font-medium whitespace-nowrap">Avg CLV</th>
+                          <th scope="col" className="py-2 px-2 sm:px-3 text-right font-medium whitespace-nowrap">Edge (¢)</th>
+                          <th scope="col" className="py-2 px-2 sm:px-3 text-right font-medium whitespace-nowrap">Record / ROI</th>
+                          <th scope="col" className="py-2 pl-2 sm:pl-3 text-right font-medium whitespace-nowrap">Sizing Signal</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/70">
@@ -1069,11 +1081,11 @@ export default function Picks({ onAddBet }) {
                           const hasCents = row.centsTracked > 0 && row.avgClvCents !== null;
                           return (
                             <tr key={row.label} className="hover:bg-slate-800/30">
-                              <td className="py-2.5 pr-3 font-semibold text-slate-100 whitespace-nowrap">{row.label}</td>
-                              <td className="py-2.5 px-3 text-right font-mono text-slate-300">
+                              <th scope="row" className="sticky left-0 z-10 bg-slate-900/95 py-2.5 pr-3 font-semibold text-slate-100 whitespace-nowrap">{row.label}</th>
+                              <td className="py-2.5 px-2 sm:px-3 text-right font-mono text-slate-300 whitespace-nowrap">
                                 {row.tracked > 0 ? row.tracked : row.centsTracked}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono">
+                              <td className="py-2.5 px-2 sm:px-3 text-right font-mono whitespace-nowrap">
                                 {hasPts ? (
                                   <span className={row.beatPct >= 50 ? 'text-emerald-300 font-semibold' : 'text-amber-300'}>
                                     {row.beatPct.toFixed(0)}%
@@ -1082,7 +1094,7 @@ export default function Picks({ onAddBet }) {
                                   <span className="text-slate-500">—</span>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono">
+                              <td className="py-2.5 px-2 sm:px-3 text-right font-mono whitespace-nowrap">
                                 {hasPts ? (
                                   <span className={row.avgClv >= 0 ? 'text-emerald-300 font-semibold' : 'text-rose-300'}>
                                     {`${row.avgClv >= 0 ? '+' : '−'}${Math.abs(row.avgClv).toFixed(2)} pts`}
@@ -1091,7 +1103,7 @@ export default function Picks({ onAddBet }) {
                                   <span className="text-slate-500">—</span>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono">
+                              <td className="py-2.5 px-2 sm:px-3 text-right font-mono whitespace-nowrap">
                                 {hasCents ? (
                                   <span className={row.avgClvCents >= 0 ? 'text-emerald-300 font-semibold' : 'text-rose-300'}>
                                     {`${row.avgClvCents >= 0 ? '+' : '−'}${Math.abs(row.avgClvCents).toFixed(1)}¢`}
@@ -1100,7 +1112,7 @@ export default function Picks({ onAddBet }) {
                                   <span className="text-slate-500">—</span>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono text-slate-300 whitespace-nowrap">
+                              <td className="py-2.5 px-2 sm:px-3 text-right font-mono text-slate-300 whitespace-nowrap">
                                 {`${row.wins}–${row.losses}${row.pushes > 0 ? `–${row.pushes}` : ''}`}
                                 {row.settled > 0 && (
                                   <span className={`ml-1.5 ${moneyColor(row.profitUnits)}`}>
@@ -1108,7 +1120,7 @@ export default function Picks({ onAddBet }) {
                                   </span>
                                 )}
                               </td>
-                              <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                              <td className="py-2.5 pl-2 sm:pl-3 text-right whitespace-nowrap">
                                 <span className={`inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold ${sizingPillCls(row.sizingAction)}`}>
                                   {row.sizingLabel}
                                 </span>

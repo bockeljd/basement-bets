@@ -319,6 +319,19 @@ const TodayFullBoardTable = ({
                 const leanCoverDisplay = (liveInfo.coverText || liveInfo.gameTrendText || '')
                   .replace(/^Bet Won\b/i, 'Lean Hit')
                   .replace(/^Bet Lost\b/i, 'Lean Missed');
+                const gameColShowsLivePace = Boolean(
+                  liveInfo.isLive &&
+                    !isBetSettled &&
+                    liveInfo.liveProjTotal != null &&
+                    liveInfo.liveProjAwayScore != null &&
+                    liveInfo.liveProjHomeScore != null
+                );
+                const leanCoverIsDupPace =
+                  gameColShowsLivePace && /^(?:Live|1H) Pace:/i.test(leanCoverDisplay);
+                const passTrendDetail =
+                  gameColShowsLivePace && liveInfo.trendDetail
+                    ? liveInfo.trendDetail.replace(/\s*·\s*Proj Final:.*$/i, '')
+                    : liveInfo.trendDetail;
                 const rowSurface = isBetSettled
                   ? getOutcomeOutlineClasses(liveInfo.trendVerdict, 'bet')
                   : isLeanSettled
@@ -530,7 +543,7 @@ const TodayFullBoardTable = ({
                               </span>
                             )}
                           </div>
-                          {(liveInfo.isLive || isLeanSettled) && leanCoverDisplay && (
+                          {(liveInfo.isLive || isLeanSettled) && leanCoverDisplay && !leanCoverIsDupPace && (
                             <span
                               className={`text-[11px] font-semibold leading-snug ${
                                 liveInfo.coverTone === 'win'
@@ -545,9 +558,9 @@ const TodayFullBoardTable = ({
                               {leanCoverDisplay}
                             </span>
                           )}
-                          {(liveInfo.isLive || isLeanSettled) && liveInfo.trendDetail && (
+                          {(liveInfo.isLive || isLeanSettled) && passTrendDetail && (
                             <span className="text-[11px] text-slate-300 leading-snug">
-                              {liveInfo.trendDetail}
+                              {passTrendDetail}
                             </span>
                           )}
                           {!isActionable && cleanReason && (
