@@ -879,10 +879,11 @@ export default function Picks({ onAddBet }) {
                             strokeDasharray="4 4"
                             label={{
                               value: 'Current Model',
-                              position: markerNearYAxis ? 'insideTopRight' : 'top',
+                              position: markerNearYAxis ? 'insideTopLeft' : 'top',
                               fill: '#a5b4fc',
                               fontSize: 11,
-                              dy: markerNearYAxis ? 4 : -4,
+                              dx: markerNearYAxis ? 6 : 0,
+                              dy: markerNearYAxis ? 2 : -4,
                             }}
                           />
                         )}
