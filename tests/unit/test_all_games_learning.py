@@ -500,3 +500,45 @@ def test_side_aligned_conviction_td_bounds_adaptive_gate_and_mid_fav_compression
     }
     # Without away_dog 0.502 discount, 2-model consensus + sharp requires 0.506
     assert evaluate_publish_gates(model, away_dog_low_lb10, -8.5, True) is False
+
+    # 3. Top-down spread fast-track blocks LowVig wide-disagreement and adaptive losing-role 0-conviction spots
+    td_lowvig_disagree = {
+        "market": "SPREAD",
+        "side": "home",
+        "line": -1.5,
+        "price": -110,
+        "ev": 0.055,
+        "edge_points": 1.0,
+        "win_prob": 0.552,
+        "win_prob_lb10": 0.542,
+        "top_down_edge": True,
+        "top_down_verified_sharp": True,
+        "sharp_book": "LowVig",
+        "sharp_edge_pts": 1.5,
+        "movement_tags": ["top_down_spread_edge", "sharp_price_edge"],
+        "_spread_disagreement": 3.0,
+        "_agree_count": 0,
+    }
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+    assert evaluate_publish_gates(model, dict(td_lowvig_disagree), -1.5, True) is False
+
+    # Adaptive away_dog losing role + LowVig + 0 conviction -> blocked from fast-track
+    monkeypatch.setattr(
+        model,
+        "_load_adaptive_learning",
+        lambda: {"learned_adjustments": {"spread_role_ev_bump": {"away_dog": 0.015}}},
+    )
+    td_away_lowvig = {
+        **td_lowvig_disagree,
+        "side": "away",
+        "line": 1.5,
+        "_spread_disagreement": 1.0,
+    }
+    assert evaluate_publish_gates(model, dict(td_away_lowvig), -1.5, True) is False
+
+    # Whereas Pinnacle sharp or 2-model consensus still passes top-down fast-track
+    td_pinnacle = {**td_away_lowvig, "sharp_book": "Pinnacle"}
+    assert evaluate_publish_gates(model, dict(td_pinnacle), -1.5, True) is True
+
+    td_consensus = {**td_lowvig_disagree, "_agree_count": 2}
+    assert evaluate_publish_gates(model, dict(td_consensus), -1.5, True) is True

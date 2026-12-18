@@ -205,13 +205,28 @@ def evaluate_publish_gates(
         and abs(float(market_line_home)) >= 12.0
         and not bool(rec.get("top_down_verified_sharp"))
     )
-    _td_adaptive_bump = min(0.015, max(0.0, _lookup_adaptive_ev_bump() * 0.5))
+    _td_adaptive_raw = _lookup_adaptive_ev_bump()
+    _td_sharp_book = str(rec.get("sharp_book") or "").strip().lower()
+    _td_agree_sp = rec.get("_agree_count")
+    _td_adaptive_bump = (
+        min(0.020, max(0.0, _td_adaptive_raw))
+        if (_td_agree_sp is not None and int(_td_agree_sp) == 0)
+        else min(0.015, max(0.0, _td_adaptive_raw * 0.5))
+    )
+    _td_sp_disagree = _safe_float(rec.get("_spread_disagreement"))
+    _td_spread_quality_ok = True
+    if market == "SPREAD" and _td_agree_sp is not None and int(_td_agree_sp) == 0:
+        if _td_sharp_book == "lowvig" and _td_sp_disagree is not None and _td_sp_disagree >= 2.0:
+            _td_spread_quality_ok = False
+        elif _td_adaptive_raw > 0.0 and _td_sharp_book != "pinnacle":
+            _td_spread_quality_ok = False
     _td_cutoff = (0.030 if _td_price <= -116 else float(model.PUBLISH_MIN_EV)) + _td_adaptive_bump
     if (
         market in ("SPREAD", "TOTAL")
         and bool(rec.get("top_down_edge"))
         and not has_contra
         and _td_big_spread_ok
+        and _td_spread_quality_ok
         and ev >= _td_cutoff
         and _td_price >= -125
     ):
@@ -254,7 +269,13 @@ def evaluate_publish_gates(
     ):
         _se_val = _safe_float(sharp_edge_pts)
         _p_val = int(rec.get("price") or -110)
-        if not (has_sharp_price and _se_val is not None and _se_val >= 1.5 and _p_val >= -112):
+        if not (
+            _td_spread_quality_ok
+            and has_sharp_price
+            and _se_val is not None
+            and _se_val >= 1.5
+            and _p_val >= -112
+        ):
             rec["_publish_pass_reason"] = "Zero model agreement requires stronger sharp confirmation"
             return False
 

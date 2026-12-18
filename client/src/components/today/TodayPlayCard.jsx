@@ -259,26 +259,12 @@ const TodayPlayCard = ({
       <div className={`${isSettledView ? 'space-y-2.5' : 'space-y-3.5'} min-w-0`}>
         {/* Typographic Hero Bet Callout (borderless focal point) */}
         <div className="space-y-1.5 min-w-0">
-          {!liveInfo.isLive && !isSettledView && (
+          {!liveInfo.isLive && !isSettledView && (game?.start_time || !isLocked) && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
-              <span className="font-semibold text-slate-300">{bookName}</span>
-              {game?.start_time && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <time dateTime={game.start_time}>{fmtTimeEt(game.start_time)} ET</time>
-                </>
-              )}
-              {sizeInfo?.unitsLabel && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-semibold text-sky-300">
-                    Bet {sizeInfo.unitsLabel}{sizeInfo.dollarStake ? ` ($${sizeInfo.dollarStake})` : ''}
-                  </span>
-                </>
-              )}
+              {game?.start_time && <time dateTime={game.start_time}>{fmtTimeEt(game.start_time)} ET</time>}
               {!isLocked && (
                 <>
-                  <span aria-hidden="true">·</span>
+                  {game?.start_time && <span aria-hidden="true">·</span>}
                   <span className="text-slate-400">Not locked yet</span>
                 </>
               )}
