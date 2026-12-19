@@ -542,3 +542,221 @@ def test_side_aligned_conviction_td_bounds_adaptive_gate_and_mid_fav_compression
 
     td_consensus = {**td_lowvig_disagree, "_agree_count": 2}
     assert evaluate_publish_gates(model, dict(td_consensus), -1.5, True) is True
+
+
+def test_dec19_accuracy_guardrails_luck_1h_topdown_and_publish_gates(monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock
+
+    from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+    from src.models.ncaam_publish_gates import evaluate_publish_gates
+
+    # 1. Top-down spread with conv=0 blocks heavy juice (price < -115) and missing KenPom (_kp_available=False)
+    model = NCAAMMarketFirstModelV2()
+    model._get_archetype_stats = lambda k: {"n": 80, "mean": 0.03, "sd": 0.10}
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+
+    td_base = {
+        "market": "SPREAD",
+        "side": "home",
+        "line": -10.5,
+        "price": -110,
+        "ev": 0.055,
+        "edge_points": 1.2,
+        "win_prob": 0.552,
+        "win_prob_lb10": 0.542,
+        "top_down_edge": True,
+        "top_down_verified_sharp": True,
+        "sharp_book": "Pinnacle",
+        "sharp_edge_pts": 1.0,
+        "movement_tags": ["top_down_spread_edge", "sharp_price_edge"],
+        "_spread_disagreement": 1.0,
+        "_agree_count": 0,
+        "_kp_available": True,
+    }
+    assert evaluate_publish_gates(model, dict(td_base), -10.5, True) is True
+    assert evaluate_publish_gates(model, {**td_base, "price": -120}, -10.5, True) is False
+    assert evaluate_publish_gates(model, {**td_base, "_kp_available": False}, -10.5, True) is False
+
+    # 2. Adaptive losing mid_6_14 requires sharp or 3-model consensus; 20+ blowout unconfirmed blocked
+    monkeypatch.setattr(
+        model,
+        "_load_adaptive_learning",
+        lambda: {
+            "learned_adjustments": {
+                "spread_role_ev_bump": {"away_dog": 0.015},
+                "spread_bucket_ev_bump": {"mid_6_14": 0.010},
+                "market_side_ev_bump": {"TOTAL:over": 0.012},
+            }
+        },
+    )
+    mid_sp_no_sharp = {
+        "market": "SPREAD",
+        "side": "away",
+        "line": 8.5,
+        "price": -110,
+        "ev": 0.080,
+        "edge_points": 3.0,
+        "win_prob": 0.565,
+        "win_prob_lb10": 0.540,
+        "sharp_edge_pts": None,
+        "movement_tags": [],
+        "_is_early_season": True,
+        "_min_rec_games": 8,
+        "_agree_count": 2,
+    }
+    assert evaluate_publish_gates(model, dict(mid_sp_no_sharp), -8.5, True) is False
+    assert evaluate_publish_gates(model, {**mid_sp_no_sharp, "_agree_count": 3}, -8.5, True) is True
+
+    blowout_unconfirmed = {
+        "market": "SPREAD",
+        "side": "home",
+        "line": 21.5,
+        "price": -110,
+        "ev": 0.095,
+        "edge_points": 3.5,
+        "win_prob": 0.575,
+        "win_prob_lb10": 0.545,
+        "sharp_edge_pts": None,
+        "movement_tags": [],
+        "_is_early_season": False,
+        "_min_rec_games": 10,
+        "_agree_count": 2,
+    }
+    assert evaluate_publish_gates(model, dict(blowout_unconfirmed), 21.5, True) is False
+    assert evaluate_publish_gates(model, {**blowout_unconfirmed, "_agree_count": 3}, 21.5, True) is True
+
+    # 3. Adaptive losing TOTAL:over without sharp/3-model consensus blocked while TOTAL:under stays allowed
+    tot_over_2 = {
+        "market": "TOTAL",
+        "side": "over",
+        "line": 146.5,
+        "price": -110,
+        "ev": 0.075,
+        "edge_points": 3.0,
+        "win_prob": 0.565,
+        "win_prob_lb10": 0.540,
+        "sharp_edge_pts": None,
+        "movement_tags": [],
+        "_is_early_season": False,
+        "_min_rec_games": 10,
+        "_agree_count_total": 2,
+    }
+    assert evaluate_publish_gates(model, dict(tot_over_2), None, True) is False
+
+    tot_over_3_low_ev = {**tot_over_2, "_agree_count_total": 3, "ev": 0.054}
+    assert evaluate_publish_gates(model, dict(tot_over_3_low_ev), None, True) is False
+    assert evaluate_publish_gates(model, {**tot_over_3_low_ev, "ev": 0.056}, None, True) is True
+
+    tot_under_2 = {
+        **tot_over_2,
+        "side": "under",
+        "ev": 0.050,
+    }
+    assert evaluate_publish_gates(model, dict(tot_under_2), None, True) is True
+
+    # 4. Early-season 1H blocked under normal gates unless NCAAM_ALLOW_EARLY_1H=1
+    monkeypatch.delenv("NCAAM_ALLOW_EARLY_1H", raising=False)
+    monkeypatch.setenv("NCAAM_GATE_LIVE_TOTALS", "0")
+    now_dt = datetime.now(timezone.utc)
+    snap_1h = {
+        "spread_home": -1.25,
+        "spread_price_home": -110,
+        "total": 146.5,
+        "_quote_as_of": now_dt,
+        "_raw_snaps": [
+            {"market_type": "TOTAL_1H", "side": "UNDER", "line_value": 68.5, "price": -110, "book": "DraftKings", "captured_at": now_dt},
+            {"market_type": "TOTAL_1H", "side": "UNDER", "line_value": 68.5, "price": -110, "book": "bet365", "captured_at": now_dt},
+        ],
+    }
+    ev_1h = {"id": "evt_1h_early_block", "home_team": "Home", "away_team": "Away"}
+    recs_blocked = model._generate_recommendations(
+        mu_s=-1.4,
+        sig_s=10.5,
+        mu_t=140.0,
+        sig_t=14.0,
+        snap=snap_1h,
+        event=ev_1h,
+        torvik_view={"lean": "Home"},
+        relax_gates=False,
+        model_ctx={"game_month": 12, "min_rec_games": 8, "is_early_season": True, "agree_count": 0, "agree_count_total": 3},
+    )
+    assert not any(r["market"] == "TOTAL_1H" for r in recs_blocked)
+
+    monkeypatch.setenv("NCAAM_ALLOW_EARLY_1H", "1")
+    recs_allowed = model._generate_recommendations(
+        mu_s=-1.4,
+        sig_s=10.5,
+        mu_t=140.0,
+        sig_t=14.0,
+        snap=snap_1h,
+        event=ev_1h,
+        torvik_view={"lean": "Home"},
+        relax_gates=False,
+        model_ctx={"game_month": 12, "min_rec_games": 8, "is_early_season": True, "agree_count": 0, "agree_count_total": 3},
+    )
+    assert any(r["market"] == "TOTAL_1H" and r["side"] == "under" for r in recs_allowed)
+
+    # 5. luck_adjustment does not shift mu_spread_final when NCAAM_ENABLE_HEURISTIC_SHIFTS is unset/0
+    def _run_luck_case(enable_env: str | None):
+        if enable_env is None:
+            monkeypatch.delenv("NCAAM_ENABLE_HEURISTIC_SHIFTS", raising=False)
+        else:
+            monkeypatch.setenv("NCAAM_ENABLE_HEURISTIC_SHIFTS", enable_env)
+        m = NCAAMMarketFirstModelV2()
+        m.torvik_service = MagicMock()
+        m.kenpom_client = MagicMock()
+        m.haslametrics_client = MagicMock()
+        m.injury_service = MagicMock()
+        m.geo_service = MagicMock()
+        m.news_service = MagicMock()
+        m.torvik_service.get_projection.return_value = {"margin": 3.5, "total": 152.0, "lean": "Home"}
+        m.torvik_service.get_matchup_team_stats.return_value = {
+            "game_tempo": 70.0,
+            "home": {"luck": 0.04, "continuity": 75.0, "record": "12-4"},
+            "away": {"luck": 0.0, "continuity": 75.0, "record": "12-4"},
+        }
+        m.kenpom_client.calculate_kenpom_adjustment.return_value = {
+            "spread_adj": 3.5,
+            "neutral_margin": 0.5,
+            "fair_margin": 3.5,
+            "fair_total": 152.0,
+            "total_adj": 0.0,
+            "summary": "Home +3.5",
+        }
+        m.kenpom_client.get_home_court.return_value = None
+        m.kenpom_client.get_player_stats_for_team.return_value = []
+        m.kenpom_client.get_team_rating.return_value = None
+        m.kenpom_client.get_team_player_agg.return_value = {"ortg_w": 112.0}
+        m.haslametrics_client.calculate_projection.return_value = None
+        m.injury_service.get_matchup_injuries.return_value = {"has_injuries": False, "injuries": []}
+        m.geo_service.get_altitude_adjustment.return_value = 0.0
+        m.geo_service.calculate_distance.return_value = 100.0
+        m.news_service.get_team_news.return_value = []
+        m.news_service.summarize_impact.return_value = ""
+        monkeypatch.setattr(m, "_get_council_verdict", lambda eid: None)
+        monkeypatch.setattr(m, "_calculate_shooting_regression", lambda *a, **kw: 0.0)
+        monkeypatch.setattr(m, "_calculate_situational_spots", lambda *a, **kw: 0.0)
+        monkeypatch.setattr(m, "_calculate_fatigue_penalty", lambda *a, **kw: 0.0)
+        monkeypatch.setattr(m, "_apply_referee_signal", lambda eid, tot, avg_ftr=None: tot)
+        monkeypatch.setattr(m, "_load_winprob_calibration", lambda: {"points": []})
+        monkeypatch.setattr(m, "_load_adaptive_learning", lambda: {})
+        event = {
+            "id": "evt_luck_gate",
+            "home_team": "Alpha",
+            "away_team": "Beta",
+            "start_time": datetime(2027, 2, 15, 19, 0),
+        }
+        return m.analyze(
+            "evt_luck_gate",
+            event_context=event,
+            market_snapshot={"spread_home": -3.5, "total": 152.0},
+            relax_gates=True,
+            persist=False,
+        )
+
+    r_off = _run_luck_case("0")
+    r_on = _run_luck_case("1")
+    assert r_off["debug"]["luck_adj"] != 0.0
+    assert r_off["debug"]["mu_spread_final"] == pytest.approx(-3.5)
+    assert abs(r_on["debug"]["mu_spread_final"] - (-3.5)) > 0.25

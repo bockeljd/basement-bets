@@ -220,18 +220,28 @@ def _fetch_obs_for_window(
 
     lock_clause = "AND m.analyzed_at <= e.start_time - INTERVAL '30 minutes'" if lg == "NCAAM" else ""
     q = f"""
-    SELECT m.win_prob, m.outcome, COALESCE(m.bet_price, m.price) AS price
-    FROM model_predictions m
-    JOIN events e ON m.event_id = e.id
-    WHERE m.analyzed_at >= :cutoff - CAST(:days AS interval)
-      AND m.analyzed_at < e.start_time AND e.start_time < :cutoff
-      AND UPPER(COALESCE(e.league, 'NCAAM')) = :league
-      {season_clause}
-      {lock_clause}
-      AND m.win_prob IS NOT NULL
-      AND m.outcome IS NOT NULL
-      AND UPPER(COALESCE(m.pick, '')) NOT IN ('', 'NONE', 'NO BET', 'PASS')
-    ORDER BY COALESCE(e.start_time, m.analyzed_at) ASC, m.analyzed_at ASC
+    WITH deduped AS (
+      SELECT DISTINCT ON (m.event_id, UPPER(COALESCE(m.market_type, '')))
+        m.win_prob,
+        m.outcome,
+        COALESCE(m.bet_price, m.price) AS price,
+        COALESCE(e.start_time, m.analyzed_at) AS sort_ts,
+        m.analyzed_at
+      FROM model_predictions m
+      JOIN events e ON m.event_id = e.id
+      WHERE m.analyzed_at >= :cutoff - CAST(:days AS interval)
+        AND m.analyzed_at < e.start_time AND e.start_time < :cutoff
+        AND UPPER(COALESCE(e.league, 'NCAAM')) = :league
+        {season_clause}
+        {lock_clause}
+        AND m.win_prob IS NOT NULL
+        AND m.outcome IS NOT NULL
+        AND UPPER(COALESCE(m.pick, '')) NOT IN ('', 'NONE', 'NO BET', 'PASS')
+      ORDER BY m.event_id, UPPER(COALESCE(m.market_type, '')), m.analyzed_at DESC
+    )
+    SELECT win_prob, outcome, price
+    FROM deduped
+    ORDER BY sort_ts ASC, analyzed_at ASC
     """
     obs: List[Obs] = []
     with get_db_connection() as conn:

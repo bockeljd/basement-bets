@@ -1541,7 +1541,12 @@ def test_model_v2_five_improvements_isolation_calibration_totals_and_signals(mon
         "away": {"luck": 0.0, "continuity": 75.0, "record": "12-4"},
     }
     res_luck = model.analyze("evt_luck", event_context=feb_ev, market_snapshot={"spread_home": -3.5, "total": 152.0}, relax_gates=True, persist=False)
-    assert abs(res_luck["debug"]["mu_spread_final"] - (-3.5)) > 0.25
+    assert abs(res_luck["debug"]["luck_adj"]) > 0.25
+    assert res_luck["debug"]["mu_spread_final"] == pytest.approx(-3.5)
+    monkeypatch.setenv("NCAAM_ENABLE_HEURISTIC_SHIFTS", "1")
+    res_luck_on = model.analyze("evt_luck_on", event_context=feb_ev, market_snapshot={"spread_home": -3.5, "total": 152.0}, relax_gates=True, persist=False)
+    assert abs(res_luck_on["debug"]["mu_spread_final"] - (-3.5)) > 0.25
+    monkeypatch.delenv("NCAAM_ENABLE_HEURISTIC_SHIFTS", raising=False)
 
     # 4. mu-uncertainty bounds populate win_prob_lb10 < win_prob on edge picks
     assert res_feb["recommendations"]

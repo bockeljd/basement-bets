@@ -1475,13 +1475,15 @@ class NCAAMMarketFirstModelV2(BaseModel):
             w_kp = round(w_kp, 4)
             w_hasla = round(w_hasla, 4)
         
+        enable_heuristics = str(os.getenv("NCAAM_ENABLE_HEURISTIC_SHIFTS", "0")).strip().lower() in ("1", "true", "yes")
+        luck_adj_applied = luck_adjustment if enable_heuristics else 0.0
         mu_spread_final = (
             mu_market_spread
             + (w_base * diff_torvik)
             + (self.W_SCHED * diff_sched)
             + (w_kp * diff_kenpom)
             + (w_hasla * diff_hasla)
-            + luck_adjustment
+            + luck_adj_applied
         )
         # Early-season Bayesian priors compress 8+ pt mismatches toward D1 average (~0),
         # manufacturing fake underdog edges when raw efficiency ratings pull toward the underdog.
@@ -1503,7 +1505,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             "diff_torvik": float(diff_torvik),
             "diff_kenpom": float(diff_kenpom),
             "diff_hasla": float(diff_hasla),
-            "other_adj": float((self.W_SCHED * diff_sched) + luck_adjustment + fav_compression_adj),
+            "other_adj": float((self.W_SCHED * diff_sched) + luck_adj_applied + fav_compression_adj),
             "fav_compression_adj": float(fav_compression_adj),
             "w_base": float(w_base),
             "w_kp": float(w_kp),
@@ -1896,7 +1898,6 @@ class NCAAMMarketFirstModelV2(BaseModel):
         # altitude/KP-HCA/travel/shooting/spot/fatigue/SOS/momentum/style heuristics are computed for
         # explanatory context only rather than shifting mu_spread_final (eliminates HCA double-counting
         # and systematic Home Favorite over-projection); verified player injuries still adjust mu_spread_final.
-        enable_heuristics = str(os.getenv("NCAAM_ENABLE_HEURISTIC_SHIFTS", "0")).strip().lower() in ("1", "true", "yes")
         mu_spread_pre_situational = mu_spread_final
 
         # Altitude
@@ -2149,6 +2150,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "mean_tot_gap": mean_tot_gap,
                 "td_sigma_spread": td_sigma_spread,
                 "is_neutral": bool(is_neutral),
+                "kp_available": bool(kp_available),
             },
         )
 
@@ -4029,6 +4031,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
         g_gap_sp = float(mctx.get("mean_sp_gap") or 0.0)
         g_gap_tot = float(mctx.get("mean_tot_gap") or 0.0)
         g_is_neutral = bool(mctx.get("is_neutral", False))
+        g_kp_available = mctx.get("kp_available")
         home_venue_bias_z = float(os.getenv("NCAAM_HOME_VENUE_BIAS_Z", "0.08"))
 
         # Torvik availability: do not hard-require; used to tighten gates.
@@ -4505,6 +4508,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "conviction_sources_total": g_agree_tot,
                 "_agree_count": g_agree_home,
                 "_agree_count_total": g_agree_tot,
+                "_kp_available": g_kp_available,
             }
 
             bounds_away = self._confidence_bounds_from_mu_uncertainty(
@@ -4568,6 +4572,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 "conviction_sources_total": g_agree_tot,
                 "_agree_count": g_agree_away,
                 "_agree_count_total": g_agree_tot,
+                "_kp_available": g_kp_available,
             }
 
             # Choose the highest-EV side that clears publish gates so a gated side
@@ -5126,6 +5131,8 @@ class NCAAMMarketFirstModelV2(BaseModel):
             lb10_val: float,
             agree_val: Optional[int],
         ) -> bool:
+            if not relax_gates and is_h1_early and str(os.getenv("NCAAM_ALLOW_EARLY_1H", "0")).strip().lower() not in ("1", "true", "yes"):
+                return False
             if not relax_gates and is_h1_early and int(agree_val or 0) < 2:
                 return False
             if not relax_gates and market_key == 'TOTAL' and side_key == 'over' and is_h1_early:

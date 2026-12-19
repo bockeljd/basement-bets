@@ -206,6 +206,11 @@ def evaluate_publish_gates(
         and not bool(rec.get("top_down_verified_sharp"))
     )
     _td_adaptive_raw = _lookup_adaptive_ev_bump()
+    _adaptive_bump = _td_adaptive_raw
+    try:
+        sb_bumps = ((model._load_adaptive_learning() or {}).get("learned_adjustments") or {}).get("spread_bucket_ev_bump") or {}
+    except Exception:
+        sb_bumps = {}
     _td_sharp_book = str(rec.get("sharp_book") or "").strip().lower()
     _td_agree_sp = rec.get("_agree_count")
     _td_adaptive_bump = (
@@ -219,6 +224,10 @@ def evaluate_publish_gates(
         if _td_sharp_book == "lowvig" and _td_sp_disagree is not None and _td_sp_disagree >= 2.0:
             _td_spread_quality_ok = False
         elif _td_adaptive_raw > 0.0 and _td_sharp_book != "pinnacle":
+            _td_spread_quality_ok = False
+        elif _td_price < -115:
+            _td_spread_quality_ok = False
+        elif rec.get("_kp_available") is False:
             _td_spread_quality_ok = False
     _td_cutoff = (0.030 if _td_price <= -116 else float(model.PUBLISH_MIN_EV)) + _td_adaptive_bump
     if (
@@ -298,11 +307,19 @@ def evaluate_publish_gates(
             abs_sp_line = abs(float(market_line_home))
             if 6.0 <= abs_sp_line < 14.0 and os.getenv("NCAAM_DISABLE_MID_SPREAD_GATE") is None:
                 mid_bump = 0.0 if (has_sharp or (agree_sp is not None and int(agree_sp) >= 2)) else 0.004
+                if _adaptive_bump > 0.0 or float(sb_bumps.get("mid_6_14") or 0.0) > 0.0:
+                    if not has_sharp and (agree_sp is None or int(agree_sp) < 3):
+                        rec["_publish_pass_reason"] = "Mid spread (6-14 pts) in losing segment requires sharp-book edge or 3-model agreement"
+                        return False
+                    mid_bump = max(mid_bump, 0.010)
                 min_ev += max(0.0, mid_bump)
             elif 14.0 <= abs_sp_line < 22.0:
                 min_ev += 0.006 if has_sharp else 0.014
             elif abs_sp_line >= 22.0:
                 min_ev += 0.015 if has_sharp else 0.025
+            if abs_sp_line >= 20.0 and study_skip != "sharp" and not verified_sharp_edge and (agree_sp is None or int(agree_sp) < 3):
+                rec["_publish_pass_reason"] = "20+ pt blowout spread requires sharp-book edge or 3-model agreement"
+                return False
             if rec.get("line") is not None and float(rec["line"]) >= 10.0 and not verified_sharp_edge:
                 min_ev += 0.008
             if (is_early or low_sample) and not has_sharp:
@@ -327,6 +344,9 @@ def evaluate_publish_gates(
         except Exception:
             pass
     elif market == "TOTAL" and side_lower == "over" and os.getenv("NCAAM_DISABLE_OVER_DAMP") is None:
+        if _adaptive_bump > 0.0 and not has_sharp and (agree_tot is None or int(agree_tot) < 3):
+            rec["_publish_pass_reason"] = "Total OVER in losing adaptive segment requires sharp-book edge or 3-model agreement"
+            return False
         try:
             if not has_sharp and (is_early or low_sample):
                 if agree_tot is None or int(agree_tot) < 2:
@@ -341,8 +361,9 @@ def evaluate_publish_gates(
         except Exception:
             pass
 
-    _adaptive_bump = _lookup_adaptive_ev_bump()
     min_ev += _adaptive_bump
+    if market == "TOTAL" and side_lower == "over" and _adaptive_bump > 0.0 and not has_sharp and os.getenv("NCAAM_DISABLE_OVER_DAMP") is None:
+        min_ev = max(min_ev, 0.055)
 
     if market == "SPREAD" and sharp_edge_pts is not None and not has_sharp and study_skip != "sharp":
         min_ev += 0.015

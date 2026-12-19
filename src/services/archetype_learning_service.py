@@ -599,7 +599,7 @@ def rebuild_adaptive_model_learning(
     }
 
     q = """
-    SELECT
+    SELECT DISTINCT ON (m.event_id, UPPER(COALESCE(m.market_type, '')))
       m.market_type,
       m.pick,
       m.selection,
@@ -624,6 +624,7 @@ def rebuild_adaptive_model_learning(
       AND COALESCE(e.start_time, m.analyzed_at) >= :season_start
       AND UPPER(COALESCE(m.outcome, '')) IN ('WON', 'WIN', 'W', 'LOST', 'LOSS', 'L', 'PUSH', 'P')
       AND UPPER(COALESCE(m.pick, '')) NOT IN ('', 'NONE', 'NO BET', 'PASS')
+    ORDER BY m.event_id, UPPER(COALESCE(m.market_type, '')), m.analyzed_at DESC
     """
     q_all_games = """
     SELECT DISTINCT ON (d.event_id)

@@ -373,6 +373,7 @@ def test_1h_blocks_outlier_book_adverse_selection_and_caps_sizing(monkeypatch):
     model = NCAAMMarketFirstModelV2()
     monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
     monkeypatch.setenv("NCAAM_GATE_LIVE_TOTALS", "0")
+    monkeypatch.setenv("NCAAM_ALLOW_EARLY_1H", "1")
     now_dt = datetime.now(timezone.utc)
     ev = {"id": "action:ncaam:299462", "home_team": "St. Thomas Tommies", "away_team": "Liberty Flames"}
 
