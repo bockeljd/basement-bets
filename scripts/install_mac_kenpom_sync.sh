@@ -81,11 +81,13 @@ cat > "$PLIST_PATH" <<EOF
   <array>
     <string>$PYTHON_BIN</string>
     <string>$REPO_DIR/scripts/mac_kenpom_daily_sync.py</string>
+    <string>--skip-if-recent-minutes</string>
+    <string>180</string>
   </array>
   <key>WorkingDirectory</key>
   <string>$REPO_DIR</string>
   <key>RunAtLoad</key>
-  <false/>
+  <true/>
   <key>StartCalendarInterval</key>
   <array>
     <dict>

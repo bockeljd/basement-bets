@@ -59,6 +59,35 @@ from src.scripts.ingest_kenpom import (  # noqa: E402
 
 
 DEFAULT_APP_URL = "https://basement-bets.vercel.app"
+LAST_SYNC_STAMP_PATH = Path.home() / ".basement_bets_kenpom_last_sync"
+
+
+def _is_recently_synced(min_minutes: int) -> bool:
+    """Return True if the last successful non-dry-run sync occurred within min_minutes."""
+    if min_minutes <= 0:
+        return False
+    try:
+        if not LAST_SYNC_STAMP_PATH.exists():
+            return False
+        raw = LAST_SYNC_STAMP_PATH.read_text(encoding="utf-8").strip()
+        if not raw:
+            return False
+        last_dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+        age_seconds = (datetime.now(timezone.utc) - last_dt).total_seconds()
+        return 0 <= age_seconds < (int(min_minutes) * 60)
+    except (OSError, ValueError):
+        return False
+
+
+def _write_last_sync_stamp() -> None:
+    """Record UTC timestamp of the last successful non-dry-run sync with chmod 600."""
+    try:
+        LAST_SYNC_STAMP_PATH.write_text(datetime.now(timezone.utc).isoformat() + "\n", encoding="utf-8")
+        os.chmod(LAST_SYNC_STAMP_PATH, 0o600)
+    except OSError:
+        pass
 
 KENPOM_ENDPOINTS: list[tuple[str, list[str], int | None]] = [
     ("ratings", ["/"], None),
@@ -366,51 +395,81 @@ def upload_bundle_to_api(
     return resp.json()
 
 
-def run_mac_sync(dry_run: bool = False) -> dict:
+def run_mac_sync(
+    dry_run: bool = False,
+    skip_if_recent_minutes: int = 0,
+    max_attempts: int = 3,
+    retry_sleep_s: float = 15.0,
+) -> dict:
     load_sync_env()
+    if not dry_run and skip_if_recent_minutes > 0 and _is_recently_synced(skip_if_recent_minutes):
+        print(
+            f"[{datetime.now(timezone.utc).isoformat()}] Skipping Mac KenPom sync: "
+            f"last successful sync was within {int(skip_if_recent_minutes)} minutes."
+        )
+        return {
+            "status": "skipped_recent",
+            "skip_if_recent_minutes": int(skip_if_recent_minutes),
+        }
+
     print(f"[{datetime.now(timezone.utc).isoformat()}] Starting Mac KenPom full-bundle sync...")
 
-    sess = _session()
-    bundle = build_kenpom_bundle_from_session(sess)
-    ratings_lines = len(str(bundle.get("ratings") or "").splitlines())
-    if ratings_lines < 10:
-        raise RuntimeError(
-            "Could not fetch KenPom ratings table from home IP. Check KENPOM_EMAIL/KENPOM_PASSWORD or KENPOM_COOKIE in ~/.basement_bets_kenpom.env."
-        )
+    attempts = max(1, int(max_attempts))
+    for attempt in range(1, attempts + 1):
+        try:
+            sess = _session()
+            bundle = build_kenpom_bundle_from_session(sess)
+            ratings_lines = len(str(bundle.get("ratings") or "").splitlines())
+            if ratings_lines < 10:
+                raise RuntimeError(
+                    "Could not fetch KenPom ratings table from home IP. Check KENPOM_EMAIL/KENPOM_PASSWORD or KENPOM_COOKIE in ~/.basement_bets_kenpom.env."
+                )
 
-    summary = {k: len(str(bundle.get(k) or "").splitlines()) for k, _, _ in KENPOM_ENDPOINTS}
-    print(f"[mac-kenpom] Pulled line counts: {summary}")
+            summary = {k: len(str(bundle.get(k) or "").splitlines()) for k, _, _ in KENPOM_ENDPOINTS}
+            print(f"[mac-kenpom] Pulled line counts: {summary}")
 
-    torvik_extra = fetch_torvik_bundle_data()
-    if torvik_extra:
-        bundle.update(torvik_extra)
-        summary["torvik_teams"] = len(torvik_extra.get("torvik_teams") or [])
-        summary["torvik_game_logs"] = len(torvik_extra.get("torvik_game_logs") or [])
-        summary["torvik_daily_schedules"] = sum(
-            len(v or []) for v in (torvik_extra.get("torvik_daily_schedules") or {}).values()
-        )
+            torvik_extra = fetch_torvik_bundle_data()
+            if torvik_extra:
+                bundle.update(torvik_extra)
+                summary["torvik_teams"] = len(torvik_extra.get("torvik_teams") or [])
+                summary["torvik_game_logs"] = len(torvik_extra.get("torvik_game_logs") or [])
+                summary["torvik_daily_schedules"] = sum(
+                    len(v or []) for v in (torvik_extra.get("torvik_daily_schedules") or {}).values()
+                )
 
-    bundle_json = json.dumps(bundle)
-    if dry_run:
-        return {"status": "dry_run", "summary": summary, "payload_bytes": len(bundle_json)}
+            bundle_json = json.dumps(bundle)
+            if dry_run:
+                return {"status": "dry_run", "summary": summary, "payload_bytes": len(bundle_json)}
 
-    results: dict[str, object] = {"summary": summary}
+            results: dict[str, object] = {"summary": summary}
 
-    # 1. Upload to hosted app (Vercel / Neon production DB + cache invalidation)
-    app_url = (os.getenv("BASEMENT_BETS_URL") or DEFAULT_APP_URL).strip()
-    basement_pw = (os.getenv("BASEMENT_PASSWORD") or "").strip() or None
-    if app_url:
-        api_res = upload_bundle_to_api(bundle_json, app_url=app_url, basement_password=basement_pw)
-        print(f"[mac-kenpom] Uploaded to {app_url}: {api_res}")
-        results["api"] = api_res
+            # 1. Upload to hosted app (Vercel / Neon production DB + cache invalidation)
+            app_url = (os.getenv("BASEMENT_BETS_URL") or DEFAULT_APP_URL).strip()
+            basement_pw = (os.getenv("BASEMENT_PASSWORD") or "").strip() or None
+            if app_url:
+                api_res = upload_bundle_to_api(bundle_json, app_url=app_url, basement_password=basement_pw)
+                print(f"[mac-kenpom] Uploaded to {app_url}: {api_res}")
+                results["api"] = api_res
 
-    # 2. If DATABASE_URL is configured locally and we want local DB sync too
-    if os.getenv("DATABASE_URL") and os.getenv("SYNC_LOCAL_DB", "0") == "1":
-        db_res = ingest_kenpom_csv(bundle_json)
-        print(f"[mac-kenpom] Local DB ingest: {db_res}")
-        results["local_db"] = db_res
+            # 2. If DATABASE_URL is configured locally and we want local DB sync too
+            if os.getenv("DATABASE_URL") and os.getenv("SYNC_LOCAL_DB", "0") == "1":
+                db_res = ingest_kenpom_csv(bundle_json)
+                print(f"[mac-kenpom] Local DB ingest: {db_res}")
+                results["local_db"] = db_res
 
-    return results
+            _write_last_sync_stamp()
+            return results
+        except (requests.RequestException, OSError) as exc:
+            if attempt >= attempts:
+                raise
+            print(
+                f"[mac-kenpom] Network/OS error on attempt {attempt}/{attempts}: {exc}; "
+                f"retrying in {retry_sleep_s}s..."
+            )
+            if retry_sleep_s > 0:
+                time.sleep(retry_sleep_s)
+
+    raise RuntimeError("Mac KenPom sync exhausted retry attempts.")
 
 
 def check_setup() -> dict:
@@ -440,11 +499,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Daily Mac full-bundle KenPom sync")
     parser.add_argument("--dry-run", action="store_true", help="Fetch from KenPom without uploading")
     parser.add_argument("--check", action="store_true", help="Print local setup readiness without network calls")
+    parser.add_argument(
+        "--skip-if-recent-minutes",
+        type=int,
+        default=0,
+        help="Skip syncing if the last successful upload was within this many minutes (0 = always run)",
+    )
     args = parser.parse_args()
     if args.check:
         print(json.dumps(check_setup(), indent=2))
         return
-    run_mac_sync(dry_run=args.dry_run)
+    run_mac_sync(dry_run=args.dry_run, skip_if_recent_minutes=args.skip_if_recent_minutes)
 
 
 if __name__ == "__main__":

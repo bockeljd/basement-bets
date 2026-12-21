@@ -433,3 +433,113 @@ def test_build_kenpom_bundle_extracts_valid_table_even_if_register_link_present(
     assert len(bundle["stats"].splitlines()) == 5
     assert "eFG%" in bundle["stats"]
     assert bundle["height"] == ""
+
+
+def test_run_mac_sync_skip_if_recent_minutes(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    stamp_file = tmp_path / ".basement_bets_kenpom_last_sync"
+    monkeypatch.setattr(kp_sync, "LAST_SYNC_STAMP_PATH", stamp_file)
+
+    full_ratings = "Rk\tTeam\n" + "\n".join(f"{i}\tTeam {i}" for i in range(1, 20))
+    ok_bundle = {
+        "_kp_bundle": 1,
+        "ratings": full_ratings,
+        "stats": "",
+        "height": "",
+        "hca": "",
+        "playerstats": "",
+        "refs": "",
+        "fanmatch": "",
+    }
+
+    # Fresh stamp -> skipped when skip_if_recent_minutes > 0
+    fresh_ts = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+    stamp_file.write_text(fresh_ts, encoding="utf-8")
+    with patch.object(kp_sync, "_session") as mock_sess:
+        res_skip = kp_sync.run_mac_sync(skip_if_recent_minutes=180)
+    assert res_skip["status"] == "skipped_recent"
+    mock_sess.assert_not_called()
+
+    # Fresh stamp -> still runs when skip_if_recent_minutes == 0 (manual run)
+    with patch.object(kp_sync, "_session", return_value=MagicMock()), patch.object(
+        kp_sync, "build_kenpom_bundle_from_session", return_value=ok_bundle
+    ), patch.object(
+        kp_sync, "fetch_torvik_bundle_data", return_value={}
+    ), patch.object(
+        kp_sync, "upload_bundle_to_api", return_value={"status": "ok"}
+    ) as mock_upload, patch.dict(
+        os.environ, {"BASEMENT_BETS_URL": "https://example.app", "SYNC_LOCAL_DB": "0"}, clear=False
+    ):
+        res_manual = kp_sync.run_mac_sync(skip_if_recent_minutes=0)
+    assert res_manual["api"] == {"status": "ok"}
+    assert mock_upload.call_count == 1
+
+    # Old stamp -> runs when skip_if_recent_minutes > 0 and refreshes stamp
+    old_ts = (datetime.now(timezone.utc) - timedelta(minutes=240)).isoformat()
+    stamp_file.write_text(old_ts, encoding="utf-8")
+    with patch.object(kp_sync, "_session", return_value=MagicMock()), patch.object(
+        kp_sync, "build_kenpom_bundle_from_session", return_value=ok_bundle
+    ), patch.object(
+        kp_sync, "fetch_torvik_bundle_data", return_value={}
+    ), patch.object(
+        kp_sync, "upload_bundle_to_api", return_value={"status": "ok"}
+    ) as mock_upload, patch.dict(
+        os.environ, {"BASEMENT_BETS_URL": "https://example.app", "SYNC_LOCAL_DB": "0"}, clear=False
+    ):
+        res_old = kp_sync.run_mac_sync(skip_if_recent_minutes=180)
+    assert res_old["api"] == {"status": "ok"}
+    assert mock_upload.call_count == 1
+    assert stamp_file.read_text(encoding="utf-8").strip() != old_ts
+
+
+def test_run_mac_sync_retries_transient_network_errors_but_not_403(tmp_path, monkeypatch):
+    import requests as req_mod
+
+    stamp_file = tmp_path / ".basement_bets_kenpom_last_sync"
+    monkeypatch.setattr(kp_sync, "LAST_SYNC_STAMP_PATH", stamp_file)
+
+    full_ratings = "Rk\tTeam\n" + "\n".join(f"{i}\tTeam {i}" for i in range(1, 20))
+    ok_bundle = {
+        "_kp_bundle": 1,
+        "ratings": full_ratings,
+        "stats": "",
+        "height": "",
+        "hca": "",
+        "playerstats": "",
+        "refs": "",
+        "fanmatch": "",
+    }
+
+    # Transient ConnectionError retries and succeeds on 2nd attempt
+    with patch.object(
+        kp_sync,
+        "_session",
+        side_effect=[req_mod.ConnectionError("network down"), MagicMock()],
+    ) as mock_sess, patch.object(
+        kp_sync, "build_kenpom_bundle_from_session", return_value=ok_bundle
+    ), patch.object(
+        kp_sync, "fetch_torvik_bundle_data", return_value={}
+    ), patch.object(
+        kp_sync, "upload_bundle_to_api", return_value={"status": "ok"}
+    ), patch.dict(
+        os.environ, {"BASEMENT_BETS_URL": "https://example.app", "SYNC_LOCAL_DB": "0"}, clear=False
+    ):
+        res = kp_sync.run_mac_sync(max_attempts=3, retry_sleep_s=0.0)
+    assert res["api"] == {"status": "ok"}
+    assert mock_sess.call_count == 2
+    assert stamp_file.exists()
+
+    # 403 RuntimeError does NOT retry
+    with patch.object(kp_sync, "_session", return_value=MagicMock()), patch.object(
+        kp_sync, "build_kenpom_bundle_from_session", return_value=ok_bundle
+    ), patch.object(
+        kp_sync, "fetch_torvik_bundle_data", return_value={}
+    ), patch.object(
+        kp_sync, "upload_bundle_to_api", side_effect=RuntimeError("Basement Bets API returned 403 Forbidden.")
+    ) as mock_upload, patch.dict(
+        os.environ, {"BASEMENT_BETS_URL": "https://example.app", "SYNC_LOCAL_DB": "0"}, clear=False
+    ):
+        with pytest.raises(RuntimeError, match="403 Forbidden"):
+            kp_sync.run_mac_sync(max_attempts=3, retry_sleep_s=0.0)
+    assert mock_upload.call_count == 1
