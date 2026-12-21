@@ -25,8 +25,8 @@ def generate_content(
         retries = min(int(retries), 2)
         timeout = min(int(timeout), 20)
 
-    # Map legacy retired 1.5 names to supported fast 2.5 models; preserve modern names verbatim.
-    if model in ["gemini-1.5-flash", "gemini-1.5-flash-latest", "gemini-flash-latest"]:
+    # Map retired flash aliases to supported fast 2.5 models; preserve modern names verbatim.
+    if model in ["gemini-1.5-flash", "gemini-1.5-flash-latest", "gemini-flash-latest", "gemini-2.0-flash"]:
         model = "gemini-2.5-flash-lite"
     elif model in ["gemini-1.5-pro", "gemini-1.5-pro-latest", "gemini-pro-latest"]:
         model = "gemini-2.5-pro"
@@ -35,7 +35,9 @@ def generate_content(
 
     def _build_url(m: str) -> str:
         m_path = m if m.startswith("models/") else f"models/{m}"
-        return f"https://generativelanguage.googleapis.com/v1beta/{m_path}:generateContent?key={api_key}"
+        return f"https://generativelanguage.googleapis.com/v1beta/{m_path}:generateContent"
+
+    headers = {"x-goog-api-key": api_key}
 
     payload = {
         "contents": [{
@@ -54,7 +56,7 @@ def generate_content(
     current_model = model
     for attempt in range(max(1, int(retries))):
         try:
-            resp = requests.post(_build_url(current_model), json=payload, timeout=timeout)
+            resp = requests.post(_build_url(current_model), headers=headers, json=payload, timeout=timeout)
 
             # On 404 for an unavail model alias, fall back once immediately without sleeping.
             if resp.status_code == 404 and fallback_model and current_model != fallback_model:
@@ -130,7 +132,8 @@ def embed_content(
         model = "text-embedding-004"
 
     model_path = model if model.startswith("models/") else f"models/{model}"
-    url = f"https://generativelanguage.googleapis.com/v1beta/{model_path}:embedContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/{model_path}:embedContent"
+    headers = {"x-goog-api-key": api_key}
 
     payload = {
         "model": model_path,
@@ -144,7 +147,7 @@ def embed_content(
     slept_total = 0.0
     for attempt in range(max(1, int(retries))):
         try:
-            resp = requests.post(url, json=payload, timeout=timeout)
+            resp = requests.post(url, headers=headers, json=payload, timeout=timeout)
             if resp.status_code == 429 and attempt < retries - 1:
                 wait_s = min(1.5 if in_vercel else 15.0 * (2 ** attempt), max(0.0, max_wait_sec - slept_total))
                 if wait_s > 0.2:

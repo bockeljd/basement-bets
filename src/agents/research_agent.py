@@ -144,7 +144,7 @@ RULES:
 - Keep detail to one sentence.
 """
                 raw = generate_content(
-                    model="gemini-2.0-flash",
+                    model="gemini-2.5-flash-lite",
                     system_prompt=extract_prompt,
                     json_mode=True,
                     max_tokens=2048

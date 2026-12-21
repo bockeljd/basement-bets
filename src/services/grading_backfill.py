@@ -904,8 +904,8 @@ def void_stale_postponed_predictions(
           AND e.start_time < NOW() - (%s || ' days')::interval
           AND NOT (
               COALESCE(gr.final, FALSE) IS TRUE
-              AND COALESCE(gr.home_score, e.home_score) IS NOT NULL
-              AND COALESCE(gr.away_score, e.away_score) IS NOT NULL
+              AND gr.home_score IS NOT NULL
+              AND gr.away_score IS NOT NULL
           )
         ORDER BY e.start_time DESC
         LIMIT 500

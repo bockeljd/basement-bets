@@ -109,7 +109,7 @@ class OracleAgent(BaseAgent):
         """
 
         fast_mode = bool(context.get("fast_mode"))
-        llm_model = "gemini-2.5-flash-lite" if fast_mode else "gemini-2.0-flash"
+        llm_model = "gemini-2.5-flash-lite"
 
         try:
             self.log_trace(

@@ -113,7 +113,7 @@ Rules:
 
             try:
                 response_text = generate_content(
-                    model="gemini-2.5-flash-lite" if os.environ.get("VERCEL") else "gemini-2.0-flash",
+                    model="gemini-2.5-flash-lite",
                     system_prompt=full_prompt,
                     json_mode=True,
                     max_tokens=4000,

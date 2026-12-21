@@ -24,7 +24,6 @@ import {
   getRecommendedBetSize,
   getBetTimingGuidance,
   getOutcomeOutlineClasses,
-  getPlayCardWhySignals,
   getSimulatedBetPayout,
   formatTeamWithRecord,
   resolveMatchupRecords,
@@ -137,7 +136,6 @@ const TodayPlayCard = ({
   }, [liveInfo.isLive, scoreKey]);
 
   const isSettledView = isBetSettled || liveInfo.isFinal;
-  const whySignals = !liveInfo.isLive && !isSettledView ? getPlayCardWhySignals(rec, context) : [];
   const simPayout = isSettledView ? getSimulatedBetPayout(rec?.price, liveInfo.trendVerdict, 10) : null;
   const liveWinPct = liveInfo.liveWinProb != null ? Math.round(liveInfo.liveWinProb * 100) : null;
   const preWinPct = winProb != null ? Math.round(Number(winProb) * 100) : null;
@@ -289,19 +287,6 @@ const TodayPlayCard = ({
               </span>
             )}
           </div>
-
-          {whySignals.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {whySignals.map((sig) => (
-                <span
-                  key={sig}
-                  className="inline-flex items-center rounded-full bg-slate-800/80 border border-slate-700/70 px-2 py-0.5 text-[11px] font-medium text-slate-300"
-                >
-                  {sig}
-                </span>
-              ))}
-            </div>
-          )}
 
           {!liveInfo.isLive && !liveInfo.isFinal && !isBetSettled && isLocked && effLiveQuote && (
             <div

@@ -563,6 +563,39 @@ def test_oracle_fast_mode_and_gemini_rest_no_sleep_on_400(monkeypatch):
     out, _ = oracle.run({"events": [ev], "edges": {"evt_fast_1": "SPREAD Duke -3.5"}, "fast_mode": True})
     assert len(calls) == 1
     assert calls[0] == "gemini-2.5-flash-lite"
+
+    # Gemini REST uses x-goog-api-key header (no ?key= in URL) and maps gemini-2.0-flash -> gemini-2.5-flash-lite
+    seen_reqs = []
+
+    class _OkGenResp:
+        status_code = 200
+        text = "{}"
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "candidates": [{"content": {"parts": [{"text": "ok"}]}}],
+                "embedding": {"values": [0.1, 0.2]},
+            }
+
+    def _fake_post(url, **kw):
+        seen_reqs.append((url, kw))
+        return _OkGenResp()
+
+    monkeypatch.setattr(gr.requests, "post", _fake_post)
+    assert gr.generate_content("gemini-2.0-flash", "hello", retries=1) == "ok"
+    assert gr.embed_content("text-embedding-004", "hello", retries=1) == [0.1, 0.2]
+    assert len(seen_reqs) == 2
+    gen_url, gen_kw = seen_reqs[0]
+    emb_url, emb_kw = seen_reqs[1]
+    assert "gemini-2.5-flash-lite:generateContent" in gen_url
+    assert "?key=" not in gen_url and "test-key" not in gen_url
+    assert gen_kw["headers"]["x-goog-api-key"] == "test-key"
+    assert "text-embedding-004:embedContent" in emb_url
+    assert "?key=" not in emb_url and "test-key" not in emb_url
+    assert emb_kw["headers"]["x-goog-api-key"] == "test-key"
     assert out["evt_fast_1"]["oracle_verdict"] == "Lean Duke -3.5"
 
 

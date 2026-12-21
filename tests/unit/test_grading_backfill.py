@@ -370,7 +370,9 @@ def test_void_stale_postponed_predictions_marks_void():
         voided = void_stale_postponed_predictions(mock_conn, max_age_days=14, espn_cache={})
 
     assert voided == 1
-    assert any("UPDATE model_predictions SET outcome = 'VOID'" in str(call.args[1]) for call in mock_exec.call_args_list if len(call.args) > 1)
+    void_sqls = [str(call.args[1]) for call in mock_exec.call_args_list if len(call.args) > 1]
+    assert any("UPDATE model_predictions SET outcome = 'VOID'" in s for s in void_sqls)
+    assert all("e.home_score" not in s and "e.away_score" not in s for s in void_sqls)
 
 
 def test_zero_zero_score_never_graded_as_final_win():
