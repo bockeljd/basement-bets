@@ -415,4 +415,6 @@ def test_find_pending_backfill_dates_includes_parlay_1h_legs():
     sql_text = seen_sql[0][0]
     assert "recommended_parlays" in sql_text
     assert "home_score_1h IS NULL" in sql_text
+    assert "(rp.parlay_json::jsonb)->'legs'" in sql_text
+    assert "rp.parlay_json->'legs'" not in sql_text
     assert seen_sql[0][1] == (50,)

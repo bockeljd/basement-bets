@@ -447,9 +447,10 @@ def find_pending_backfill_dates(conn, max_dates: int = 250) -> Dict[str, List[st
           OR e.id = rp.event_id_2
           OR (
               rp.parlay_json IS NOT NULL
+              AND LEFT(LTRIM(rp.parlay_json::text), 1) = '{'
               AND EXISTS (
                   SELECT 1
-                  FROM jsonb_array_elements(COALESCE(rp.parlay_json->'legs', '[]'::jsonb)) AS lg
+                  FROM jsonb_array_elements(COALESCE((rp.parlay_json::jsonb)->'legs', '[]'::jsonb)) AS lg
                   WHERE lg->>'event_id' = e.id
               )
           )
