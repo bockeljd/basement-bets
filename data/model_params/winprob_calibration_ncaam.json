@@ -1,10 +1,58 @@
 {
   "sport": "ncaam",
+  "days": 180,
+  "n_obs": 173,
+  "method": "isotonic_pava_piecewise_linear",
+  "points": [
+    {
+      "p": 0.43109825,
+      "p_cal": 0.4562175816639073
+    },
+    {
+      "p": 0.5015787975,
+      "p_cal": 0.4755997322264073
+    },
+    {
+      "p": 0.572059345,
+      "p_cal": 0.5291744687924662
+    },
+    {
+      "p": 0.6425398925,
+      "p_cal": 0.5909090909090909
+    },
+    {
+      "p": 0.71302044,
+      "p_cal": 0.6040351664545455
+    }
+  ],
+  "training_cutoff": "2026-12-21T20:32:25.485455+00:00",
+  "fit_completed_at": "2026-12-21T20:32:25.803576+00:00",
   "league": "NCAAM",
   "season": "2026-27",
   "season_start": "2026-11-01",
-  "days": 180,
-  "n_obs": 0,
-  "method": "isotonic_pava_piecewise_linear",
-  "points": []
+  "holdout_validation": {
+    "checked": true,
+    "passed": true,
+    "train_n": 138,
+    "holdout_n": 35,
+    "brier_raw": 0.249521,
+    "brier_candidate": 0.250191,
+    "market_candidates": {
+      "SPREAD": {
+        "train": 14,
+        "holdout": 5,
+        "holdout_start": "2026-12-16"
+      },
+      "TOTAL": {
+        "train": 14,
+        "holdout": 4,
+        "holdout_start": "2026-12-19"
+      },
+      "TOTAL_1H": {
+        "train": 0,
+        "holdout": 1,
+        "holdout_start": "2026-12-12"
+      }
+    }
+  }
 }
