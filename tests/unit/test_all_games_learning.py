@@ -760,3 +760,67 @@ def test_dec19_accuracy_guardrails_luck_1h_topdown_and_publish_gates(monkeypatch
     assert r_off["debug"]["luck_adj"] != 0.0
     assert r_off["debug"]["mu_spread_final"] == pytest.approx(-3.5)
     assert abs(r_on["debug"]["mu_spread_final"] - (-3.5)) > 0.25
+
+
+def test_dec21_audit_fixes_topdown_6plus_parlay_clv_and_publisher(monkeypatch):
+    from pathlib import Path
+    from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+    from src.models.ncaam_publish_gates import evaluate_publish_gates
+
+    # 1. conv=0 top-down spread >= 6.0 pts in losing adaptive bucket or role is blocked; < 6.0 Pinnacle still passes
+    model = NCAAMMarketFirstModelV2()
+    model._get_archetype_stats = lambda k: {"n": 80, "mean": 0.03, "sd": 0.10}
+    monkeypatch.setattr(
+        model,
+        "_load_adaptive_learning",
+        lambda: {"learned_adjustments": {"spread_bucket_ev_bump": {"mid_6_14": 0.015}}},
+    )
+    td_mid = {
+        "market": "SPREAD",
+        "side": "away",
+        "line": 7.5,
+        "price": -102,
+        "ev": 0.055,
+        "edge_points": 1.0,
+        "win_prob": 0.552,
+        "win_prob_lb10": 0.542,
+        "top_down_edge": True,
+        "top_down_verified_sharp": True,
+        "sharp_book": "Pinnacle",
+        "sharp_edge_pts": 1.0,
+        "movement_tags": ["top_down_spread_edge", "sharp_price_edge"],
+        "_spread_disagreement": 1.0,
+        "_agree_count": 0,
+        "_kp_available": True,
+    }
+    assert evaluate_publish_gates(model, dict(td_mid), -7.5, True) is False
+
+    # Role bump alone on 7.5 pt spread also blocks conv=0 top-down
+    monkeypatch.setattr(
+        model,
+        "_load_adaptive_learning",
+        lambda: {"learned_adjustments": {"spread_role_ev_bump": {"away_dog": 0.015}}},
+    )
+    assert evaluate_publish_gates(model, dict(td_mid), -7.5, True) is False
+
+    # Close < 6.0 spread (-1.5) with Pinnacle sharp still passes even with role bump
+    td_close = {**td_mid, "side": "home", "line": -1.5, "price": -110}
+    assert evaluate_publish_gates(model, dict(td_close), -1.5, True) is True
+
+    # 2. Parlay lock SQL uses >= on quote.captured_at instead of exact equality
+    parlay_src = Path("src/services/ncaam_parlay_service.py").read_text(encoding="utf-8")
+    assert "quote.captured_at >= (leg->>'quote_at')::timestamptz" in parlay_src
+    assert "quote.captured_at=(leg->>'quote_at')::timestamptz" not in parlay_src
+
+    # 3. CLV lookup prefers closing snapshot within 20 minutes of tip before 4-hour tier
+    grading_src = Path("src/services/grading_service.py").read_text(encoding="utf-8")
+    idx_20 = grading_src.find("INTERVAL '20 minutes'")
+    idx_4h = grading_src.find("INTERVAL '4 hours'")
+    assert idx_20 != -1 and idx_4h != -1 and idx_20 < idx_4h
+
+    # 4. Publisher locks BET_NOW immediately and accepts improved prices (>= bet_price)
+    pub_src = Path("src/services/ncaam_publisher.py").read_text(encoding="utf-8")
+    assert "is_bet_now" in pub_src
+    assert '== "BET_NOW"' in pub_src
+    assert "q.price >= %(bet_price)s" in pub_src
+    assert 'row["current_price"] < row["bet_price"]' in pub_src

@@ -557,7 +557,11 @@ class GradingService:
                 OR (c.market_type = 'MONEYLINE' AND price IS NOT NULL AND price != 0)
               )
             ORDER BY
-              CASE WHEN captured_at >= c.start_time - INTERVAL '4 hours' THEN 0 ELSE 1 END ASC,
+              CASE
+                WHEN captured_at >= c.start_time - INTERVAL '20 minutes' THEN 0
+                WHEN captured_at >= c.start_time - INTERVAL '4 hours' THEN 1
+                ELSE 2
+              END ASC,
               CASE
                 WHEN c.book IS NOT NULL AND TRIM(c.book) <> '' AND LOWER(book) = LOWER(c.book) THEN 0
                 WHEN LOWER(COALESCE(book, '')) IN ('pinnacle', 'circa sports', 'circa', 'lowvig', 'bookmaker', 'betonline', 'betonlineag') THEN 1

@@ -1751,7 +1751,7 @@ def compute_ncaam_parlays_today(
                           ) quote ON true
                           WHERE e.start_time >= stamp+interval '30 minutes'
                             AND quote.price=(leg->>'price')::numeric
-                            AND quote.captured_at=(leg->>'quote_at')::timestamptz
+                            AND quote.captured_at >= (leg->>'quote_at')::timestamptz
                             AND (leg->>'market_type'='MONEYLINE' OR quote.line_value=(leg->>'market_line')::numeric)
                         )
                         AND NOT EXISTS (SELECT 1 FROM recommended_parlays

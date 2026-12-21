@@ -229,6 +229,16 @@ def evaluate_publish_gates(
             _td_spread_quality_ok = False
         elif rec.get("_kp_available") is False:
             _td_spread_quality_ok = False
+        elif market_line_home is not None:
+            try:
+                _td_abs_sp = abs(float(market_line_home))
+                if _td_abs_sp >= 6.0:
+                    _td_bucket_key = "mid_6_14" if _td_abs_sp < 14.0 else ("blowout_14_22" if _td_abs_sp < 22.0 else "blowout_22_plus")
+                    _td_bucket_bump = float(sb_bumps.get(_td_bucket_key) or 0.0)
+                    if _td_adaptive_raw > 0.0 or _td_bucket_bump > 0.0:
+                        _td_spread_quality_ok = False
+            except Exception:
+                pass
     _td_cutoff = (0.030 if _td_price <= -116 else float(model.PUBLISH_MIN_EV)) + _td_adaptive_bump
     if (
         market in ("SPREAD", "TOTAL")

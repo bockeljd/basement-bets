@@ -6,7 +6,7 @@ export VERCEL_ORG_ID="${VERCEL_ORG_ID:-team_fIZxPg6nhO9WiWvb1f4Wo9oB}"
 export VERCEL_PROJECT_ID="${VERCEL_PROJECT_ID:-prj_GrIEBX34ZM0jbK6IwnqpfB3jGm6I}"
 
 REPO_DIR="/Users/basementbrain/Basement Bets"
-BACKUP_DIR="${HOME}/Documents/BasementBetsBackups"
+BACKUP_DIR="${HOME}/Library/Application Support/Basement Bets/backups"
 PG_DUMP_BIN=""
 for candidate in \
   "/opt/homebrew/opt/libpq/bin/pg_dump" \

@@ -155,7 +155,7 @@ def publish_slate(date_et=None):
             if not row["captured_at"]:
                 stale_holds[row["event_id"]] = f"{matchup_label} · Book odds stale (>90m since last quote for {row['book']})"
                 continue
-            if row["current_price"] != row["bet_price"] or row["current_line"] != row["bet_line"]:
+            if row["current_price"] is None or row["bet_price"] is None or row["current_price"] < row["bet_price"] or row["current_line"] != row["bet_line"]:
                 stale_holds[row["event_id"]] = f"{matchup_label} · Line moved since last model run — awaiting re-score"
                 continue
             item = {**rec, **{k: row[k] for k in ("home_team","away_team","model_version","event_id","id",
@@ -167,6 +167,7 @@ def publish_slate(date_et=None):
                 item.update(opposite_price=row["opposite_price"], opposite_captured_at=row["opposite_at"].isoformat())
             candidates.append(item)
         lock_immediate = str(os.getenv("NCAAM_LOCK_IMMEDIATE", "0")).strip().lower() not in ("0", "false", "no")
+        allow_bet_now_lock = str(os.getenv("NCAAM_DISABLE_BET_NOW_LOCK", "0")).strip().lower() not in ("1", "true", "yes")
         lock_window_minutes = int(os.getenv("NCAAM_LOCK_WINDOW_MINUTES", "180"))
         pending = []
         newly_locked = []
@@ -175,7 +176,8 @@ def publish_slate(date_et=None):
             if not free_ranks:
                 break
             deadline = datetime.fromisoformat(item["locks_at"])
-            if not lock_immediate and deadline - now > timedelta(minutes=lock_window_minutes):
+            is_bet_now = allow_bet_now_lock and str((item.get("bet_timing") or {}).get("action") or "").strip().upper() == "BET_NOW"
+            if not lock_immediate and not is_bet_now and deadline - now > timedelta(minutes=lock_window_minutes):
                 pending.append(item)
                 continue
             # The scheduled checker runs every five minutes. Never backdate a late run.
@@ -213,7 +215,7 @@ def publish_slate(date_et=None):
                   AND prediction.event_id=e.id AND prediction.model_version=%(model_version)s
                   AND prediction.analyzed_at AT TIME ZONE 'UTC' <= published
                 WHERE published <= %(deadline)s AND e.start_time-interval '30 minutes'=%(deadline)s
-                  AND q.price=%(bet_price)s AND abs(opp.price)>=100
+                  AND q.price >= %(bet_price)s AND abs(opp.price)>=100
                   AND q.line_value IS NOT DISTINCT FROM %(bet_line)s
                   AND opp.line_value IS NOT DISTINCT FROM
                       (CASE WHEN %(market_type)s LIKE 'SPREAD%%' THEN -q.line_value ELSE q.line_value END)
