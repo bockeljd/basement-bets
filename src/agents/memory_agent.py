@@ -79,9 +79,19 @@ class MemoryAgent(BaseAgent):
                     scored_memories.sort(key=lambda x: x[0], reverse=True)
                     
                     for similarity, mem in scored_memories[:3]:
-                        # Lower threshold for team-specific search to catch relevant history
-                        threshold = 0.62 if "performance" in query else 0.65
-                        if similarity > threshold:
+                        def _team_matches(mem_t: str, ev_t: str) -> bool:
+                            m_low = (mem_t or "").strip().lower()
+                            e_low = (ev_t or "").strip().lower()
+                            if len(m_low) < 3 or len(e_low) < 3:
+                                return False
+                            return (m_low in e_low) or (e_low in m_low)
+
+                        team_matched = any(
+                            _team_matches(mt, et)
+                            for mt in (mem.get("team_a"), mem.get("team_b"))
+                            for et in (ev.away_team, ev.home_team)
+                        )
+                        if (team_matched and similarity > 0.62) or similarity >= 0.82:
                             mem_id = f"{mem['team_a']}_{mem['team_b']}_{mem['timestamp']}"
                             if mem_id not in seen_ids:
                                 seen_ids.add(mem_id)
@@ -114,7 +124,11 @@ class MemoryAgent(BaseAgent):
                 if not exists:
                     return []
                     
-                rows = _exec(conn, "SELECT team_a, team_b, lesson, timestamp, embedding_json FROM agent_memories").fetchall()
+                rows = _exec(
+                    conn,
+                    "SELECT team_a, team_b, lesson, timestamp, embedding_json "
+                    "FROM agent_memories ORDER BY timestamp DESC LIMIT 200",
+                ).fetchall()
                 memories = []
                 for r in rows:
                     if r['embedding_json']:

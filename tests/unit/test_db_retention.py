@@ -190,6 +190,9 @@ def test_prune_ephemeral_tables_preserves_quota_and_latest_rows():
         "action_props",
         "agent_traces",
         "job_runs",
+        "action_splits",
+        "council_signals",
+        "app_error_events",
     }
 
     all_sql = "\n".join(sql for sql, _ in executed)

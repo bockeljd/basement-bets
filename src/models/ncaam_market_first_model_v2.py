@@ -1855,25 +1855,6 @@ class NCAAMMarketFirstModelV2(BaseModel):
             2,
         )
 
-        # --- Feature: Dynamic Sigma Inflation ---
-        # If the Council identifies roster instability or significant red flags, 
-        # inflate sigma to represent increased uncertainty (wider bell curve).
-        if council_verdict:
-            instability_found = False
-            red_flags = council_verdict.get('signals', {}).get('red_flags', [])
-            data_points = council_verdict.get('signals', {}).get('data_points', [])
-            
-            if red_flags: instability_found = True
-            for dp in data_points:
-                if dp.get('type') in ['injury', 'rotation']:
-                    instability_found = True
-                    break
-            
-            if instability_found:
-                print(f"[MODEL] Inflating sigma due to qualitative instability signals for {event_id}")
-                sigma_spread *= 1.15
-                sigma_total *= 1.15
-
         # Pre-game injury uncertainty inflation (Rotowire / ESPN injury feed)
         inj_sigma_mult = float((injury_context or {}).get('sigma_mult') or 1.0)
         if inj_sigma_mult > 1.0:
@@ -1884,6 +1865,38 @@ class NCAAMMarketFirstModelV2(BaseModel):
             )
             sigma_spread *= inj_sigma_mult
             sigma_total *= inj_sigma_mult
+
+        # --- Feature: Dynamic Sigma Inflation (Council concrete roster/injury only) ---
+        # Skip when structured Rotowire/ESPN injury inflation already fired, and never
+        # inflate sigma on generic historical red_flags prose.
+        if council_verdict and inj_sigma_mult <= 1.0:
+            instability_found = False
+            signals_obj = council_verdict.get('signals') if isinstance(council_verdict, dict) else None
+            data_points = signals_obj.get('data_points', []) if isinstance(signals_obj, dict) else []
+            home_low = str(event.get('home_team') or '').strip().lower()
+            away_low = str(event.get('away_team') or '').strip().lower()
+
+            if isinstance(data_points, list):
+                for dp in data_points:
+                    if not isinstance(dp, dict):
+                        continue
+                    if str(dp.get('type') or '').strip().lower() not in ('injury', 'rotation'):
+                        continue
+                    has_source = bool(str(dp.get('source_url') or '').strip())
+                    dp_team = str(dp.get('team') or '').strip().lower()
+                    team_match = bool(
+                        dp_team
+                        and ((home_low and (home_low in dp_team or dp_team in home_low))
+                             or (away_low and (away_low in dp_team or dp_team in away_low)))
+                    )
+                    if has_source or team_match:
+                        instability_found = True
+                        break
+
+            if instability_found:
+                print(f"[MODEL] Inflating sigma due to qualitative instability signals for {event_id}")
+                sigma_spread *= 1.06
+                sigma_total *= 1.06
 
         # Possessions validation: compare Torvik game_tempo vs KenPom AdjT and Haslametrics pace.
         kp_tempo = None

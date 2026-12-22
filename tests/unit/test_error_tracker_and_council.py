@@ -220,3 +220,134 @@ def test_run_live_health_audit_uses_valid_data_health_upsert():
     mock_upsert.assert_called_once()
     assert mock_upsert.call_args.kwargs["source"] == "watchdog"
     assert mock_upsert.call_args.kwargs["status"] == "ok"
+
+
+def test_cached_json_returns_empty_body_304_on_etag_match():
+    from starlette.requests import Request
+    from src import api
+
+    req_first = Request({"type": "http", "method": "GET", "path": "/api/test-304", "headers": []})
+    resp_first = api._cached_json(req_first, "test_304_key", ttl_s=60, build_fn=lambda: {"ok": True}, bypass=True)
+    assert resp_first.status_code == 200
+    etag = resp_first.headers["etag"]
+
+    req_match = Request(
+        {"type": "http", "method": "GET", "path": "/api/test-304", "headers": [(b"if-none-match", etag.encode())]}
+    )
+    resp_304 = api._cached_json(req_match, "test_304_key", ttl_s=60, build_fn=lambda: {"ok": True})
+    assert resp_304.status_code == 304
+    assert resp_304.body == b""
+    assert resp_304.headers["etag"] == etag
+    api._HTTP_CACHE.pop("test_304_key", None)
+
+
+def test_memory_agent_requires_team_match_or_high_similarity(monkeypatch):
+    from src.agents.contracts import EventContext
+    from src.agents.memory_agent import MemoryAgent
+
+    ma = MemoryAgent()
+    ma._load_all_memories = lambda: [
+        {"team_a": "OtherA", "team_b": "OtherB", "lesson": "Generic unrelated lesson", "timestamp": "2026-12-10", "embedding": [0.70, 0.714]},
+        {"team_a": "Duke", "team_b": "Siena", "lesson": "Duke team-specific lesson", "timestamp": "2026-12-11", "embedding": [0.65, 0.76]},
+        {"team_a": "OtherC", "team_b": "OtherD", "lesson": "Near-identical matchup lesson", "timestamp": "2026-12-12", "embedding": [0.85, 0.527]},
+    ]
+    monkeypatch.setattr("src.agents.memory_agent.embed_content", lambda **kw: [1.0, 0.0])
+    monkeypatch.setattr(ma, "log_trace", lambda *a, **kw: None)
+
+    ev = EventContext(event_id="evt_m", league="NCAAM", home_team="Duke Blue Devils", away_team="UNC Tar Heels", start_time="2026-12-22T23:00:00Z")
+    out = ma.execute({"events": [ev], "fast_mode": True})
+    lessons = [m["lesson"] for m in out["evt_m"]]
+    assert "Generic unrelated lesson" not in lessons
+    assert "Duke team-specific lesson" in lessons
+    assert "Near-identical matchup lesson" in lessons
+
+
+def test_council_sigma_ignores_generic_red_flags_and_bounds_concrete_injury(monkeypatch):
+    from unittest.mock import MagicMock as MM
+    from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+
+    def _run_case(verdict, inj_mult=1.0):
+        model = NCAAMMarketFirstModelV2()
+        model.torvik_service = MM()
+        model.kenpom_client = MM()
+        model.haslametrics_client = MM()
+        model.injury_service = MM()
+        model.geo_service = MM()
+        model.news_service = MM()
+        model.torvik_service.get_projection.return_value = {"margin": 3.5, "total": 152.0, "lean": "Home"}
+        model.torvik_service.get_matchup_team_stats.return_value = {
+            "game_tempo": 70.0,
+            "home": {"luck": 0.0, "continuity": 75.0, "record": "10-2"},
+            "away": {"luck": 0.0, "continuity": 75.0, "record": "8-4"},
+        }
+        model.kenpom_client.calculate_kenpom_adjustment.return_value = {
+            "spread_adj": 3.5, "neutral_margin": 0.5, "fair_margin": 3.5,
+            "fair_total": 152.0, "total_adj": 0.0, "summary": "Home +3.5",
+        }
+        model.kenpom_client.get_home_court.return_value = None
+        model.kenpom_client.get_player_stats_for_team.return_value = []
+        model.kenpom_client.get_team_rating.return_value = None
+        model.kenpom_client.get_team_player_agg.return_value = {"ortg_w": 110.0}
+        model.haslametrics_client.calculate_projection.return_value = None
+        model.injury_service.get_matchup_injuries.return_value = {"has_injuries": inj_mult > 1.0, "injuries": [], "sigma_mult": inj_mult}
+        model.geo_service.get_altitude_adjustment.return_value = 0.0
+        model.geo_service.calculate_distance.return_value = 100.0
+        model.news_service.get_team_news.return_value = []
+        model.news_service.summarize_impact.return_value = ""
+        monkeypatch.setattr(model, "_calculate_shooting_regression", lambda *a, **kw: 0.0)
+        monkeypatch.setattr(model, "_calculate_situational_spots", lambda *a, **kw: 0.0)
+        monkeypatch.setattr(model, "_calculate_fatigue_penalty", lambda *a, **kw: 0.0)
+        monkeypatch.setattr(model, "_apply_referee_signal", lambda eid, tot, avg_ftr=None: tot)
+        monkeypatch.setattr(model, "_load_winprob_calibration", lambda: {"points": []})
+        monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+        monkeypatch.setattr(model, "_get_council_verdict", lambda eid: verdict)
+        ev = {"id": "evt_sig", "home_team": "Alpha", "away_team": "Beta", "start_time": datetime(2027, 2, 15, 19, 0)}
+        return model.analyze("evt_sig", event_context=ev, market_snapshot={"spread_home": -3.5, "total": 152.0}, relax_gates=True, persist=False)
+
+    base = _run_case(None)
+    red_flag_only = _run_case({"signals": {"red_flags": ["Recurring historical lesson pattern of unders failing"], "data_points": []}})
+    assert red_flag_only["debug"]["sigma_spread"] == pytest.approx(base["debug"]["sigma_spread"], rel=1e-4)
+
+    concrete = _run_case({"signals": {"red_flags": [], "data_points": [{"type": "injury", "team": "Alpha", "detail": "Starter out"}]}})
+    assert concrete["debug"]["sigma_spread"] == pytest.approx(base["debug"]["sigma_spread"] * 1.06, rel=1e-3)
+
+    already_inj_base = _run_case(None, inj_mult=1.05)
+    already_inj_both = _run_case({"signals": {"red_flags": [], "data_points": [{"type": "injury", "team": "Alpha", "detail": "Starter out"}]}}, inj_mult=1.05)
+    assert already_inj_both["debug"]["sigma_spread"] == pytest.approx(already_inj_base["debug"]["sigma_spread"], rel=1e-4)
+
+
+def test_publish_gates_blocks_30plus_spread_without_sharp_edge(monkeypatch):
+    from src.models.ncaam_market_first_model_v2 import NCAAMMarketFirstModelV2
+    from src.models.ncaam_publish_gates import evaluate_publish_gates
+
+    model = NCAAMMarketFirstModelV2()
+    model._get_archetype_stats = lambda k: {"n": 80, "mean": 0.03, "sd": 0.10}
+    monkeypatch.setattr(model, "_load_adaptive_learning", lambda: {})
+
+    rec_34 = {
+        "market": "SPREAD",
+        "side": "away",
+        "line": 34.5,
+        "price": -106,
+        "ev": 0.095,
+        "edge_points": 3.5,
+        "win_prob": 0.575,
+        "win_prob_lb10": 0.545,
+        "sharp_edge_pts": None,
+        "movement_tags": [],
+        "_is_early_season": False,
+        "_min_rec_games": 10,
+        "_agree_count": 3,
+    }
+    assert evaluate_publish_gates(model, dict(rec_34), -34.5, True) is False
+
+    rec_34_sharp = {
+        **rec_34,
+        "sharp_edge_pts": 1.0,
+        "movement_tags": ["sharp_price_edge"],
+        "top_down_verified_sharp": True,
+    }
+    assert evaluate_publish_gates(model, dict(rec_34_sharp), -34.5, True) is True
+
+    rec_34_sharp_low_conv = {**rec_34_sharp, "_agree_count": 1}
+    assert evaluate_publish_gates(model, dict(rec_34_sharp_low_conv), -34.5, True) is False

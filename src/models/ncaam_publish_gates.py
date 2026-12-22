@@ -330,6 +330,12 @@ def evaluate_publish_gates(
             if abs_sp_line >= 20.0 and study_skip != "sharp" and not verified_sharp_edge and (agree_sp is None or int(agree_sp) < 3):
                 rec["_publish_pass_reason"] = "20+ pt blowout spread requires sharp-book edge or 3-model agreement"
                 return False
+            if abs_sp_line >= 30.0 and study_skip != "sharp":
+                _se30 = _safe_float(sharp_edge_pts)
+                _has_strong_sharp30 = verified_sharp_edge or (_se30 is not None and _se30 >= 1.0)
+                if not _has_strong_sharp30 or agree_sp is None or int(agree_sp) < 2:
+                    rec["_publish_pass_reason"] = "30+ pt extreme spread requires sharp-book edge and 2+ agreeing models"
+                    return False
             if rec.get("line") is not None and float(rec["line"]) >= 10.0 and not verified_sharp_edge:
                 min_ev += 0.008
             if (is_early or low_sample) and not has_sharp:

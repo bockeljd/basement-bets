@@ -506,6 +506,40 @@ def prune_ephemeral_tables(
         )
         results["job_runs"] = n
 
+    # 6. action_splits (high-volume public split telemetry)
+    if _table_exists(conn, "action_splits"):
+        n = _batched_delete(
+            conn,
+            "action_splits",
+            "as_of_ts IS NOT NULL AND as_of_ts < NOW() - make_interval(days => %s)",
+            (int(ephemeral_keep_days),),
+            dry_run=dry_run,
+        )
+        results["action_splits"] = n
+
+    # 7. council_signals (keep at least 30 days)
+    if _table_exists(conn, "council_signals"):
+        council_keep_days = max(30, int(ephemeral_keep_days))
+        n = _batched_delete(
+            conn,
+            "council_signals",
+            "created_at IS NOT NULL AND created_at < NOW() - make_interval(days => %s)",
+            (int(council_keep_days),),
+            dry_run=dry_run,
+        )
+        results["council_signals"] = n
+
+    # 8. app_error_events (prune resolved rows older than 14 days)
+    if _table_exists(conn, "app_error_events"):
+        n = _batched_delete(
+            conn,
+            "app_error_events",
+            "resolved_at IS NOT NULL AND resolved_at < NOW() - make_interval(days => %s)",
+            (14,),
+            dry_run=dry_run,
+        )
+        results["app_error_events"] = n
+
     action_word = "would delete" if dry_run else "deleted"
     print(f"[prune_db_retention] ephemeral tables ({action_word}): {results}")
     return results

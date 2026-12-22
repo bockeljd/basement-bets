@@ -68,7 +68,7 @@ def _cached_json(
 
     inm = request.headers.get('if-none-match')
     if inm and inm.strip() == etag:
-        return JSONResponse(status_code=304, content=None, headers={'ETag': etag})
+        return Response(status_code=304, headers={'ETag': etag})
 
     swr = int(swr_s) if swr_s is not None else max(300, int(ttl_s) * 10)
     cc = f"public, max-age={int(ttl_s)}, s-maxage={int(ttl_s)}, stale-while-revalidate={swr}"
@@ -4527,7 +4527,7 @@ async def get_ncaam_top_picks(request: Request, date: Optional[str] = None, days
     etag = _make_etag(data)
     inm = request.headers.get('if-none-match')
     if inm and inm.strip() == etag:
-        return JSONResponse(status_code=304, content=None, headers={'ETag': etag})
+        return Response(status_code=304, headers={'ETag': etag})
     return JSONResponse(
         content=data,
         headers={'ETag': etag, 'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=600'},

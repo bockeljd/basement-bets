@@ -198,7 +198,19 @@ class OracleAgent(BaseAgent):
             # Map back to results ensuring all events have an entry
             for ev in events:
                 if ev.event_id in council_output:
-                    results[ev.event_id] = council_output[ev.event_id]
+                    entry = council_output[ev.event_id]
+                    if isinstance(entry, dict) and isinstance(entry.get("signals"), dict):
+                        sig_obj = entry["signals"]
+                        raw_rf = sig_obj.get("red_flags")
+                        if isinstance(raw_rf, str):
+                            sig_obj["red_flags"] = [raw_rf.strip()] if raw_rf.strip() else []
+                        elif isinstance(raw_rf, list):
+                            sig_obj["red_flags"] = [str(x).strip() for x in raw_rf if x is not None and str(x).strip()]
+                        else:
+                            sig_obj["red_flags"] = []
+                        raw_dp = sig_obj.get("data_points")
+                        sig_obj["data_points"] = [dp for dp in raw_dp if isinstance(dp, dict)] if isinstance(raw_dp, list) else []
+                    results[ev.event_id] = entry
                     trace_data = {
                         "verdict": results[ev.event_id].get('oracle_verdict'),
                         "confidence": results[ev.event_id].get('signals', {}).get('confidence')
