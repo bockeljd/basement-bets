@@ -95,6 +95,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   const [matchupProfiles, setMatchupProfiles] = useState({});
   const [dataHealth, setDataHealth] = useState([]);
   const [dataHealthAlerts, setDataHealthAlerts] = useState(null);
+  const [dataHealthErrors, setDataHealthErrors] = useState(null);
   const [publicationStatus, setPublicationStatus] = useState(
     () => loadCache('/api/ncaam/publication-status', { date: getTodayEtStr() })?.payload || null
   );
@@ -222,6 +223,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
         if (Array.isArray(cachedHealth?.payload?.items)) {
           setDataHealth(cachedHealth.payload.items);
           if (cachedHealth.payload.alerts) setDataHealthAlerts(cachedHealth.payload.alerts);
+          if (cachedHealth.payload.errors) setDataHealthErrors(cachedHealth.payload.errors);
         }
       }
     }
@@ -250,6 +252,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
           if (Array.isArray(healthRes?.data?.items)) {
             setDataHealth(healthRes.data.items);
             if (healthRes.data.alerts) setDataHealthAlerts(healthRes.data.alerts);
+            if (healthRes.data.errors) setDataHealthErrors(healthRes.data.errors);
           }
         })
         .catch(() => {});
@@ -1112,8 +1115,9 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
   );
   const showDataHealthAlert =
     !loading &&
-    dataHealth.length > 0 &&
-    (!healthSummary.feedsHealthy || (leagueFilter === 'NCAAM' && !healthSummary.kenpomOk));
+    (dataHealthErrors?.open_24h > 0 ||
+      (dataHealth.length > 0 &&
+        (!healthSummary.feedsHealthy || (leagueFilter === 'NCAAM' && !healthSummary.kenpomOk))));
 
   const picksReady = leagueFilter === 'NCAAM' && pickViewMode === 'top6'
     ? publicationStatus?.day === selectedDate && (Array.isArray(publicationStatus.picks) || Array.isArray(publicationStatus.provisional))
@@ -1445,6 +1449,8 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
                   embedded
                   dataHealth={dataHealth}
                   alertStatus={dataHealthAlerts}
+                  errorSummary={dataHealthErrors}
+                  onErrorsResolved={() => setDataHealthErrors({ open_24h: 0, total_open: 0, items: [] })}
                   edges={edges}
                   leagueFilter={leagueFilter}
                   onOpenKenpomUpload={() => {

@@ -1519,23 +1519,35 @@ class NCAAMMarketFirstModelV2(BaseModel):
         council_adjustment_spread = 0.0
         council_adjustment_total = 0.0
         if council_verdict:
-            # New Structured Parsing (Phase 4)
+            # New Structured Parsing (Phase 4) with sanity bounds so absolute
+            # lines (e.g. 167.5) returned by an LLM never masquerade as deltas.
+            def _safe_council_delta(raw_pts, default_pts: float, max_abs: float, abs_reject_threshold: float) -> float:
+                try:
+                    val = float(default_pts if raw_pts is None else raw_pts)
+                except (TypeError, ValueError):
+                    return 0.0
+                if not math.isfinite(val) or val <= 0.0 or val > abs_reject_threshold:
+                    return 0.0
+                return min(val, max_abs)
+
             signals = council_verdict.get('signals', {})
             leans = signals.get('market_lean', {})
-            
+
             # 1. Spread Adjustment
             spread_lean = leans.get('spread', {})
+            sp_delta = _safe_council_delta(spread_lean.get('points', 1.0), 1.0, max_abs=4.0, abs_reject_threshold=15.0)
             if spread_lean.get('side') == 'HOME':
-                council_adjustment_spread = -abs(float(spread_lean.get('points', 1.0)))
+                council_adjustment_spread = -sp_delta
             elif spread_lean.get('side') == 'AWAY':
-                council_adjustment_spread = abs(float(spread_lean.get('points', 1.0)))
-            
+                council_adjustment_spread = sp_delta
+
             # 2. Total Adjustment
             total_lean = leans.get('total', {})
+            tot_delta = _safe_council_delta(total_lean.get('points', 1.5), 1.5, max_abs=6.0, abs_reject_threshold=20.0)
             if total_lean.get('side') == 'OVER':
-                council_adjustment_total = abs(float(total_lean.get('points', 1.5)))
+                council_adjustment_total = tot_delta
             elif total_lean.get('side') == 'UNDER':
-                council_adjustment_total = -abs(float(total_lean.get('points', 1.5)))
+                council_adjustment_total = -tot_delta
 
         # Apply council_adjustment_spread (gated by COUNCIL_ADJUSTMENTS_ENABLED)
         potential_adjustment_spread = council_adjustment_spread

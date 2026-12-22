@@ -175,6 +175,8 @@ export const summarizeDataHealth = (dataHealth = [], edges = [], leagueFilter = 
 const TodayDataHealthStrip = ({
   dataHealth = [],
   alertStatus = null,
+  errorSummary = null,
+  onErrorsResolved,
   edges = [],
   leagueFilter = 'NCAAM',
   onOpenKenpomUpload,
@@ -185,6 +187,20 @@ const TodayDataHealthStrip = ({
   const [selectedSource, setSelectedSource] = useState(null);
   const [sendingTestAlert, setSendingTestAlert] = useState(false);
   const [testAlertStatus, setTestAlertStatus] = useState(null); // 'sent' | 'failed' | null
+  const [clearingErrors, setClearingErrors] = useState(false);
+
+  const handleClearErrors = async () => {
+    if (clearingErrors) return;
+    setClearingErrors(true);
+    try {
+      await api.post('/api/admin/errors/resolve');
+      onErrorsResolved?.();
+    } catch {
+      // keep existing error banner visible if resolve call fails
+    } finally {
+      setClearingErrors(false);
+    }
+  };
 
   const handleSendTestAlert = async () => {
     if (sendingTestAlert) return;
@@ -365,6 +381,41 @@ const TodayDataHealthStrip = ({
               );
             })}
           </div>
+
+          {(errorSummary?.open_24h || 0) > 0 && (
+            <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-2.5 py-2 space-y-1.5 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-rose-200 inline-flex items-center gap-1.5">
+                  <XCircle size={12} className="text-rose-400 shrink-0" aria-hidden="true" />
+                  <span>
+                    Bug Catcher: {errorSummary.open_24h} issue{errorSummary.open_24h === 1 ? '' : 's'} in last 24h
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleClearErrors}
+                  disabled={clearingErrors}
+                  className="text-rose-200 hover:text-white underline font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {clearingErrors ? 'Clearing...' : 'Clear'}
+                </button>
+              </div>
+              <div className="space-y-1 text-rose-100/90">
+                {(errorSummary.items || []).slice(0, 3).map((errItem) => (
+                  <div key={errItem.fingerprint} className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 break-words">
+                      <strong className="text-rose-200">{errItem.source}</strong>
+                      {errItem.occurrences > 1 ? ` ×${errItem.occurrences}` : ''}:{' '}
+                      {String(errItem.message || '').slice(0, 120)}
+                    </span>
+                    <span className="text-rose-300/75 whitespace-nowrap shrink-0">
+                      {formatAge(errItem.last_seen_at)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {selectedSource && (
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-slate-300">

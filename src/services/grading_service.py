@@ -81,6 +81,12 @@ class GradingService:
                 pending_dates_by_league = find_pending_backfill_dates(conn, max_dates=max_pending_dates)
         except Exception as e:
             print(f"[GRADING] Pending backfill date lookup warning: {e}")
+            try:
+                from src.services.error_tracker import capture_error
+
+                capture_error("grading", e, severity="warning", context={"step": "pending_backfill_dates"})
+            except Exception:
+                pass
 
         # 1) Update Game Results (Ingest latest + historical pending finals)
         active_leagues = ['NCAAM', 'MLB']
@@ -135,6 +141,12 @@ class GradingService:
                 graded_results.extend(extra_results)
             except Exception as e:
                 print(f"[GRADING] Stale postponement sweep warning: {e}")
+                try:
+                    from src.services.error_tracker import capture_error
+
+                    capture_error("grading", e, severity="warning", context={"step": "stale_postponement_sweep"})
+                except Exception:
+                    pass
 
         # 4) Run Post-Mortem pipeline on a small recent slice (never block historical sweeps)
         orphaned_results = self._fetch_unreflected_graded_results(

@@ -365,6 +365,17 @@ def health_check():
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     print(f"Global Exception: {exc}") # Log it for debugging
+    try:
+        from src.services.error_tracker import capture_error
+
+        capture_error(
+            "api_500",
+            exc,
+            context={"path": str(request.url.path), "method": request.method},
+            notify=True,
+        )
+    except Exception:
+        pass
     is_prod = os.environ.get("VERCEL_ENV") == "production"
     return JSONResponse(
         status_code=500,
@@ -2445,7 +2456,39 @@ def _build_data_health() -> dict:
             alerts = get_notification_channel_status()
         except Exception:
             pass
-        return {"status": "success", "items": items, "alerts": alerts}
+        errors = {"open_24h": 0, "total_open": 0, "items": []}
+        try:
+            from src.services.error_tracker import get_recent_errors
+
+            errors = get_recent_errors(hours=24, limit=10)
+        except Exception:
+            pass
+        return {"status": "success", "items": items, "alerts": alerts, "errors": errors}
+
+
+@app.post("/api/admin/errors/resolve")
+async def resolve_app_errors(
+    request: Request,
+    fingerprint: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+):
+    """Mark one open error (by fingerprint) or all open errors as resolved."""
+    from src.services.error_tracker import resolve_errors
+
+    fp = fingerprint
+    if not fp:
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and body.get("fingerprint"):
+                fp = str(body["fingerprint"]).strip()
+        except Exception:
+            pass
+    count = resolve_errors(fp)
+    try:
+        _HTTP_CACHE.pop("data_health", None)
+    except Exception:
+        pass
+    return {"ok": True, "resolved": count}
 
 
 @app.get("/api/data-health")
@@ -6786,14 +6829,23 @@ async def trigger_prediction_grading(
         )
 
 
+@app.api_route("/api/jobs/watchdog_audit", methods=["GET", "POST"])
+def trigger_watchdog_audit(authorized: bool = Depends(verify_cron_secret)):
+    """Cron/manual: run live feed, grading, and CLV integrity watchdog audit."""
+    from src.services.error_tracker import run_live_health_audit
+
+    return run_live_health_audit()
+
+
 @app.api_route("/api/jobs/run_council_today", methods=["GET", "POST"])
 async def trigger_run_council_today(
     request: Request,
-    max_events: int = 1,
+    max_events: int = 3,
     authorized: bool = Depends(verify_cron_secret),
 ):
     """Cron/manual: run Agent Council + RAG Memory synthesis for today's top actionable NCAAM plays."""
     from src.database import get_db_connection, _exec
+    from src.services.error_tracker import capture_error
 
     gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
     if not gemini_key:
@@ -6810,29 +6862,51 @@ async def trigger_run_council_today(
 
         t0 = time.monotonic()
         today_et = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
-        cap = max(1, min(int(max_events or 1), 3))
+        cap = max(1, min(int(max_events or 3), 6))
         run_id = f"cron_council_{uuid.uuid4().hex[:12]}"
 
         with get_db_connection() as conn:
             rows = _exec(
                 conn,
                 """
-                SELECT e.id, e.home_team, e.away_team, e.start_time, d.rec_json
-                FROM daily_top_picks d
-                JOIN events e ON e.id = d.event_id
-                WHERE d.league = 'NCAAM'
-                  AND d.date_et = %s
-                  AND d.is_actionable = TRUE
-                  AND e.start_time > NOW()
-                  AND NOT EXISTS (
-                      SELECT 1 FROM council_signals cs
-                      WHERE cs.event_id = d.event_id
-                        AND cs.created_at > NOW() - INTERVAL '12 hours'
-                  )
-                ORDER BY COALESCE((d.rec_json->>'edge')::text, '0') DESC, e.start_time ASC
+                WITH candidates AS (
+                    SELECT
+                        e.id,
+                        e.home_team,
+                        e.away_team,
+                        e.start_time,
+                        COALESCE(d.rec_json, rsi.snapshot) AS rec_json,
+                        (rsi.event_id IS NOT NULL) AS is_locked
+                    FROM events e
+                    LEFT JOIN (
+                        SELECT DISTINCT i.event_id, i.snapshot
+                        FROM recommended_slate_items i
+                        JOIN recommended_slates s ON s.id = i.slate_id
+                        WHERE UPPER(COALESCE(s.league, 'NCAAM')) = 'NCAAM'
+                          AND s.date_et = %s
+                    ) rsi ON rsi.event_id = e.id
+                    LEFT JOIN daily_top_picks d
+                      ON d.event_id = e.id
+                     AND d.league = 'NCAAM'
+                     AND d.date_et = %s
+                    WHERE UPPER(COALESCE(e.league, 'NCAAM')) = 'NCAAM'
+                      AND e.start_time > NOW()
+                      AND (rsi.event_id IS NOT NULL OR COALESCE(d.is_actionable, FALSE) = TRUE)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM council_signals cs
+                          WHERE cs.event_id = e.id
+                            AND cs.created_at > NOW() - INTERVAL '12 hours'
+                      )
+                )
+                SELECT id, home_team, away_team, start_time, rec_json, is_locked
+                FROM candidates
+                ORDER BY
+                    is_locked DESC,
+                    COALESCE(NULLIF(rec_json->>'ev', '')::double precision, 0) DESC,
+                    start_time ASC
                 LIMIT %s
                 """,
-                (today_et, cap),
+                (today_et, today_et, cap),
             ).fetchall()
 
             settled_rows = _exec(
@@ -6884,12 +6958,14 @@ async def trigger_run_council_today(
                 research_out, _ = ResearchAgent().run({"events": events_ctx, "fast_mode": True})
             except Exception as r_err:
                 print(f"[run_council_today] ResearchAgent skipped: {r_err}")
+                capture_error("council", r_err, severity="warning", context={"agent": "ResearchAgent"})
             memories_out = {}
             if (time.monotonic() - t0) < 18.0:
                 try:
                     memories_out, _ = MemoryAgent().run({"events": events_ctx, "fast_mode": True})
                 except Exception as m_err:
                     print(f"[run_council_today] MemoryAgent skipped: {m_err}")
+                    capture_error("council", m_err, severity="warning", context={"agent": "MemoryAgent"})
             oracle_out, _ = OracleAgent().run({
                 "run_id": run_id,
                 "events": events_ctx,
@@ -6921,6 +6997,7 @@ async def trigger_run_council_today(
                         conn.commit()
                 except Exception as dr_err:
                     print(f"[run_council_today] decision_runs persist skipped: {dr_err}")
+                    capture_error("council", dr_err, severity="warning", context={"step": "decision_runs"})
 
         memories_generated = 0
         if settled_rows and (time.monotonic() - t0) < 22.0:
@@ -6940,6 +7017,7 @@ async def trigger_run_council_today(
                 memories_generated = int((pm_out or {}).get("memories_generated") or 0)
             except Exception as pm_err:
                 print(f"[run_council_today] PostMortem skipped: {pm_err}")
+                capture_error("council", pm_err, severity="warning", context={"agent": "PostMortemAgent"})
 
         return {
             "status": "success",
@@ -6951,6 +7029,7 @@ async def trigger_run_council_today(
         }
     except Exception as e:
         print(f"[run_council_today] error: {e}")
+        capture_error("council", e, severity="error", context={"step": "run_council_today"})
         return {"status": "error", "error": str(e), "events_processed": 0}
 
 

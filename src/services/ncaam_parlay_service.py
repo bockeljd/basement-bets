@@ -1866,6 +1866,9 @@ def compute_ncaam_parlays_today(
         official_three_leg_parlay = None
         try:
             print(f"[parlays] official daily lock/persist failed: {e}")
+            from src.services.error_tracker import capture_error
+
+            capture_error("parlays", e, severity="warning", context={"step": "official_daily_lock"})
         except Exception:
             pass
 
