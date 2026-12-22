@@ -220,7 +220,7 @@ def test_calibration_validator_rejects_degenerate_and_stale_curves(monkeypatch):
     monkeypatch.setattr("src.database.get_model_param", lambda k: stale_degenerate)
     loaded = load_winprob_calibration(
         "winprob_calibration_ncaam",
-        "winprob_calibration_ncaam.json",
+        "_missing_calibration_fixture.json",
         min_obs=75,
         min_max_pcal=0.52,
         min_season_start="2026-11-01",
