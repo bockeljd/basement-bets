@@ -1,6 +1,7 @@
 import sys
 import os
 import datetime
+import argparse
 
 # Allow running from root
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../../')))
@@ -63,7 +64,15 @@ def ingest_ncaam_sharp_odds(adapter: OddsAdapter) -> dict:
     res["h2h"] = h2h_res
     return res
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Ingest sportsbook odds snapshots.")
+    parser.add_argument(
+        "--skip-post-hooks",
+        action="store_true",
+        default=False,
+        help="Skip build_market_consensus and update_data_health (when caller runs them separately).",
+    )
+    args = parser.parse_args(argv)
     print(f"[{datetime.datetime.now()}] Starting Odds Ingestion...")
     
     adapter = OddsAdapter()
@@ -124,18 +133,19 @@ def main():
     except Exception as e:
         print(f"[ingest_odds] sharp NCAAM ingestion failed (continuing): {e}")
 
-    # Derived data: market consensus + health status
-    try:
-        from src.scripts.build_market_consensus import main as build_consensus
-        build_consensus()
-    except Exception as e:
-        print(f"[ingest_odds] build_market_consensus failed: {e}")
+    if not args.skip_post_hooks:
+        # Derived data: market consensus + health status
+        try:
+            from src.scripts.build_market_consensus import main as build_consensus
+            build_consensus()
+        except Exception as e:
+            print(f"[ingest_odds] build_market_consensus failed: {e}")
 
-    try:
-        from src.scripts.update_data_health import main as update_health
-        update_health()
-    except Exception as e:
-        print(f"[ingest_odds] update_data_health failed: {e}")
+        try:
+            from src.scripts.update_data_health import main as update_health
+            update_health()
+        except Exception as e:
+            print(f"[ingest_odds] update_data_health failed: {e}")
 
 if __name__ == "__main__":
     main()

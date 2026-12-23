@@ -394,7 +394,7 @@ function App() {
         let active = true;
         const pollActualsLive = () => {
             if (typeof document !== 'undefined' && document.hidden) return;
-            api.get('/api/ncaam/live-scores', { params: { days: 1, _t: Date.now() }, timeout: 8000 })
+            api.get('/api/ncaam/live-scores', { params: { days: 1 }, timeout: 8000 })
                 .then(({ data }) => {
                     if (active && Array.isArray(data?.games)) {
                         setActualsLiveGames(data.games);

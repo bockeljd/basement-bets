@@ -156,6 +156,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
         self.manual_adjustments = manual_adjustments or {}
         self._prefetched_recent_odds: Dict[str, List[Dict]] = {}
+        self._council_verdicts_cache: Optional[Dict[str, Dict]] = None
 
         # Set weights (defaults)
         self.W_BASE = self.DEFAULT_W_BASE
@@ -5949,17 +5950,60 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 latest[key] = dict(row)
         return list(latest.values())
 
+    def _load_council_verdicts_cache(self) -> Optional[Dict[str, Dict]]:
+        if self._council_verdicts_cache is not None:
+            return self._council_verdicts_cache
+        try:
+            import json
+            with get_db_connection() as conn:
+                rows = _exec(
+                    conn,
+                    """
+                    SELECT council_narrative
+                    FROM decision_runs
+                    WHERE council_narrative IS NOT NULL
+                      AND created_at >= NOW() - INTERVAL '72 hours'
+                    ORDER BY created_at DESC
+                    LIMIT 20
+                    """,
+                ).fetchall()
+            merged: Dict[str, Dict] = {}
+            for row in rows or []:
+                blob = row[0]
+                if isinstance(blob, str):
+                    blob = json.loads(blob)
+                if not isinstance(blob, dict):
+                    continue
+                for eid, narrative in blob.items():
+                    if eid not in merged and narrative:
+                        if isinstance(narrative, str):
+                            try:
+                                narrative = json.loads(narrative)
+                            except Exception:
+                                continue
+                        if isinstance(narrative, dict):
+                            merged[eid] = narrative
+            self._council_verdicts_cache = merged
+            return self._council_verdicts_cache
+        except Exception as e:
+            print(f"[MODEL] Failed to bulk-load council verdicts: {e}")
+            return None
+
     def _get_council_verdict(self, event_id: str) -> Optional[Dict]:
         """
         Fetches the latest Agent Council debate and Oracle prediction for a specific game
         from the decision_runs table to use as a qualitative modifier.
         """
+        cached = self._load_council_verdicts_cache()
+        if cached is not None:
+            return cached.get(event_id)
         try:
             with get_db_connection() as conn:
                 query = """
                 SELECT council_narrative->%(eid)s AS narrative
                 FROM decision_runs
-                WHERE council_narrative->>%(eid)s IS NOT NULL
+                WHERE council_narrative IS NOT NULL
+                  AND council_narrative ? %(eid)s
                 ORDER BY created_at DESC LIMIT 1
                 """
                 row = _exec(conn, query, {"eid": event_id}).fetchone()

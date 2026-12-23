@@ -652,7 +652,7 @@ def _recreate_odds_nonunique_indexes(conn, dropped_names: Sequence[str]) -> None
 def reclaim_space(
     tables_pruned: Sequence[str],
     compact: bool = False,
-    auto_compact_mb: int = 750,
+    auto_compact_mb: int = 320,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
     """Run VACUUM (ANALYZE) on pruned tables, plus VACUUM FULL / REINDEX fallback when needed."""
@@ -733,7 +733,7 @@ def reclaim_space(
             print(f"[prune_db_retention] DB size after VACUUM (ANALYZE): {db_mb_after_vac:.2f} MB")
 
             if compact or db_mb_after_vac > float(auto_compact_mb):
-                threshold_bytes = 20 * 1024 * 1024
+                threshold_bytes = 8 * 1024 * 1024
                 compact_targets = [
                     tbl
                     for tbl in existing_tables
@@ -796,7 +796,7 @@ def run_retention(
     cache_keep_days: int = 7,
     batch_events: int = 200,
     compact: bool = False,
-    auto_compact_mb: int = 750,
+    auto_compact_mb: int = 320,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
     """Execute full DB diagnostics, index cleanup, batched pruning, and space reclamation."""
@@ -897,7 +897,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--auto-compact-mb",
         type=int,
-        default=int(os.getenv("DB_RETENTION_AUTO_COMPACT_MB", "750")),
+        default=int(os.getenv("DB_RETENTION_AUTO_COMPACT_MB", "320")),
         help="Automatically run VACUUM FULL if DB size exceeds this MB after VACUUM ANALYZE.",
     )
     parser.add_argument(

@@ -492,7 +492,7 @@ const Research = ({ onAddBet, bankroll = null, showModelPerformanceTab = true })
       try {
         if (leagueFilter === 'NCAAM') {
           const res = await api.get('/api/ncaam/live-scores', {
-            params: { date: selectedDate, days: 1, _t: nowMs },
+            params: { date: selectedDate, days: 1 },
           });
           if (active && Array.isArray(res?.data?.games)) {
             setEdges((prev) => mergeLiveScoresIntoBoard(prev, res.data.games));

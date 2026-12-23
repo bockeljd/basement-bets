@@ -13,6 +13,7 @@ const CACHEABLE_GETS = new Set([
     '/api/ncaam/history',
     '/api/ncaam/publication-status',
     '/api/ncaam/today-bundle',
+    '/api/ncaam/live-scores',
     '/api/ncaam/matchup-profiles',
     '/api/ncaam/recommended-slate/yesterday',
     '/api/ncaam/live-calibration',

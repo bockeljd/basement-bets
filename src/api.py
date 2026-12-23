@@ -47,6 +47,49 @@ def _make_etag(payload: Any) -> str:
     return 'W/"' + hashlib.sha1(b).hexdigest() + '"'
 
 
+_PICK_CONTEXT_ALLOWLIST = frozenset({
+    "closest_lean", "projected_score", "projected_home_score", "projected_away_score",
+    "reason", "fair_spread_home", "fair_total", "mu_spread_power", "mu_total_power",
+    "basement_line", "current_spread_home", "current_total", "open_spread_home",
+    "open_total", "spread_move_home", "total_move", "sharp_spread_home", "sharp_total",
+    "sharp_book", "books_count", "spread_disagreement", "total_disagreement",
+    "torvik_spread_home", "kenpom_spread_home", "hasla_spread_home", "w_base",
+    "w_hasla", "w_kp", "efficiency_weight", "conviction_sources",
+    "conviction_sources_total", "sos_adj", "mom_adj", "fatigue_adj", "spot_adj",
+    "shooting_adj", "injury_spread_adj", "injury_total_adj", "kp_style_adj",
+    "total_script_adj", "net_rank_home", "net_rank_away", "net_game_quad_home",
+    "net_game_quad_away", "as_of",
+})
+
+
+def _slim_pick_context(ctx: Any) -> dict:
+    """Keep only UI-consumed pick context keys, dropping None values and rounding floats."""
+    if not isinstance(ctx, dict):
+        return {}
+    out: dict = {}
+    for k, v in ctx.items():
+        if k not in _PICK_CONTEXT_ALLOWLIST or v is None:
+            continue
+        if isinstance(v, float):
+            out[k] = round(v, 3)
+        elif isinstance(v, dict):
+            if k == "closest_lean":
+                out[k] = {
+                    lk: (round(lv, 3) if isinstance(lv, float) else lv)
+                    for lk, lv in v.items()
+                    if lv is not None
+                }
+            else:
+                out[k] = {
+                    lk: (round(lv, 3) if isinstance(lv, float) else lv)
+                    for lk, lv in v.items()
+                    if lv is not None
+                }
+        else:
+            out[k] = v
+    return out
+
+
 def _cached_json(
     request: Request,
     key: str,
@@ -2652,16 +2695,16 @@ def ncaam_top6_cutoffs(authorized: bool = Depends(verify_cron_secret)):
         # Give the scheduled worker a chance to observe the book just before each boundary.
         timing = _exec(conn, """
             SELECT COALESCE(bool_or(
-                (e.start_time<=now()+interval '10 minutes' OR e.start_time BETWEEN
-                    now()+interval '30 minutes' AND now()+interval '50 minutes')
+                (e.start_time<=now()+interval '8 minutes' OR e.start_time BETWEEN
+                    now()+interval '30 minutes' AND now()+interval '42 minutes')
                 AND NOT EXISTS (SELECT 1 FROM odds_snapshots o WHERE o.event_id=e.id
                     AND lower(o.book) IN ('draftkings','fanduel') AND o.price IS NOT NULL
-                    AND o.captured_at BETWEEN now()-interval '3 minutes' AND now())
+                    AND o.captured_at >= now()-interval '10 minutes' AND o.captured_at <= now())
             ),false) AS refresh_due,
             LEAST(now()+interval '30 minutes', COALESCE(min(CASE
-                WHEN e.start_time>now()+interval '50 minutes' THEN e.start_time-interval '50 minutes'
+                WHEN e.start_time>now()+interval '42 minutes' THEN e.start_time-interval '42 minutes'
                 WHEN e.start_time>now()+interval '30 minutes' THEN now()
-                ELSE e.start_time-interval '10 minutes' END),now()+interval '30 minutes')) AS next_check
+                ELSE e.start_time-interval '8 minutes' END),now()+interval '30 minutes')) AS next_check
             FROM events e WHERE e.league='NCAAM' AND e.start_time>now()
         """).fetchone()
         stale_check = _exec(conn, """
@@ -2879,8 +2922,8 @@ async def trigger_odds_ingestion(request: Request, authorized: bool = Depends(ve
                 with get_db_connection() as conn:
                     due = _exec(conn, """SELECT id,(start_time AT TIME ZONE 'America/New_York')::date
                         FROM events WHERE league='NCAAM' AND start_time>now() AND
-                        (start_time<=now()+interval '10 minutes' OR start_time BETWEEN
-                         now()+interval '30 minutes' AND now()+interval '50 minutes')""").fetchall()
+                        (start_time<=now()+interval '8 minutes' OR start_time BETWEEN
+                         now()+interval '30 minutes' AND now()+interval '42 minutes')""").fetchall()
                 ids = {row[0] for row in due}
                 counts["NCAAM"] = 0
                 fetcher, adapter = OddsFetcherService(), OddsAdapter()
@@ -3486,7 +3529,7 @@ def _ensure_events_venue_columns() -> None:
 
 
 @app.get("/api/ncaam/live-scores")
-async def get_ncaam_live_scores(date: Optional[str] = None, days: int = 1):
+async def get_ncaam_live_scores(request: Request, date: Optional[str] = None, days: int = 1):
     """Lightweight live-scoreboard feed from ESPN with zero database queries."""
     from zoneinfo import ZoneInfo
 
@@ -3526,13 +3569,18 @@ async def get_ncaam_live_scores(date: Optional[str] = None, days: int = 1):
                 "status_detail": g.get("status_detail") or "",
             })
 
+    etag = _make_etag({"date": start_date.isoformat(), "games": games})
+    inm = request.headers.get("if-none-match")
+    if inm and inm.strip() == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
+
     return JSONResponse(
         content={
             "date": start_date.isoformat(),
             "fetched_at": datetime.now(timezone.utc).isoformat(),
             "games": games,
         },
-        headers={"Cache-Control": "no-store, max-age=0"},
+        headers={"ETag": etag, "Cache-Control": "no-cache"},
     )
 
 
@@ -3601,6 +3649,7 @@ def _build_board_data(league: str, date: Optional[str] = None, days: int = 1, li
       WHERE event_id IN (SELECT id FROM dedup_events)
         AND market_type IN ('SPREAD', 'TOTAL', 'MONEYLINE')
         AND COALESCE(book, '') NOT IN ('action_open', 'open')
+        AND captured_at >= (SELECT MIN(start_time) FROM dedup_events) - INTERVAL '14 days'
       ORDER BY event_id, market_type, side, (CASE WHEN book = 'consensus' THEN 0 ELSE 1 END), captured_at DESC
     )
     SELECT e.id, e.league as sport, e.home_team, e.away_team, e.start_time, e.status,
@@ -4126,15 +4175,18 @@ def _get_ncaam_top_picks_data(
             return 'true_no_bet'
 
         def _parse_ctx_json(val):
+            raw = None
             if isinstance(val, dict):
-                return val
-            if isinstance(val, str) and val.strip():
+                raw = val
+            elif isinstance(val, str) and val.strip():
                 try:
                     parsed = json.loads(val)
-                    return parsed if isinstance(parsed, dict) else {}
+                    raw = parsed if isinstance(parsed, dict) else {}
                 except Exception:
                     return {}
-            return {}
+            else:
+                return {}
+            return _slim_pick_context(raw)
 
         cached = [r for r in cached if (dict(r).get('reason') or '') != 'Data Unavailable']
         if cached or locked_rows:
@@ -4854,20 +4906,23 @@ def _build_matchup_profiles_payload(date: str) -> dict:
 
             from src.services.ncaa_net_client import NetRatingsClient, compute_game_quadrant
             net_client = NetRatingsClient()
-
-            missing_rec_teams = [
-                t for t in teams
-                if not _valid_rec((kenpom_map.get(t) or {}).get('record'), (torvik_map.get(t) or {}).get('record'))
-            ]
-            if missing_rec_teams:
-                for t in missing_rec_teams:
-                    nr = net_client.get_team_net(t, conn=conn)
-                    rec_val = _valid_rec((nr or {}).get('record'))
-                    if rec_val:
-                        net_record_map[t] = rec_val
         else:
             net_client = None
             compute_game_quadrant = None
+
+        _KP_KEEP = ('team_name', 'rank', 'record', 'adj_em', 'adj_o', 'adj_d', 'adj_t')
+        _TV_KEEP = ('team_name', 'rank', 'record', 'adj_o', 'adj_d', 'adj_off', 'adj_def', 'adj_tempo', 'adj_net', 'barthag')
+        _NET_KEEP = ('rank', 'record', 'game_quad', 'quad1', 'quad2', 'home', 'road')
+
+        def _slim_dict(src, keys):
+            if not src:
+                return {}
+            out = {}
+            for k in keys:
+                v = src.get(k)
+                if v is not None:
+                    out[k] = round(v, 3) if isinstance(v, float) else v
+            return out
 
         matchups = []
         for ev in mapped_events:
@@ -4882,27 +4937,19 @@ def _build_matchup_profiles_payload(date: str) -> dict:
             away = ev['away_team']
             h_map = ev['_mapped_home']
             a_map = ev['_mapped_away']
-            hk = dict(kenpom_map.get(h_map) or {})
-            ak = dict(kenpom_map.get(a_map) or {})
-            for k in list(hk.keys()):
-                if hasattr(hk[k], 'isoformat'):
-                    hk[k] = str(hk[k])
-            for k in list(ak.keys()):
-                if hasattr(ak[k], 'isoformat'):
-                    ak[k] = str(ak[k])
-            home_torvik = dict(torvik_map.get(h_map) or {})
-            away_torvik = dict(torvik_map.get(a_map) or {})
-            home_net = (net_client.get_team_net(home, conn=conn) or net_client.get_team_net(h_map, conn=conn)) if net_client else None
-            away_net = (net_client.get_team_net(away, conn=conn) or net_client.get_team_net(a_map, conn=conn)) if net_client else None
-            if home_net and away_net and compute_game_quadrant:
-                home_net = {**home_net, 'game_quad': compute_game_quadrant(away_net.get('rank'), 'home')}
-                away_net = {**away_net, 'game_quad': compute_game_quadrant(home_net.get('rank'), 'away')}
-            elif home_net and away_net is None:
-                home_net = dict(home_net)
-            elif away_net and home_net is None:
-                away_net = dict(away_net)
-            home_rec = _valid_rec(hk.get('record'), home_torvik.get('record'), net_record_map.get(h_map), (home_net or {}).get('record'))
-            away_rec = _valid_rec(ak.get('record'), away_torvik.get('record'), net_record_map.get(a_map), (away_net or {}).get('record'))
+            hk_raw = kenpom_map.get(h_map) or {}
+            ak_raw = kenpom_map.get(a_map) or {}
+            home_torvik_raw = torvik_map.get(h_map) or {}
+            away_torvik_raw = torvik_map.get(a_map) or {}
+            home_net_raw = (net_client.get_team_net(home, conn=conn) or net_client.get_team_net(h_map, conn=conn)) if net_client else None
+            away_net_raw = (net_client.get_team_net(away, conn=conn) or net_client.get_team_net(a_map, conn=conn)) if net_client else None
+            if home_net_raw and away_net_raw and compute_game_quadrant:
+                home_net_raw = {**home_net_raw, 'game_quad': compute_game_quadrant(away_net_raw.get('rank'), 'home')}
+                away_net_raw = {**away_net_raw, 'game_quad': compute_game_quadrant(home_net_raw.get('rank'), 'away')}
+            home_rec = _valid_rec(hk_raw.get('record'), home_torvik_raw.get('record'), (home_net_raw or {}).get('record'))
+            away_rec = _valid_rec(ak_raw.get('record'), away_torvik_raw.get('record'), (away_net_raw or {}).get('record'))
+            home_net = _slim_dict(home_net_raw, _NET_KEEP) if home_net_raw else None
+            away_net = _slim_dict(away_net_raw, _NET_KEEP) if away_net_raw else None
             matchups.append({
                 'event_id': ev['id'],
                 'home_team': home,
@@ -4911,10 +4958,10 @@ def _build_matchup_profiles_payload(date: str) -> dict:
                 'day_et': str(ev.get('day_et', '')),
                 'home_record': home_rec,
                 'away_record': away_rec,
-                'home_kenpom': hk,
-                'away_kenpom': ak,
-                'home_torvik': home_torvik,
-                'away_torvik': away_torvik,
+                'home_kenpom': _slim_dict(hk_raw, _KP_KEEP),
+                'away_kenpom': _slim_dict(ak_raw, _KP_KEEP),
+                'home_torvik': _slim_dict(home_torvik_raw, _TV_KEEP),
+                'away_torvik': _slim_dict(away_torvik_raw, _TV_KEEP),
                 'home_net': home_net,
                 'away_net': away_net,
             })
@@ -5584,7 +5631,7 @@ async def get_ncaam_today_bundle(
         board_key, board_builder = _build_board_data(league="NCAAM", date=date, days=days, live=True)
         board_data = _cached_payload_value(
             board_key,
-            int(os.getenv('BOARD_TTL_SECONDS', '30')),
+            int(os.getenv('BOARD_TTL_SECONDS', '60')),
             board_builder,
             bypass=bool(refresh),
         )
@@ -5596,7 +5643,7 @@ async def get_ncaam_today_bundle(
         )
         pub_data = _cached_payload_value(
             f"pub_status:{day_obj.isoformat()}",
-            30,
+            60,
             lambda: _build_ncaam_publication_status_payload(day_obj),
             bypass=bool(refresh),
         )
@@ -5633,7 +5680,7 @@ async def get_ncaam_today_bundle(
     return _cached_json(
         request,
         bundle_key,
-        ttl_s=30,
+        ttl_s=60,
         build_fn=_build_bundle,
         swr_s=600,
         bypass=bool(refresh),

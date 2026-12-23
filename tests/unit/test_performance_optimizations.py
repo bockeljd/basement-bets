@@ -183,7 +183,7 @@ def test_today_bundle_endpoint_shape():
     assert body["board"] == fake_board
     assert body["top_picks"] == fake_top
     assert body["publication_status"] == fake_pub
-    assert "s-maxage=30" in (resp.headers.get("cache-control") or "")
+    assert "s-maxage=60" in (resp.headers.get("cache-control") or "")
     assert "stale-while-revalidate=600" in (resp.headers.get("cache-control") or "")
 
 
@@ -563,7 +563,7 @@ def test_live_scores_endpoint_zero_db_and_espn_name_matching(monkeypatch):
     ):
         resp = client.get("/api/ncaam/live-scores?date=2026-12-10")
         assert resp.status_code == 200
-        assert resp.headers.get("cache-control") == "no-store, max-age=0"
+        assert resp.headers.get("cache-control") == "no-cache"
         data = resp.json()
         assert data["date"] == "2026-12-10"
         assert len(data["games"]) == 2
@@ -706,6 +706,132 @@ def test_init_snapshots_and_game_results_db_decoupled(monkeypatch):
     assert "create table if not exists game_results" in joined
     assert "home_score_1h" in joined
     assert "away_score_1h" in joined
+
+
+def test_live_scores_etag_ignores_fetched_at_and_returns_304():
+    from src.api import app
+
+    client = TestClient(app)
+    sample_games = [
+        {
+            "espn_id": "401",
+            "home_team": "Duke",
+            "away_team": "UNC",
+            "home_variants": ["duke"],
+            "away_variants": ["unc"],
+            "live_status": "in",
+            "final": False,
+            "home_score": 40,
+            "away_score": 38,
+            "home_score_1h": 35,
+            "away_score_1h": 33,
+            "period": 2,
+            "clock": "18:00",
+            "status_detail": "2nd 18:00",
+        }
+    ]
+    with patch("src.api._fetch_espn_live_scoreboard_date", return_value=sample_games):
+        r1 = client.get("/api/ncaam/live-scores?date=2026-12-22&days=1")
+        assert r1.status_code == 200
+        assert r1.headers.get("cache-control") == "no-cache"
+        etag = r1.headers.get("etag")
+        assert etag
+
+        r2 = client.get(
+            "/api/ncaam/live-scores?date=2026-12-22&days=1",
+            headers={"If-None-Match": etag},
+        )
+        assert r2.status_code == 304
+        assert r2.content == b""
+        assert r2.headers.get("etag") == etag
+        assert r2.headers.get("cache-control") == "no-cache"
+
+        # Changed score yields a new ETag and 200
+        changed_games = [{**sample_games[0], "home_score": 42}]
+        with patch("src.api._fetch_espn_live_scoreboard_date", return_value=changed_games):
+            r3 = client.get(
+                "/api/ncaam/live-scores?date=2026-12-22&days=1",
+                headers={"If-None-Match": etag},
+            )
+            assert r3.status_code == 200
+            assert r3.headers.get("etag") != etag
+
+
+def test_slim_pick_context_preserves_ui_fields_and_drops_noise():
+    from src.api import _slim_pick_context
+
+    raw = {
+        "fair_spread_home": -6.123456,
+        "fair_total": 144.8765,
+        "w_base": 0.25,
+        "w_hasla": 0.15,
+        "w_kp": 0.6,
+        "closest_lean": {"selection": "Duke -5.5", "edge": 0.02345, "unused": None},
+        "internal_debug_blob": "x" * 500,
+        "line_at_prediction_spread_home": -5.5,
+        "kp_hca": None,
+        "sos_adj": None,
+        "projected_score": {"home": 75.4321, "away": 69.1234, "extra": None},
+    }
+    slim = _slim_pick_context(raw)
+    assert slim["fair_spread_home"] == -6.123
+    assert slim["fair_total"] == 144.876
+    assert slim["w_base"] == 0.25
+    assert slim["closest_lean"] == {"selection": "Duke -5.5", "edge": 0.023}
+    assert slim["projected_score"] == {"home": 75.432, "away": 69.123}
+    assert "internal_debug_blob" not in slim
+    assert "line_at_prediction_spread_home" not in slim
+    assert "kp_hca" not in slim
+    assert "sos_adj" not in slim
+
+
+def test_council_verdict_bulk_cache_queries_db_once():
+    from contextlib import contextmanager
+    from src.models import ncaam_market_first_model_v2 as m_mod
+
+    model = m_mod.NCAAMMarketFirstModelV2()
+    calls = []
+
+    class _FakeCur:
+        def fetchall(self):
+            return [
+                ({"ev_1": {"verdict": "BULLISH", "delta": 0.5}},),
+                ({"ev_1": {"verdict": "OLD", "delta": -1.0}, "ev_2": {"verdict": "CAUTION", "delta": -0.2}},),
+            ]
+
+    class _FakeConn:
+        pass
+
+    @contextmanager
+    def _fake_get_conn():
+        yield _FakeConn()
+
+    def _fake_exec(_conn, sql, params=None):
+        calls.append(sql)
+        return _FakeCur()
+
+    with patch.object(m_mod, "get_db_connection", _fake_get_conn), patch.object(
+        m_mod, "_exec", side_effect=_fake_exec
+    ):
+        v1 = model._get_council_verdict("ev_1")
+        v2 = model._get_council_verdict("ev_2")
+        v3 = model._get_council_verdict("ev_missing")
+
+    assert len(calls) == 1
+    assert v1 == {"verdict": "BULLISH", "delta": 0.5}
+    assert v2 == {"verdict": "CAUTION", "delta": -0.2}
+    assert v3 is None
+
+
+def test_prune_db_retention_neon_free_defaults():
+    import inspect
+    from src.scripts import prune_db_retention as pdr
+
+    assert inspect.signature(pdr.reclaim_space).parameters["auto_compact_mb"].default == 320
+    assert inspect.signature(pdr.run_retention).parameters["auto_compact_mb"].default == 320
+    src_text = inspect.getsource(pdr.reclaim_space)
+    assert "threshold_bytes = 8 * 1024 * 1024" in src_text
+
 
 
 

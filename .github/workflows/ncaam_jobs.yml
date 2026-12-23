@@ -115,7 +115,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-        run: python3 src/scripts/ingest_odds.py
+        run: python3 src/scripts/ingest_odds.py --skip-post-hooks
 
       - name: Build Market Consensus
         if: ${{ !inputs.backfill_pending && steps.slate.outputs.run_pregame == 'true' }}
@@ -314,7 +314,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
-        run: python3 src/scripts/ingest_results.py
+        run: python3 src/scripts/ingest_results.py --league NCAAM
           
       - name: Run Settlement
         if: ${{ inputs.backfill_pending || steps.slate.outputs.run_grading == 'true' }}

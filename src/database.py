@@ -931,6 +931,7 @@ def init_bt_team_metrics_db():
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(team_text, date)
     );
+    CREATE INDEX IF NOT EXISTS idx_bt_team_metrics_team_date ON bt_team_metrics_daily (team_text, date DESC);
     """
     with get_admin_db_connection() as conn:
         with conn.cursor() as cur:
@@ -2611,6 +2612,7 @@ def init_ncaam_net_rankings_db():
     );
     CREATE INDEX IF NOT EXISTS idx_net_school_date ON ncaam_net_rankings_daily(school, asof_date DESC);
     CREATE INDEX IF NOT EXISTS idx_net_rank_date ON ncaam_net_rankings_daily(asof_date, rank);
+    CREATE INDEX IF NOT EXISTS idx_ncaam_net_rankings_asof_rank ON ncaam_net_rankings_daily (asof_date DESC, rank);
     """
 
     with get_admin_db_connection() as conn:
@@ -3427,6 +3429,7 @@ def init_team_game_logs_table():
     );
     CREATE INDEX IF NOT EXISTS idx_team_game_logs_team ON team_game_logs(team_text);
     CREATE INDEX IF NOT EXISTS idx_team_game_logs_date ON team_game_logs(game_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_team_game_logs_lower_team_date ON team_game_logs (LOWER(team_text), game_date DESC);
     """
     with get_admin_db_connection() as conn:
         with conn.cursor() as cur:
@@ -3921,6 +3924,7 @@ def init_supporting_tables_db() -> None:
         """,
         "ALTER TABLE decision_runs ADD COLUMN IF NOT EXISTS council_narrative JSONB;",
         "CREATE INDEX IF NOT EXISTS idx_decision_runs_inputs ON decision_runs(inputs_hash);",
+        "CREATE INDEX IF NOT EXISTS idx_decision_runs_narrative_created ON decision_runs (created_at DESC) WHERE council_narrative IS NOT NULL;",
         """
         CREATE TABLE IF NOT EXISTS decision_recommendations (
             id SERIAL PRIMARY KEY,
@@ -4070,6 +4074,7 @@ def init_supporting_tables_db() -> None:
         );
         """,
         "CREATE INDEX IF NOT EXISTS ix_kp_team_asof_rank ON kenpom_team_ratings_daily(asof_date, rank);",
+        "CREATE INDEX IF NOT EXISTS idx_kp_team_ratings_team_asof ON kenpom_team_ratings_daily (team_name, asof_date DESC);",
         """
         CREATE TABLE IF NOT EXISTS kenpom_ratings (
             team_name TEXT PRIMARY KEY,
@@ -4093,6 +4098,7 @@ def init_supporting_tables_db() -> None:
             PRIMARY KEY (asof_date, ref_name)
         );
         """,
+        "CREATE INDEX IF NOT EXISTS idx_kp_ref_ratings_asof_lower_name ON kenpom_ref_ratings_daily (asof_date, LOWER(ref_name));",
         """
         CREATE TABLE IF NOT EXISTS kenpom_home_court_daily (
             asof_date DATE NOT NULL,
