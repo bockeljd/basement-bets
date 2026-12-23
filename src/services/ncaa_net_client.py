@@ -415,6 +415,9 @@ class NcaamNetClient:
 class NetRatingsClient:
     """DB-backed NCAA NET client with cached daily snapshots, safe team matching, and Quadrant helpers."""
 
+    def __init__(self) -> None:
+        self._conn_cache: dict[tuple[int, str], dict[str, Any] | None] = {}
+
     @staticmethod
     def clear_cache() -> None:
         _SNAPSHOT_CACHE.clear()
@@ -469,7 +472,15 @@ class NetRatingsClient:
         )
         cache_key = target_date or "latest"
         now = time.monotonic()
-        if conn is None:
+        conn_cache = getattr(self, "_conn_cache", None)
+        if conn_cache is None:
+            conn_cache = {}
+            self._conn_cache = conn_cache
+        conn_key = (id(conn), cache_key) if conn is not None else None
+        if conn is not None:
+            if conn_key in conn_cache:
+                return conn_cache[conn_key]
+        else:
             cached = _SNAPSHOT_CACHE.get(cache_key)
             if cached and (now - cached[0]) < _CACHE_TTL_SECONDS:
                 return cached[1]
@@ -526,9 +537,13 @@ class NetRatingsClient:
                 with get_db_connection() as db_conn:
                     snap = _query(db_conn)
         except Exception:
+            if conn_key is not None:
+                conn_cache[conn_key] = None
             return None
 
-        if snap and conn is None:
+        if conn_key is not None:
+            conn_cache[conn_key] = snap
+        elif snap:
             _SNAPSHOT_CACHE[cache_key] = (now, snap)
         return snap
 

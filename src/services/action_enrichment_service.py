@@ -146,7 +146,12 @@ class ActionEnrichmentService:
         pass
 
     def _store_raw_enrichment(self, event_id: str, game_data: Dict):
-        payload_str = json.dumps(game_data, default=str)
+        slim_payload = {
+            k: game_data.get(k)
+            for k in ("id", "num_bets", "status")
+            if game_data.get(k) is not None
+        }
+        payload_str = json.dumps(slim_payload, default=str)
         provider_game_id = str(game_data.get('id'))
         
         # Fingerprint: event_id + time_bucket (e.g. hourly) + payload_hash

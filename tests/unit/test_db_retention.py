@@ -200,7 +200,7 @@ def test_prune_ephemeral_tables_preserves_quota_and_latest_rows():
     assert "id <> %s" in all_sql
     assert "DISTINCT ON (job_name)" in all_sql
     assert any(params == (60, 5000) for _, params in executed)
-    assert any(params == (30, "latest-enrich-uuid", 5000) for _, params in executed)
+    assert any(params == (7, "latest-enrich-uuid", 5000) for _, params in executed)
 
 
 def test_reclaim_space_falls_back_to_reindex_when_vacuum_full_fails():

@@ -2,8 +2,8 @@ name: MLB Daily Predictions
 
 on:
   schedule:
-    # 15:00 UTC is ~11:00 AM ET (or 10:00 AM ET during EDT)
-    - cron: '0 15 * * *'
+    # 15:00 UTC March–October only (skip MLB offseason Nov–Feb)
+    - cron: '0 15 * 3-10 *'
   workflow_dispatch:
     inputs:
       backfill_pending:
@@ -27,6 +27,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: requirements-worker.txt
 
       - name: Install Dependencies
         run: pip install -r requirements-worker.txt

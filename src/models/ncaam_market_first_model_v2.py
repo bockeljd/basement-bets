@@ -157,6 +157,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
         self.manual_adjustments = manual_adjustments or {}
         self._prefetched_recent_odds: Dict[str, List[Dict]] = {}
         self._council_verdicts_cache: Optional[Dict[str, Dict]] = None
+        self._referee_assignments_cache: Optional[Dict[str, Dict]] = None
 
         # Set weights (defaults)
         self.W_BASE = self.DEFAULT_W_BASE
@@ -463,7 +464,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
         NCAA_AVG_FOULS = 36.0  # National average fouls per game
 
         try:
-            ref_data = get_referee_assignment(event_id) or {}
+            ref_data = self._get_referee_assignment_cached(event_id) or {}
             crew_fouls = None
             if ref_data.get('crew_avg_fouls') is not None:
                 try:
@@ -2191,8 +2192,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
         ref_summary = None
         try:
             if os.environ.get("REQUIRE_DATABASE") != "0":
-                from src.database import get_referee_assignment
-                ra = get_referee_assignment(event['id']) or {}
+                ra = self._get_referee_assignment_cached(event['id']) or {}
                 refs = [ra.get('referee_1'), ra.get('referee_2'), ra.get('referee_3')]
                 refs = [r for r in refs if r]
                 if refs or ra.get('crew_avg_fouls') is not None:
@@ -5949,6 +5949,48 @@ class NCAAMMarketFirstModelV2(BaseModel):
             if key not in latest:
                 latest[key] = dict(row)
         return list(latest.values())
+
+    def _load_referee_assignments_cache(self) -> Optional[Dict[str, Dict]]:
+        if self._referee_assignments_cache is not None:
+            return self._referee_assignments_cache
+        if os.environ.get("REQUIRE_DATABASE") == "0":
+            return None
+        try:
+            with get_db_connection() as conn:
+                rows = _exec(
+                    conn,
+                    """
+                    SELECT event_id, referee_1, referee_2, referee_3, crew_avg_fouls,
+                           fetched_at AT TIME ZONE 'UTC' AS fetched_at
+                    FROM referee_assignments
+                    WHERE fetched_at >= NOW() - INTERVAL '14 days'
+                    """,
+                ).fetchall()
+            cache: Dict[str, Dict] = {}
+            for r in rows or []:
+                d = dict(r) if isinstance(r, dict) or hasattr(r, "keys") else {
+                    "event_id": r[0],
+                    "referee_1": r[1],
+                    "referee_2": r[2],
+                    "referee_3": r[3],
+                    "crew_avg_fouls": r[4],
+                    "fetched_at": r[5],
+                }
+                eid = d.get("event_id")
+                if eid:
+                    cache[str(eid)] = d
+            self._referee_assignments_cache = cache
+            return self._referee_assignments_cache
+        except Exception as e:
+            print(f"[MODEL] Failed to bulk-load referee assignments: {e}")
+            return None
+
+    def _get_referee_assignment_cached(self, event_id: str) -> Dict:
+        cached = self._load_referee_assignments_cache()
+        if cached is not None:
+            return cached.get(str(event_id)) or {}
+        from src.database import get_referee_assignment
+        return get_referee_assignment(event_id) or {}
 
     def _load_council_verdicts_cache(self) -> Optional[Dict[str, Dict]]:
         if self._council_verdicts_cache is not None:

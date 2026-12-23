@@ -833,6 +833,208 @@ def test_prune_db_retention_neon_free_defaults():
     assert "threshold_bytes = 8 * 1024 * 1024" in src_text
 
 
+def test_net_ratings_client_caches_per_conn():
+    from src.services import ncaa_net_client as net_mod
+
+    net_mod.NetRatingsClient.clear_cache()
+    client = net_mod.NetRatingsClient()
+    exec_calls = []
+
+    class _FakeCur:
+        def __init__(self, rows=None, one=None):
+            self._rows = rows or []
+            self._one = one
+
+        def fetchone(self):
+            return self._one
+
+        def fetchall(self):
+            return self._rows
+
+    def _fake_exec(_conn, sql, params=None):
+        exec_calls.append(sql)
+        if "MAX(asof_date)" in sql:
+            return _FakeCur(one={"d": "2026-12-22"})
+        return _FakeCur(
+            rows=[
+                {
+                    "school": "Duke",
+                    "rank": 5,
+                    "prev": 6,
+                    "record": "10-1",
+                    "conf": "ACC",
+                    "home": "6-0",
+                    "road": "2-1",
+                    "neutral": "2-0",
+                    "quad1": "3-1",
+                    "quad2": "2-0",
+                    "quad3": "2-0",
+                    "quad4": "3-0",
+                    "asof_date": "2026-12-22",
+                }
+            ]
+        )
+
+    conn1 = object()
+    conn2 = object()
+    with patch("src.database._exec", side_effect=_fake_exec):
+        for _ in range(50):
+            assert client.get_team_net("Duke", conn=conn1)["rank"] == 5
+        assert len(exec_calls) == 2  # 1 MAX(asof_date) + 1 SELECT rows
+
+        # A distinct connection reloads cleanly (cached per conn object)
+        assert client.get_team_net("Duke", conn=conn2)["rank"] == 5
+        assert len(exec_calls) == 4
+
+
+def test_store_odds_snapshots_dedups_plateau_open_and_action_book():
+    from contextlib import contextmanager
+    from src import database as db_mod
+
+    t1 = datetime(2026, 12, 22, 15, 0, tzinfo=timezone.utc)
+    t2 = datetime(2026, 12, 22, 15, 30, tzinfo=timezone.utc)
+    t3 = datetime(2026, 12, 22, 16, 0, tzinfo=timezone.utc)
+
+    existing_rows = [
+        # action_open already stored with same line/price -> skip insert
+        (10, "ev1", "action_open", "SPREAD", "HOME", -5.5, -110, t1, 1),
+        # DraftKings flat plateau (2 identical rows) -> UPDATE captured_at on row 21
+        (21, "ev1", "DraftKings", "SPREAD", "HOME", -5.5, -110, t2, 1),
+        (20, "ev1", "DraftKings", "SPREAD", "HOME", -5.5, -110, t1, 2),
+        # FanDuel line moved -> INSERT new row
+        (31, "ev1", "FanDuel", "SPREAD", "HOME", -5.0, -110, t2, 1),
+        (30, "ev1", "FanDuel", "SPREAD", "HOME", -5.0, -110, t1, 2),
+    ]
+
+    executed_values = []
+
+    class _FakeCur:
+        def __init__(self):
+            self.rowcount = 0
+
+        def execute(self, sql, params=None):
+            self._last_sql = sql
+
+        def fetchall(self):
+            return existing_rows
+
+    class _FakeConn:
+        def __init__(self):
+            self._cur = _FakeCur()
+
+        def cursor(self):
+            return self._cur
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    fake_conn = _FakeConn()
+
+    @contextmanager
+    def _fake_get_conn():
+        yield fake_conn
+
+    def _fake_exec_values(cur, sql, argslist, **kwargs):
+        executed_values.append((sql.strip().splitlines()[0], list(argslist)))
+        cur.rowcount = len(argslist)
+
+    snaps = [
+        {"event_id": "ev1", "book": "action_book_2988", "market_type": "SPREAD", "side": "HOME", "line_value": -5.5, "price": -110, "captured_at": t3},
+        {"event_id": "ev1", "book": "action_open", "market_type": "SPREAD", "side": "HOME", "line_value": -5.5, "price": -110, "captured_at": t3},
+        {"event_id": "ev1", "book": "DraftKings", "market_type": "SPREAD", "side": "HOME", "line_value": -5.5, "price": -110, "captured_at": t3},
+        {"event_id": "ev1", "book": "FanDuel", "market_type": "SPREAD", "side": "HOME", "line_value": -5.5, "price": -108, "captured_at": t3},
+    ]
+
+    with patch.object(db_mod, "get_db_connection", _fake_get_conn), patch(
+        "psycopg2.extras.execute_values", side_effect=_fake_exec_values
+    ):
+        total = db_mod.store_odds_snapshots(snaps)
+
+    assert total == 2  # 1 in-place UPDATE (DK) + 1 INSERT (FD)
+    updates = [args for head, args in executed_values if head.startswith("UPDATE")]
+    inserts = [args for head, args in executed_values if head.startswith("INSERT")]
+    assert len(updates) == 1 and updates[0] == [(t3, 21)]
+    assert len(inserts) == 1 and len(inserts[0]) == 1 and inserts[0][0][1] == "FanDuel"
+
+
+def test_action_enrichment_stores_slim_payload():
+    from contextlib import contextmanager
+    from src.services import action_enrichment_service as aes
+
+    svc = aes.ActionEnrichmentService()
+    captured = []
+
+    class _FakeConn:
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    @contextmanager
+    def _fake_get_conn():
+        yield _FakeConn()
+
+    def _fake_exec(_conn, sql, params=None):
+        captured.append(params)
+
+    big_game = {
+        "id": 999111,
+        "num_bets": 12450,
+        "status": "scheduled",
+        "markets": {"huge": "x" * 10000},
+        "teams": [{"name": "A"}, {"name": "B"}],
+    }
+    with patch.object(aes, "get_db_connection", _fake_get_conn), patch.object(
+        aes, "_exec", side_effect=_fake_exec
+    ):
+        svc._store_raw_enrichment("action:ncaam:999111", big_game)
+
+    assert len(captured) == 1
+    payload = json.loads(captured[0][3])
+    assert payload == {"id": 999111, "num_bets": 12450, "status": "scheduled"}
+
+
+def test_referee_assignments_bulk_cache_queries_once(monkeypatch):
+    from contextlib import contextmanager
+    from src.models import ncaam_market_first_model_v2 as m_mod
+
+    monkeypatch.setenv("REQUIRE_DATABASE", "1")
+    model = m_mod.NCAAMMarketFirstModelV2()
+    calls = []
+
+    class _FakeCur:
+        def fetchall(self):
+            return [
+                {"event_id": "ev_a", "referee_1": "Ref One", "referee_2": None, "referee_3": None, "crew_avg_fouls": 38.5, "fetched_at": None},
+                {"event_id": "ev_b", "referee_1": "Ref Two", "referee_2": None, "referee_3": None, "crew_avg_fouls": 34.0, "fetched_at": None},
+            ]
+
+    class _FakeConn:
+        pass
+
+    @contextmanager
+    def _fake_get_conn():
+        yield _FakeConn()
+
+    def _fake_exec(_conn, sql, params=None):
+        calls.append(sql)
+        return _FakeCur()
+
+    with patch.object(m_mod, "get_db_connection", _fake_get_conn), patch.object(
+        m_mod, "_exec", side_effect=_fake_exec
+    ):
+        assert model._get_referee_assignment_cached("ev_a")["crew_avg_fouls"] == 38.5
+        assert model._get_referee_assignment_cached("ev_b")["referee_1"] == "Ref Two"
+        assert model._get_referee_assignment_cached("ev_missing") == {}
+
+    assert len(calls) == 1
+
+
+
 
 
 

@@ -461,7 +461,7 @@ def prune_ephemeral_tables(
                 conn,
                 "action_game_enrichment",
                 "as_of_ts IS NOT NULL AND as_of_ts < NOW() - make_interval(days => %s) AND id <> %s",
-                (int(ephemeral_keep_days), latest_id),
+                (min(int(ephemeral_keep_days), 7), latest_id),
                 dry_run=dry_run,
             )
         else:

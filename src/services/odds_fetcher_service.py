@@ -198,11 +198,13 @@ class OddsFetcherService:
                             open_lines = extracted
                         else:
                             bname = self.ACTION_BOOK_NAMES.get(bid, f"action_book_{bid}")
-                            book_lines[bname] = extracted
+                            if not bname.startswith("action_book_"):
+                                book_lines[bname] = extracted
                     extracted_1h = self._extract_market_dict(mobj, period='firsthalf')
                     if extracted_1h and bid != '30':
                         bname = self.ACTION_BOOK_NAMES.get(bid, f"action_book_{bid}")
-                        book_lines_1h[bname] = extracted_1h
+                        if not bname.startswith("action_book_"):
+                            book_lines_1h[bname] = extracted_1h
 
             # Prefer consensus ('15') for top-level backward-compatible fields, else any live book
             cons_extracted = book_lines.get('consensus')

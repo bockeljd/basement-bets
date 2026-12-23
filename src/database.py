@@ -1184,19 +1184,59 @@ def insert_odds_snapshot(snap: dict) -> bool:
         conn.commit()
         return True
 
+def _same_quote(line_a, price_a, line_b, price_b) -> bool:
+    """Float/None-safe equality for (line_value, price) odds snapshots."""
+    if (line_a is None) != (line_b is None):
+        return False
+    if line_a is not None:
+        try:
+            if round(float(line_a), 4) != round(float(line_b), 4):
+                return False
+        except Exception:
+            if line_a != line_b:
+                return False
+    if (price_a is None) != (price_b is None):
+        return False
+    if price_a is not None:
+        try:
+            if int(round(float(price_a))) != int(round(float(price_b))):
+                return False
+        except Exception:
+            if price_a != price_b:
+                return False
+    return True
+
+
+def _coerce_ts_utc(val):
+    if isinstance(val, datetime):
+        return val.replace(tzinfo=timezone.utc) if val.tzinfo is None else val.astimezone(timezone.utc)
+    try:
+        parsed = datetime.fromisoformat(str(val).strip().replace("Z", "+00:00"))
+        return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
 def store_odds_snapshots(snaps: list) -> int:
     """
-    Bulk insert odds snapshots. Returns count of successfully inserted snapshots.
-    Uses a single connection + execute_values for efficiency.
+    Bulk insert odds snapshots with flat-plateau & action_open deduplication.
+    Preserves the first and rolling-latest row for unchanged live quotes (touching
+    captured_at in-place on row #2) and stores action_open once per unchanged line.
+    Returns count of inserted + refreshed quotes so freshness checks stay healthy.
     """
-    if not snaps: return 0
+    if not snaps:
+        return 0
     import hashlib
 
-    # Prepare rows in Python - compute snapshot_key without hitting DB
-    rows = []
+    # Filter unmapped action_book_* rows, normalize fields, and dedupe within batch
+    # keeping the latest captured_at per (event_id, book, market_type, side).
+    dedup_batch = {}
     for s in snaps:
         event_id = s.get('event_id')
         if not event_id:
+            continue
+        book = s.get('book')
+        if str(book or '').lower().startswith('action_book_'):
             continue
         if "line" in s and "line_value" not in s:
             s["line_value"] = s.pop("line")
@@ -1211,7 +1251,7 @@ def store_odds_snapshots(snaps: list) -> int:
 
         parts = [
             str(event_id),
-            str(s.get('book') or ''),
+            str(book or ''),
             str(s.get('market_type') or ''),
             str(s.get('side') or ''),
             str(s.get('line_value') or ''),
@@ -1220,37 +1260,125 @@ def store_odds_snapshots(snaps: list) -> int:
         ]
         snapshot_key = hashlib.sha256("|".join(parts).encode()).hexdigest()
 
-        rows.append((
+        row = (
             event_id,
-            s.get('book'),
+            book,
             s.get('market_type'),
             s.get('side'),
             s.get('line_value'),
             s.get('price'),
             captured_at,
             snapshot_key
-        ))
+        )
+        key = (event_id, book, s.get('market_type'), s.get('side'))
+        prev = dedup_batch.get(key)
+        if prev is None:
+            dedup_batch[key] = row
+        else:
+            prev_ts = _coerce_ts_utc(prev[6])
+            cur_ts = _coerce_ts_utc(captured_at)
+            if prev_ts is None or (cur_ts is not None and cur_ts >= prev_ts):
+                dedup_batch[key] = row
 
+    rows = list(dedup_batch.values())
     if not rows:
         return 0
 
-    sql = """
+    insert_sql = """
     INSERT INTO odds_snapshots (event_id, book, market_type, side, line_value, price, captured_at, snapshot_key)
     VALUES %s
     ON CONFLICT (snapshot_key) DO NOTHING
+    """
+    touch_sql = """
+    UPDATE odds_snapshots AS o
+    SET captured_at = v.captured_at
+    FROM (VALUES %s) AS v(captured_at, id)
+    WHERE o.id = v.id
+    """
+    latest_sql = """
+    SELECT id, event_id, book, market_type, side, line_value, price, captured_at, rn
+    FROM (
+        SELECT id, event_id, book, market_type, side, line_value, price, captured_at,
+               ROW_NUMBER() OVER (
+                   PARTITION BY event_id, book, market_type, side
+                   ORDER BY captured_at DESC, id DESC
+               ) AS rn
+        FROM odds_snapshots
+        WHERE event_id = ANY(%s)
+    ) ranked
+    WHERE rn <= 2
     """
     try:
         with get_db_connection() as conn:
             from psycopg2.extras import execute_values
             cur = conn.cursor()
+
+            rows_to_insert = rows
+            updates_to_touch = []
+            event_ids = sorted({str(r[0]) for r in rows})
+            if event_ids:
+                try:
+                    cur.execute(latest_sql, (event_ids,))
+                    existing_rows = cur.fetchall() or []
+                    latest_by_key = {}
+                    for er in existing_rows:
+                        if isinstance(er, dict):
+                            ek = (er.get("event_id"), er.get("book"), er.get("market_type"), er.get("side"))
+                            ev = (er.get("id"), er.get("line_value"), er.get("price"), er.get("captured_at"), int(er.get("rn") or 1))
+                        else:
+                            ek = (er[1], er[2], er[3], er[4])
+                            ev = (er[0], er[5], er[6], er[7], int(er[8] or 1))
+                        latest_by_key.setdefault(ek, []).append(ev)
+                    for ek in latest_by_key:
+                        latest_by_key[ek].sort(key=lambda x: x[4])
+
+                    filtered_inserts = []
+                    for r in rows:
+                        ek = (r[0], r[1], r[2], r[3])
+                        hist = latest_by_key.get(ek) or []
+                        book_lower = str(r[1] or "").lower()
+                        if book_lower == "action_open":
+                            if hist and _same_quote(r[4], r[5], hist[0][1], hist[0][2]):
+                                continue
+                            filtered_inserts.append(r)
+                            continue
+                        if (
+                            len(hist) >= 2
+                            and _same_quote(r[4], r[5], hist[0][1], hist[0][2])
+                            and _same_quote(r[4], r[5], hist[1][1], hist[1][2])
+                        ):
+                            in_ts = _coerce_ts_utc(r[6])
+                            db_ts = _coerce_ts_utc(hist[0][3])
+                            if in_ts is not None and (db_ts is None or in_ts >= db_ts):
+                                updates_to_touch.append((r[6], hist[0][0]))
+                                continue
+                        filtered_inserts.append(r)
+                    rows_to_insert = filtered_inserts
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    rows_to_insert = rows
+                    updates_to_touch = []
+
+            total_updated = 0
+            if updates_to_touch:
+                for i in range(0, len(updates_to_touch), 200):
+                    batch = updates_to_touch[i:i + 200]
+                    execute_values(cur, touch_sql, batch, template="(%s::timestamptz, %s::bigint)", page_size=200)
+                    if cur.rowcount and cur.rowcount > 0:
+                        total_updated += cur.rowcount
+
             total_inserted = 0
-            for i in range(0, len(rows), 200):
-                batch = rows[i:i + 200]
-                execute_values(cur, sql, batch, page_size=200)
+            for i in range(0, len(rows_to_insert), 200):
+                batch = rows_to_insert[i:i + 200]
+                execute_values(cur, insert_sql, batch, page_size=200)
                 if cur.rowcount and cur.rowcount > 0:
                     total_inserted += cur.rowcount
+
             conn.commit()
-            return total_inserted
+            return total_inserted + total_updated
     except Exception as e:
         print(f"[DB] store_odds_snapshots bulk error: {e}")
         return 0
