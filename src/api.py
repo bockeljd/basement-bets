@@ -144,6 +144,7 @@ async def check_access_key(request: Request, call_next):
             "/api/version",
             "/api/health",
             "/api/data-health",
+            "/api/client-errors",
             "/api/board",
             "/api/ncaam/top-picks",
             "/api/ncaam/publication-status",
@@ -2660,6 +2661,54 @@ async def verify_cron_secret(request: Request):
         err_detail += " (No Authorization or X-BASEMENT-KEY header found)"
     
     raise HTTPException(status_code=403, detail=err_detail)
+
+_CLIENT_ERR_LAST_SEEN: Dict[str, float] = {}
+
+
+@app.post("/api/client-errors")
+async def report_client_error(request: Request):
+    """Receive deduplicated, rate-limited frontend crash reports for the Bug Catcher."""
+    try:
+        body = await request.json()
+    except Exception:
+        return {"status": "ignored"}
+
+    if not isinstance(body, dict):
+        return {"status": "ignored"}
+
+    raw_msg = str(body.get("message") or "").strip()[:400]
+    err_type = str(body.get("error_type") or "FrontendError").strip()[:64]
+    if not raw_msg:
+        return {"status": "ignored"}
+    low = raw_msg.lower()
+    if "resizeobserver loop" in low or low == "script error.":
+        return {"status": "ignored"}
+
+    key = f"{err_type}:{raw_msg[:120]}"
+    now_ts = time.time()
+    last_ts = _CLIENT_ERR_LAST_SEEN.get(key)
+    if last_ts is not None and (now_ts - last_ts) < 60.0:
+        return {"status": "rate_limited"}
+    if len(_CLIENT_ERR_LAST_SEEN) >= 200:
+        _CLIENT_ERR_LAST_SEEN.clear()
+    _CLIENT_ERR_LAST_SEEN[key] = now_ts
+
+    url = str(body.get("url") or "").strip()[:200]
+    stack_head = str(body.get("stack") or body.get("component_stack") or "").strip()[:240]
+    try:
+        from src.services.error_tracker import capture_error
+
+        capture_error(
+            "frontend_ui",
+            f"{err_type}: {raw_msg}",
+            severity="error",
+            context={"url": url, "stack": stack_head},
+            notify=True,
+        )
+    except Exception:
+        pass
+    return {"status": "recorded"}
+
 
 @app.api_route("/api/jobs/policy_refresh", methods=["GET", "POST"])
 async def trigger_policy_refresh(request: Request, authorized: bool = Depends(verify_cron_secret)):

@@ -315,3 +315,100 @@ def test_ntfy_topic_and_server_env_configuration(monkeypatch):
     monkeypatch.setenv("NTFY_SERVER_URL", "http://insecure.example.com")
     assert _configured_webhook_targets()["ntfy_url"] == ""
     assert get_notification_channel_status() == {"configured": False, "channels": []}
+
+
+def test_telegram_html_formatters_escape_and_include_stats():
+    from src.services.notification_service import (
+        format_error_alert_telegram_html,
+        format_locked_parlay_telegram_html,
+        format_locked_picks_telegram_html,
+        format_test_alert_telegram_html,
+    )
+
+    picks_html = format_locked_picks_telegram_html(
+        [
+            {
+                "rank": 1,
+                "selection": "Texas A&M -4.5",
+                "market_type": "SPREAD",
+                "bet_line": -4.5,
+                "bet_price": -108,
+                "book": "FanDuel",
+                "away_team": "Texas A&M",
+                "home_team": "William & Mary",
+                "start_time": dt.datetime(2026, 12, 24, 23, 0, tzinfo=dt.timezone.utc),
+                "win_prob": 0.572,
+                "edge": 0.048,
+            }
+        ],
+        dashboard_url="https://basement-bets.vercel.app",
+    )
+    assert "<b>Basement Bets · 1 NCAAM Pick Locked</b>" in picks_html
+    assert "Texas A&amp;M -4.5" in picks_html
+    assert "William &amp; Mary" in picks_html
+    assert "<code>(-108)</code>" in picks_html
+    assert "Win <b>57.2%</b>" in picks_html
+    assert "Edge <b>+4.8%</b>" in picks_html
+    assert '<a href="https://basement-bets.vercel.app">Open Dashboard →</a>' in picks_html
+
+    parlay_html = format_locked_parlay_telegram_html(
+        {
+            "kind": "Official 2-Leg",
+            "american_odds": 265,
+            "book": "DraftKings",
+            "p_win": 0.31,
+            "ev": 0.062,
+            "legs": [
+                {"selection": "Duke -5.5", "market_type": "SPREAD", "price": -110, "away_team": "Duke", "home_team": "UNC"},
+                {"selection": "UNDER 148.5", "market_type": "TOTAL", "price": -105, "away_team": "A&M", "home_team": "LSU"},
+            ],
+        }
+    )
+    assert "<b>Basement Bets · Official 2-Leg Parlay Locked</b>" in parlay_html
+    assert "<b>+265</b>" in parlay_html
+    assert "A&amp;M @ LSU" in parlay_html
+    assert "Win <b>31.0%</b>" in parlay_html
+    assert "Edge <b>+6.2%</b>" in parlay_html
+
+    err_html = format_error_alert_telegram_html(
+        "api_500",
+        "ImportError",
+        "bad <module> & 'quote'",
+        severity="error",
+        context={"method": "GET", "path": "/api/jobs/policy_refresh"},
+    )
+    assert "Bug Catcher · ERROR" in err_html
+    assert "GET /api/jobs/policy_refresh" in err_html
+    assert "&lt;module&gt; &amp;" in err_html
+
+    test_html = format_test_alert_telegram_html()
+    assert "Alerts Connected" in test_html
+    assert "Locked NCAAM Picks" in test_html
+
+
+def test_telegram_dispatch_uses_html_and_falls_back_on_http_400(monkeypatch):
+    from src.services.notification_service import _dispatch_message
+
+    for var in ("DISCORD_WEBHOOK_URL", "PICK_ALERT_WEBHOOK_URL", "NTFY_TOPIC_URL", "NTFY_TOPIC"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot123")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "999888")
+
+    payloads = []
+    calls = {"n": 0}
+
+    def _fake_urlopen(req, timeout=5.0):
+        calls["n"] += 1
+        payloads.append(json.loads(req.data.decode("utf-8")))
+        if calls["n"] == 1:
+            raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b"parse error"))
+        return _DummyResp()
+
+    monkeypatch.setattr("src.services.notification_service.urllib.request.urlopen", _fake_urlopen)
+    res = _dispatch_message("plain fallback", {"event": "x"}, telegram_html="<b>broken")
+    assert res["sent"] == ["telegram"]
+    assert res["errors"] == {}
+    assert len(payloads) == 2
+    assert payloads[0]["parse_mode"] == "HTML"
+    assert "parse_mode" not in payloads[1]
+    assert payloads[1]["text"] == "plain fallback"

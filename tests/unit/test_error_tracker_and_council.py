@@ -351,3 +351,62 @@ def test_publish_gates_blocks_30plus_spread_without_sharp_edge(monkeypatch):
 
     rec_34_sharp_low_conv = {**rec_34_sharp, "_agree_count": 1}
     assert evaluate_publish_gates(model, dict(rec_34_sharp_low_conv), -34.5, True) is False
+
+
+def test_policy_engine_refresh_uses_adaptive_learning():
+    from src.services.policy_engine import PolicyEngine
+
+    with patch(
+        "src.services.archetype_learning_service.rebuild_adaptive_model_learning",
+        return_value={"total_graded": 182},
+    ) as mock_rebuild:
+        res = PolicyEngine().refresh_policies()
+
+    mock_rebuild.assert_called_once()
+    assert res["status"] == "ok"
+    assert res["total_graded"] == 182
+
+
+def test_client_errors_endpoint_records_and_filters_noise():
+    from fastapi.testclient import TestClient
+    from src import api as api_mod
+
+    api_mod._CLIENT_ERR_LAST_SEEN.clear()
+    client = TestClient(api_mod.app)
+
+    with patch("src.services.error_tracker.capture_error") as mock_cap:
+        r_noise = client.post(
+            "/api/client-errors",
+            json={"message": "ResizeObserver loop limit exceeded", "error_type": "WindowError"},
+        )
+        assert r_noise.status_code == 200
+        assert r_noise.json()["status"] == "ignored"
+        mock_cap.assert_not_called()
+
+        r_ok = client.post(
+            "/api/client-errors",
+            json={
+                "message": "Cannot read properties of undefined (reading 'map')",
+                "error_type": "TypeError",
+                "url": "/today",
+                "stack": "TypeError: ...\n  at TodayPlayCard",
+            },
+        )
+        assert r_ok.status_code == 200
+        assert r_ok.json()["status"] == "recorded"
+        mock_cap.assert_called_once()
+        assert mock_cap.call_args.args[0] == "frontend_ui"
+        assert mock_cap.call_args.kwargs["notify"] is True
+
+        # Second identical crash within 60s is rate-limited
+        r_dup = client.post(
+            "/api/client-errors",
+            json={
+                "message": "Cannot read properties of undefined (reading 'map')",
+                "error_type": "TypeError",
+                "url": "/today",
+            },
+        )
+        assert r_dup.status_code == 200
+        assert r_dup.json()["status"] == "rate_limited"
+        assert mock_cap.call_count == 1

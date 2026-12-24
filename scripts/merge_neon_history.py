@@ -251,11 +251,11 @@ def merge_databases(
     if not dry_run and not skip_rebuild:
         os.environ["DATABASE_URL"] = target_dsn
         try:
-            from src.services.archetype_learning_service import rebuild_adaptive_learning
-            rebuild_adaptive_learning()
+            from src.services.archetype_learning_service import rebuild_adaptive_model_learning
+            rebuild_adaptive_model_learning()
             print("[merge] Rebuilt adaptive_learning_ncaam")
         except Exception as exc:
-            print(f"[merge] WARNING: rebuild_adaptive_learning failed: {exc}")
+            print(f"[merge] WARNING: rebuild_adaptive_model_learning failed: {exc}")
         try:
             from src.scripts.build_winprob_calibration_ncaam import main as rebuild_cal
             rebuild_cal()

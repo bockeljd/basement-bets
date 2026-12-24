@@ -236,7 +236,7 @@ def publish_slate(date_et=None):
                     "home_team": item.get("home_team"),
                     "away_team": item.get("away_team"),
                     "start_time": row["start_time"],
-                    "edge": item.get("edge") or item.get("ev_per_unit") or item.get("ev"),
+                    "edge": item.get("edge") if item.get("edge") is not None else (item.get("ev_per_unit") if item.get("ev_per_unit") is not None else item.get("ev")),
                     "win_prob": item.get("win_prob"),
                 })
             else:

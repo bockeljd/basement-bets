@@ -142,7 +142,10 @@ def capture_error(
 
         if notify and is_new_or_reopened:
             try:
-                from src.services.notification_service import _dispatch_message
+                from src.services.notification_service import (
+                    _dispatch_message,
+                    format_error_alert_telegram_html,
+                )
 
                 alert_text = f"[{sev_clean.upper()}] {src_clean} ({err_type}): {clean_msg[:220]}"
                 _dispatch_message(
@@ -156,6 +159,13 @@ def capture_error(
                         "message": clean_msg,
                     },
                     title="Basement Bets - Bug Catcher Alert",
+                    telegram_html=format_error_alert_telegram_html(
+                        src_clean,
+                        err_type,
+                        clean_msg,
+                        severity=sev_clean,
+                        context=context,
+                    ),
                     timeout=4.0,
                 )
             except Exception:
