@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -108,9 +108,9 @@ const ModelPerformanceAnalytics = ({
   allHistory = null,
   preConfHistory = null,
   preMarketHistory = null,
-  isTop6Scope = false,
+  isTop6Scope: _isTop6Scope = false,
   selectedSport = 'ALL',
-  onSelectSport = null,
+  onSelectSport: _onSelectSport = null,
   selectedMarket = 'ALL',
   onSelectMarket = null,
   selectedConf = 'ALL',

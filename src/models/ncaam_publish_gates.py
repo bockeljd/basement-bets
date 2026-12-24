@@ -315,6 +315,23 @@ def evaluate_publish_gates(
     if market == "SPREAD" and market_line_home is not None:
         try:
             abs_sp_line = abs(float(market_line_home))
+            bet_line_val = _safe_float(rec.get("line"))
+            is_mid_dog = (
+                (bet_line_val is not None and 6.0 <= bet_line_val < 15.0)
+                or (
+                    6.0 <= abs_sp_line < 14.5
+                    and (
+                        (side_lower == "away" and float(market_line_home) < 0.0)
+                        or (side_lower == "home" and float(market_line_home) > 0.0)
+                    )
+                )
+            )
+            if is_mid_dog and os.getenv("NCAAM_DISABLE_MID_SPREAD_GATE") is None and study_skip != "sharp":
+                if not has_sharp and (agree_sp is None or int(agree_sp) < 3):
+                    rec["_publish_pass_reason"] = "Mid-range underdog (+6 to +14.5) requires sharp-book edge or 3-model agreement"
+                    return False
+                if not has_sharp:
+                    min_ev += 0.012
             if 6.0 <= abs_sp_line < 14.0 and os.getenv("NCAAM_DISABLE_MID_SPREAD_GATE") is None:
                 mid_bump = 0.0 if (has_sharp or (agree_sp is not None and int(agree_sp) >= 2)) else 0.004
                 if _adaptive_bump > 0.0 or float(sb_bumps.get("mid_6_14") or 0.0) > 0.0:
@@ -447,6 +464,7 @@ def evaluate_publish_gates(
             if (
                 market == "SPREAD"
                 and is_away_dog_mid_plus
+                and has_sharp
                 and _adaptive_bump <= 0.0
                 and ev >= 0.028
                 and agree_sp is not None

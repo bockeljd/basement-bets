@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   Activity,
   ChevronDown,
@@ -67,6 +67,7 @@ const buildSinglePaceText = (liveInfo, rec) => {
   return liveInfo?.statusDetail || 'Live';
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const buildLiveSweatItems = ({ topPlays = [], trackedParlays = [], games = [] } = {}) => {
   const items = [];
 

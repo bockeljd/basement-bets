@@ -784,10 +784,11 @@ def test_251_gated_home_fav_does_not_shadow_qualifying_away_dog_and_role_hurdles
     assert len([r for r in recs if r["market"] == "SPREAD"]) == 1
     assert recs[0]["side"] == "away"
 
-    # Early-season away_dog >= 6.0 with 2+ model consensus qualifies down to lb10 = 0.502 / ev >= 0.028
-    away_dog_rec = {
+    # Unconfirmed conv=2 mid-range underdog (+8.5) is blocked without sharp backing or 3-model agreement
+    unconfirmed_mid_dog = {
         "market": "SPREAD",
         "side": "away",
+        "line": 8.5,
         "ev": 0.029,
         "edge_points": 1.6,
         "win_prob_lb10": 0.503,
@@ -797,8 +798,42 @@ def test_251_gated_home_fav_does_not_shadow_qualifying_away_dog_and_role_hurdles
         "_min_rec_games": 5,
         "_agree_count": 2,
     }
+    assert model._passes_publish_gates(unconfirmed_mid_dog, -8.5, True) is False
+    assert "Mid-range underdog" in (unconfirmed_mid_dog.get("_publish_pass_reason") or "")
+
+    # Sharp-backed conv=2 mid-range underdog (+8.5) qualifies down to lb10 = 0.502 / ev >= 0.028
+    away_dog_rec = {
+        "market": "SPREAD",
+        "side": "away",
+        "line": 8.5,
+        "ev": 0.029,
+        "edge_points": 1.6,
+        "win_prob_lb10": 0.503,
+        "price": -110,
+        "movement_tags": ["sharp_backing"],
+        "_is_early_season": True,
+        "_min_rec_games": 5,
+        "_agree_count": 2,
+    }
     assert model._passes_publish_gates(away_dog_rec, -8.5, True) is True
     assert away_dog_rec["risk_tier"] == "SMART_RISK"
+
+    # Unconfirmed conv=3 mid-range underdog (+8.5) gets the +0.012 hurdle (0.020 + 0.012 = 0.032)
+    conv3_mid_dog = {
+        "market": "SPREAD",
+        "side": "away",
+        "line": 8.5,
+        "ev": 0.029,
+        "edge_points": 1.6,
+        "win_prob_lb10": 0.525,
+        "price": -110,
+        "movement_tags": [],
+        "_is_early_season": False,
+        "_min_rec_games": 15,
+        "_agree_count": 3,
+    }
+    assert model._passes_publish_gates(conv3_mid_dog, -8.5, True) is False
+    assert abs(conv3_mid_dog["ev_cutoff"] - 0.032) < 1e-6
 
     # Early-season under-6 spread gets the +0.012 hurdle even with 2+ model consensus (requires 3.2%, so 2.5% fails)
     under6_rec = {

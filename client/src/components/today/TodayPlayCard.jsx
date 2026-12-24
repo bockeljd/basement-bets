@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   PlusCircle,
   BarChart2,
@@ -54,7 +54,7 @@ const TodayPlayCard = ({
   liveQuote = null,
   context = null,
   matchupProfile = null,
-  analyzedAt = null,
+  analyzedAt: _analyzedAt = null,
   bankroll = null,
   onOpenDetails,
   onAddBet,
@@ -62,7 +62,7 @@ const TodayPlayCard = ({
   const isLocked = Boolean(locked || rec?.locked);
   const effLockedAt = lockedAt || rec?.locked_at || null;
   const effLiveQuote = liveQuote || rec?.live_quote || null;
-  const conf = getConfidenceMeta(rec);
+  const _conf = getConfidenceMeta(rec);
   const evDecimal = getRecEv(rec);
   const betType = String(rec?.bet_type || rec?.market_type || 'BET').toUpperCase();
   const marketLabel =

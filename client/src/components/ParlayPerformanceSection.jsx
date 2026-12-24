@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Layers, Target, TrendingUp, Gauge, CheckCircle2 } from 'lucide-react';
 import {
   ResponsiveContainer,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState } from 'react';
 import api from '../api/axios';
 import { AlertCircle, CheckCircle2, Loader2, Save, X } from 'lucide-react';
 import SportsbookSyncHub from './SportsbookSyncHub';
@@ -73,7 +73,7 @@ export function PasteSlipContainer({ onSaveSuccess, onClose }) {
         }
     };
 
-    const handleSync = async () => {
+    const _handleSync = async () => {
         setIsSyncing(true);
         setError(null);
         setBatchResults(null);

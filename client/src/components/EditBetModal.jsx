@@ -1,4 +1,3 @@
-import React from 'react';
 import { Trash } from 'lucide-react';
 
 // Extracted from TransactionView.jsx. Keep behavior identical.

@@ -791,8 +791,8 @@ def _record_retention_health(total_deleted: int, notes: str) -> None:
 
 
 def run_retention(
-    odds_keep_days: int = 14,
-    ephemeral_keep_days: int = 30,
+    odds_keep_days: int = 2,
+    ephemeral_keep_days: int = 7,
     cache_keep_days: int = 7,
     batch_events: int = 200,
     compact: bool = False,
@@ -867,14 +867,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--odds-keep-days",
         type=int,
-        default=int(os.getenv("DB_RETENTION_ODDS_DAYS", "14")),
-        help="Keep full tick history for events within this many days (default: 14).",
+        default=int(os.getenv("DB_RETENTION_ODDS_DAYS", "2")),
+        help="Keep full tick history for events within this many days (default: 2).",
     )
     parser.add_argument(
         "--ephemeral-keep-days",
         type=int,
-        default=int(os.getenv("DB_RETENTION_EPHEMERAL_DAYS", "30")),
-        help="Keep ephemeral enrichment/prop/trace rows for this many days (default: 30).",
+        default=int(os.getenv("DB_RETENTION_EPHEMERAL_DAYS", "7")),
+        help="Keep ephemeral enrichment/prop/trace rows for this many days (default: 7).",
     )
     parser.add_argument(
         "--cache-keep-days",

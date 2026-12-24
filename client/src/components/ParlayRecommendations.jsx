@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api/axios';
 import { loadCache } from '../utils/httpCache';
 import { Zap, Target, Home, TrendingUp, TrendingDown, Activity, Percent, RefreshCw, PlusCircle, Lock, Clock, Eye, ChevronDown } from 'lucide-react';

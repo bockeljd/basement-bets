@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import api from '../api/axios';
 import { RefreshCw, Activity, BarChart3, ArrowUpDown, ChevronUp, ChevronDown, CheckCircle } from 'lucide-react';
 import {
@@ -247,6 +247,7 @@ export default function MLB() {
     }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- load on lookbackDays change only
   useEffect(() => { load(lookbackDays); }, [lookbackDays]);
 
   const games = slate?.games || [];

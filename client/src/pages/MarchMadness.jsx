@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import api from '../api/axios';
 import { resolveBracketFavorite } from '../utils/bracketTableRows';
 import { getCurrentNcaamBracketYear } from '../utils/ncaamSeason';
 import {
     Shield, Crosshair, Activity, AlertTriangle, Users, TrendingUp,
-    Cpu, RefreshCw, Swords, Search, Target, Award, Star, Zap, Layout, ChevronDown, ChevronUp
+    Cpu, RefreshCw, Swords, Search, Target, Award, Star, Zap, Layout
 } from 'lucide-react';
 
 /* ─── Helpers ─── */
@@ -101,7 +101,7 @@ const shortenTeamName = (name) => {
     return n.trim();
 };
 
-const formatProbability = (value) => {
+const _formatProbability = (value) => {
     if (value == null) return '—';
     return `${Math.round(value)}%`;
 };
@@ -163,7 +163,7 @@ const normalizeTeamKey = (name) => {
 };
 
 // Circular gauge
-function Gauge({ score = 0, label, color = '#f97316', subLabel }) {
+function Gauge({ score = 0, label, subLabel }) {
     const radius = 36; const circ = 2 * Math.PI * radius;
     const pct = Math.max(0, Math.min(100, score));
     const dash = (pct / 100) * circ;
@@ -255,7 +255,7 @@ function PlayerStatsTable({ players = [] }) {
 
 /* ─── Main Component ─── */
 const MarchMadness = () => {
-    const TABS = ['profile', 'matchup', 'darkhorse', 'bracket'];
+    const _TABS = ['profile', 'matchup', 'darkhorse', 'bracket'];
     const [activeTab, setActiveTab] = useState('bracket');
     const [loading, setLoading] = useState(true);
     const [teams, setTeams] = useState([]);
@@ -317,10 +317,12 @@ const MarchMadness = () => {
     // Fetch deep profile whenever selected team changes
     useEffect(() => {
         if (selectedTeam) fetchDeepProfile(selectedTeam.team_name, setDeepA, setLoadingDeepA);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- fetch only on team name change
     }, [selectedTeam?.team_name]);
 
     useEffect(() => {
         if (selectedTeamB && activeTab === 'matchup') fetchDeepProfile(selectedTeamB.team_name, setDeepB, setLoadingDeepB);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- fetch only on team/tab change
     }, [selectedTeamB?.team_name, activeTab]);
 
     // AI matchup
@@ -338,6 +340,7 @@ const MarchMadness = () => {
 
     useEffect(() => {
         if (activeTab === 'matchup' && selectedTeam && selectedTeamB) fetchMatchup();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- fetch only on team/tab change
     }, [activeTab, selectedTeam?.team_name, selectedTeamB?.team_name]);
 
     // Dark Horse Explorer: fetch all 80 teams' dark horse scores
@@ -362,6 +365,7 @@ const MarchMadness = () => {
 
     useEffect(() => {
         if (activeTab === 'darkhorse' && dhProfiles.length === 0) fetchDarkHorse();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- lazy load once on tab open
     }, [activeTab]);
 
     const fetchBracket = async ({ force = false } = {}) => {
@@ -394,6 +398,7 @@ const MarchMadness = () => {
 
     useEffect(() => {
         if (activeTab === 'bracket' && !bracketData) fetchBracket();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- lazy load once on tab open
     }, [activeTab]);
 
     useEffect(() => {
@@ -401,6 +406,7 @@ const MarchMadness = () => {
         if (bracketLocked && bracketData) {
             try { localStorage.setItem(BRACKET_LOCK_PAYLOAD_KEY, JSON.stringify(bracketData)); } catch { /* ignore */ }
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- persist on lock toggle only
     }, [bracketLocked]);
 
     // (dashboard mode removed)
@@ -1114,7 +1120,7 @@ const MarchMadness = () => {
 function MatchupCard({ m, onMatchupClick, mirrored = false }) {
     if (!m) return null;
     const displayWinner = m.display_winner || m.winner;
-    const winnerSource = m.winner_source || 'projection';
+    const _winnerSource = m.winner_source || 'projection';
     const isWinnerA = displayWinner === m.team_a;
     const isWinnerB = displayWinner === m.team_b;
 
@@ -1243,7 +1249,7 @@ function MatchupCard({ m, onMatchupClick, mirrored = false }) {
 }
 
 /* ─── Region Tree ─── */
-function RegionTree({ name, region, onMatchupClick, mirrored = false }) {
+function RegionTree({ name: _name, region, onMatchupClick, mirrored = false }) {
     if (!region) return null;
 
     const rounds = [

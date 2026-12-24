@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "lint": "eslint src --ext .js,.jsx",
+    "lint": "eslint src --ext .js,.jsx --max-warnings 0",
     "preview": "vite preview",
     "preflight": "npm run lint && npm run test",
     "test": "vitest run",

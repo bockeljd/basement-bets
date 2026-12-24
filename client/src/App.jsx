@@ -3,7 +3,7 @@ import React, { useState, useEffect, useRef, Suspense } from 'react';
 import api from './api/axios';
 import { loadCache, isCacheFresh } from './utils/httpCache';
 import { lazyWithRetry, isChunkLoadError, reloadOnceForChunkError } from './utils/lazyWithRetry';
-import { TrendingUp, BarChart3, LayoutDashboard, X, PlusCircle, RefreshCw, AlertCircle } from 'lucide-react';
+import { TrendingUp, BarChart3, LayoutDashboard, PlusCircle, RefreshCw, AlertCircle } from 'lucide-react';
 
 import Research from './pages/Research';
 const PasteSlipContainer = lazyWithRetry(() => import('./components/PasteSlipContainer').then(module => ({ default: module.PasteSlipContainer })));
@@ -179,21 +179,21 @@ function App() {
 
     const [stats, setStats] = useState(null);
     const [bets, setBets] = useState([]);
-    const [sportBreakdown, setSportBreakdown] = useState([]);
-    const [playerBreakdown, setPlayerBreakdown] = useState([]);
-    const [monthlyBreakdown, setMonthlyBreakdown] = useState([]);
-    const [betTypeBreakdown, setBetTypeBreakdown] = useState([]);
+    const [_sportBreakdown, setSportBreakdown] = useState([]);
+    const [_playerBreakdown, setPlayerBreakdown] = useState([]);
+    const [_monthlyBreakdown, setMonthlyBreakdown] = useState([]);
+    const [_betTypeBreakdown, setBetTypeBreakdown] = useState([]);
     const [balances, setBalances] = useState({});
     const [error, setError] = useState(null);
     const [timeSeries, setTimeSeries] = useState([]);
-    const [inPlaySeries, setInPlaySeries] = useState([]);
-    const [drawdown, setDrawdown] = useState(null);
+    const [_inPlaySeries, setInPlaySeries] = useState([]);
+    const [_drawdown, setDrawdown] = useState(null);
     const [financials, setFinancials] = useState(
         () => loadCache('/api/financials')?.payload || { total_in_play: 0, total_deposited: 0, total_withdrawn: 0, realized_profit: 0 }
     );
     const [reconciliation, setReconciliation] = useState(null);
     const [periodStats, setPeriodStats] = useState({ '7d': null, '30d': null, 'ytd': null, 'all': null });
-    const [edgeBreakdown, setEdgeBreakdown] = useState([]);
+    const [_edgeBreakdown, setEdgeBreakdown] = useState([]);
     const [showAddBet, setShowAddBet] = useState(false);
     const [addBetMode, setAddBetMode] = useState('slip'); // slip | manual
     const addBetDialogRef = useRef(null);

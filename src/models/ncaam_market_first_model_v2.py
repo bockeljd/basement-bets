@@ -2721,9 +2721,13 @@ class NCAAMMarketFirstModelV2(BaseModel):
             )
             best_rec = recs[0]
 
+        slim_market = {
+            k: v for k, v in (market_snapshot or {}).items()
+            if k != "raw_snaps"
+        } if isinstance(market_snapshot, dict) else market_snapshot
         inputs_payload = {
-            "market": market_snapshot,
-            "winprob_calibration": self._load_winprob_calibration(),
+            "market": slim_market,
+            "winprob_calibration_loaded": bool(self._load_winprob_calibration()),
             "torvik": torvik_view,
             "kenpom": kenpom_adj,
             "haslametrics": haslametrics_view,
@@ -2731,11 +2735,30 @@ class NCAAMMarketFirstModelV2(BaseModel):
             "public_splits": action_splits,
             "news": news_context
         }
+        _DEBUG_PERSIST_KEYS = (
+            "mu_spread_final",
+            "mu_total_final",
+            "mu_spread_power",
+            "mu_total_power",
+            "sigma_spread",
+            "sigma_total",
+            "injuries_impact",
+            "w_base",
+            "w_hasla",
+            "w_kp",
+            "conviction_sources",
+            "conviction_sources_total",
+        )
+        slim_debug = (
+            {k: debug_info.get(k) for k in _DEBUG_PERSIST_KEYS if debug_info.get(k) is not None}
+            if isinstance(debug_info, dict)
+            else {}
+        )
         outputs_payload = {
             "mu_spread": mu_spread_final,
             "mu_total": mu_total_final,
             "recommendations": recs,
-            "debug": debug_info,
+            "debug": slim_debug,
             "potential_adjustment": {
                 "spread": potential_adjustment_spread,
                 "total": potential_adjustment_total,

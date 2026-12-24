@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   X,
   PlusCircle,
@@ -35,7 +35,7 @@ import {
 const TodayMatchupModal = ({
   game,
   analysisResult,
-  correlationResult,
+  correlationResult: _correlationResult,
   matchupProfile,
   cachedMeta = null,
   bankroll = null,
@@ -673,6 +673,60 @@ const TodayMatchupModal = ({
                     </p>
                   </section>
                 ))}
+
+                {/* 1a. Compact Line Movement Strip (Open -> Now -> Model) */}
+                {modalTab === 'overview' && (() => {
+                  const openSp = effectiveContext?.open_spread_home;
+                  const curSp = effectiveContext?.current_spread_home ?? game?.home_spread ?? null;
+                  const fairSp = effectiveContext?.fair_spread_home ?? null;
+                  const spMove = effectiveContext?.spread_move_home ?? (openSp != null && curSp != null ? Number((Number(curSp) - Number(openSp)).toFixed(1)) : null);
+                  const openTot = effectiveContext?.open_total;
+                  const curTot = effectiveContext?.current_total ?? game?.total_line ?? null;
+                  const fairTot = effectiveContext?.fair_total ?? null;
+                  const totMove = effectiveContext?.total_move ?? (openTot != null && curTot != null ? Number((Number(curTot) - Number(openTot)).toFixed(1)) : null);
+                  const showSpread = openSp != null && (curSp != null || fairSp != null);
+                  const showTotal = openTot != null && (curTot != null || fairTot != null);
+                  if (!showSpread && !showTotal) return null;
+                  const fmtLine = (v) => (v != null && Number.isFinite(Number(v)) ? (Number(v) > 0 ? `+${Number(v).toFixed(1)}` : Number(v).toFixed(1)) : '—');
+                  const fmtTot = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(1) : '—');
+                  return (
+                    <section className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px]">
+                      <span className="font-bold uppercase tracking-wider text-slate-400">Line Move</span>
+                      {showSpread && (
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-slate-200">
+                          <span className="text-slate-400 font-sans">Home Spread:</span>
+                          <span className="text-slate-300">{fmtLine(openSp)}</span>
+                          <span className="text-slate-500">→</span>
+                          <span className="font-bold text-white">{fmtLine(curSp)}</span>
+                          {spMove != null && Number(spMove) !== 0 && (
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${Math.abs(Number(spMove)) >= 1.5 ? 'bg-amber-500/20 text-amber-200' : 'bg-slate-800 text-slate-300'}`}>
+                              {fmtSigned(spMove, 1)}
+                            </span>
+                          )}
+                          {fairSp != null && (
+                            <span className="text-sky-300 ml-1">Model {fmtLine(fairSp)}</span>
+                          )}
+                        </div>
+                      )}
+                      {showTotal && (
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-slate-200">
+                          <span className="text-slate-400 font-sans">Total:</span>
+                          <span className="text-slate-300">{fmtTot(openTot)}</span>
+                          <span className="text-slate-500">→</span>
+                          <span className="font-bold text-white">{fmtTot(curTot)}</span>
+                          {totMove != null && Number(totMove) !== 0 && (
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${Math.abs(Number(totMove)) >= 2 ? 'bg-amber-500/20 text-amber-200' : 'bg-slate-800 text-slate-300'}`}>
+                              {fmtSigned(totMove, 1)}
+                            </span>
+                          )}
+                          {fairTot != null && (
+                            <span className="text-sky-300 ml-1">Model {fmtTot(fairTot)}</span>
+                          )}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
 
                 {/* 1b. Plain-English Reasons to Make This Bet */}
                 {modalTab === 'overview' && topRec && whyBetReasons.length > 0 && (

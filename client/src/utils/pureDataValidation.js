@@ -2,7 +2,6 @@
 import { 
   getPerformanceDay, 
   roiPerUnit, 
-  normalizeOutcome 
 } from './modelPerformance.js';
 
 console.log('--- Supplemental Verification: Pure Data Logic ---');

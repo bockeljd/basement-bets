@@ -71,7 +71,6 @@ export default function Bankroll({ financials, bets, formatCurrency }) {
 
   const providers = ['DraftKings', 'FanDuel', 'Other'];
   const fmt = (x) => (formatCurrency ? formatCurrency(Number(x || 0)) : String(Number(x || 0)));
-  const fmtPct = (x) => `${Number(x || 0).toFixed(1)}%`;
 
   const topRows = providers
     .map((p) => {

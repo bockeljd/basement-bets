@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import api from '../../api/axios';
 import { loadCache } from '../../utils/httpCache';
 import { fmtTimeEt, getTodayEtStr } from './todayHelpers';
@@ -73,7 +73,6 @@ export default function SlatePublication({ day, initialData, onUpdate }) {
   const unlinedGames = Number(slate?.evaluation?.unlined_games ?? slate?.evaluation?.stale_or_missing_odds_games ?? 0);
   const staleGames = Number(slate?.evaluation?.stale_odds_games || 0);
   const totalGamesChecked = linedEvaluated + unlinedGames + staleGames;
-  const isToday = day === getTodayEtStr();
 
   const contextNote =
     slate?.status === 'rolling' && !hasLockedPicks && !hasProvisional

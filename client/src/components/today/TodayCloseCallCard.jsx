@@ -1,4 +1,3 @@
-import React from 'react';
 import { BarChart2, PlusCircle, Target } from 'lucide-react';
 import {
   fmtOdds,

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 // Extracted from TransactionView.jsx. Keep behavior identical.
 export default function ManualAddBetModal({

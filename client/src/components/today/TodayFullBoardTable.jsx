@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, ChevronUp, ChevronDown, BarChart2, PlusCircle, Search, Filter, Zap, Clock, Eye } from 'lucide-react';
 import {
   fmtTimeEt,
@@ -281,7 +281,7 @@ const TodayFullBoardTable = ({
                 </td>
               </tr>
             ) : (
-              rows.map(({ game, meta, rec, recEv, conf, ctx, lean, isActionable, isFinal, liveInfo, projScore }) => {
+              rows.map(({ game, meta, rec, recEv, conf: _conf, ctx, lean, isActionable, isFinal, liveInfo, projScore }) => {
                 const cleanReason = safeReasonText(meta?.reason);
                 const profile = matchupProfiles?.[game.id] || null;
                 const shortAway = profile?.away_torvik?.team_name || profile?.away_kenpom?.team_name || game.away_team;

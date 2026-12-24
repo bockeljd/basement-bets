@@ -1,12 +1,12 @@
 import { normalizeActualStatus as normalizeStatus } from '../utils/actualBetStatus';
 import { evaluateActualBetLive } from '../utils/actualBetLiveTracker';
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Activity, TrendingUp } from 'lucide-react';
 import ActualsModelReconciliationCard from './ActualsModelReconciliationCard';
 
 export default function PerformanceView({
   timeSeries,
-  financials,
+  financials: _financials,
   periodStats,
   bets,
   liveGames = [],

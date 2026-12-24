@@ -3,7 +3,7 @@ import { evaluateActualBetLive } from '../utils/actualBetLiveTracker';
 import React, { useEffect, useState } from 'react';
 import api from '../api/axios';
 import SportsbookSyncHub from './SportsbookSyncHub';
-import { Trash, DollarSign, Activity, Pencil, CheckCircle2 } from 'lucide-react';
+import { DollarSign, Activity, Pencil } from 'lucide-react';
 import EditBetModal from './EditBetModal';
 import SportAuditorModal from './SportAuditorModal';
 import ManualAddBetModal from './ManualAddBetModal';
@@ -11,10 +11,10 @@ import { getOutcomeOutlineClasses } from './today/todayHelpers';
 import {
     formatSyncDateLabel,
     getAccountLastSync,
-    normalizeAccountKey,
     parseSyncTimestampMs,
 } from '../utils/syncAccountStatus';
 
+// eslint-disable-next-line react-refresh/only-export-components
 export { formatSyncDateLabel, getAccountLastSync };
 
 function BetPrices({bet}) {
@@ -42,6 +42,7 @@ const toTitleCaseWords = (s) =>
         .toLowerCase()
         .replace(/(^|\s)([a-z])/g, (_, sep, ch) => `${sep}${ch.toUpperCase()}`);
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const dedupeFilterOptions = (values, kind = 'generic') => {
     const byLower = new Map();
     for (const raw of values || []) {
@@ -78,13 +79,13 @@ export const dedupeFilterOptions = (values, kind = 'generic') => {
 
 // Extracted from App.jsx. Keep behavior identical; dependencies are passed as props when needed.
 
-export default function TransactionView({ bets, setBets, financials, reconciliation, loading, liveGames = [], formatCurrency, formatDateMDY, showOpenBets = true, showFinancials = true, hidePrimaryActions = false }) {
+export default function TransactionView({ bets, setBets, financials, reconciliation: _reconciliation, loading, liveGames = [], formatCurrency, formatDateMDY, showOpenBets = true, showFinancials = true, hidePrimaryActions = false }) {
     const [visibleCount, setVisibleCount] = useState(50);
     const [openBets, setOpenBets] = useState([]);
     const [openBetsLoading, setOpenBetsLoading] = useState(false);
     const [openBetsError, setOpenBetsError] = useState(null);
     // Row selection disabled (checkbox column removed)
-    const [isBulkUpdating, setIsBulkUpdating] = useState(false);
+    const [_isBulkUpdating, _setIsBulkUpdating] = useState(false);
 
     const SkeletonRow = () => (
         <tr className="animate-pulse border-b border-gray-800/20">
@@ -183,7 +184,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
     const [sortConfig, setSortConfig] = useState({ key: 'date', direction: 'descending' });
 
     const acctLabel = (b) => ((b?.account_id === 'User2' || String(b?.account_id || '').toLowerCase() === 'secondary') ? 'Secondary' : 'Primary');
-    const [error, setError] = useState(null);
+    const [_error, _setError] = useState(null);
     const [isUpdating, setIsUpdating] = useState(false);
 
     const requestSort = (key) => {
@@ -201,7 +202,7 @@ export default function TransactionView({ bets, setBets, financials, reconciliat
             <div className="w-3 h-3 inline-block ml-1">↓</div>;
     };
 
-    const handleSettle = async (betId, status) => {
+    const _handleSettle = async (betId, status) => {
         setIsUpdating(true);
         try {
             await api.patch(`/api/bets/${betId}/settle`, { status });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Info, Upload, X, CheckCircle2, AlertCircle, Bookmark, Copy, ExternalLink, Clock, ChevronRight } from 'lucide-react';
 import api from '../../api/axios';
 import { buildKenpomBookmarklet } from './todayHelpers';
