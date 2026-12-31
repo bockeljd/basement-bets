@@ -631,6 +631,10 @@ def main():
         'NCAAM_CAP_TOTAL': os.getenv('NCAAM_CAP_TOTAL'),
     })
 
+    if mode == 'tune_weights':
+        # Evaluate unbiased baseline weights without self-referential auto-applied drift.
+        os.environ['NCAAM_AUTO_WALKFORWARD_WEIGHTS'] = '0'
+
     model = NCAAMMarketFirstModelV2()
 
     now = datetime.now(timezone.utc)

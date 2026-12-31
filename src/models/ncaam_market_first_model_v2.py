@@ -158,6 +158,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
         self._prefetched_recent_odds: Dict[str, List[Dict]] = {}
         self._council_verdicts_cache: Optional[Dict[str, Dict]] = None
         self._referee_assignments_cache: Optional[Dict[str, Dict]] = None
+        self._walkforward_weights_cache: Optional[Dict[str, Any]] = None
 
         # Set weights (defaults)
         self.W_BASE = self.DEFAULT_W_BASE
@@ -1363,6 +1364,15 @@ class NCAAMMarketFirstModelV2(BaseModel):
         if avg_continuity < 0.5:
             w_hasla_base = min(w_hasla_base, 0.04)
         w_hasla_override = os.getenv('NCAAM_W_HASLA')
+        wf_state = self._load_walkforward_weights()
+        if wf_state.get("applied"):
+            wf_mults = wf_state.get("multipliers") or {}
+            if env_w_base is None and abs(float(self.W_BASE) - float(self.DEFAULT_W_BASE)) <= 1e-9:
+                w_base = round(w_base * float(wf_mults.get("w_base", 1.0)), 4)
+            if os.getenv("NCAAM_W_KENPOM") is None and abs(float(self.W_KENPOM) - float(self.DEFAULT_W_KENPOM)) <= 1e-9:
+                w_kp_target = round(w_kp_target * float(wf_mults.get("w_kp", 1.0)), 4)
+            if w_hasla_override is None:
+                w_hasla_base = round(w_hasla_base * float(wf_mults.get("w_hasla", 1.0)), 4)
         w_hasla = 0.0
         if kp_available and hasla_available:
             w_kp = w_kp_target
@@ -2324,6 +2334,7 @@ class NCAAMMarketFirstModelV2(BaseModel):
             "w_base": w_base,
             "w_kp": w_kp,
             "w_hasla": w_hasla,
+            "walkforward_weights_applied": bool(wf_state.get("applied")),
             "conviction_sources": agree_count,
             "conviction_sources_total": agree_count_total,
             "sos_adj": round(float(sos_adj), 3),
@@ -3540,9 +3551,33 @@ class NCAAMMarketFirstModelV2(BaseModel):
 
     _action_network_stats: Optional[Dict[str, Any]] = None
     _adaptive_learning_cache: Optional[Dict[str, Any]] = None
+    _walkforward_weights_cache: Optional[Dict[str, Any]] = None
 
     def _resolve_model_param_path(self, filename: str) -> str:
         return resolve_model_param_path(filename)
+
+    def _load_walkforward_weights(self) -> Dict[str, Any]:
+        """Load bounded weekly walk-forward weight multipliers (disabled offline or by env)."""
+        if self._walkforward_weights_cache is not None:
+            return self._walkforward_weights_cache
+        from src.utils.walkforward_weights import resolve_bounded_walkforward_weights
+
+        if os.getenv("REQUIRE_DATABASE") == "0" or os.getenv("NCAAM_AUTO_WALKFORWARD_WEIGHTS", "1").strip().lower() in (
+            "0",
+            "false",
+            "no",
+            "off",
+        ):
+            self._walkforward_weights_cache = resolve_bounded_walkforward_weights(None, auto_enabled=False)
+            return self._walkforward_weights_cache
+        try:
+            from src.database import get_model_param
+
+            payload = get_model_param("ncaam_walkforward_weights")
+            self._walkforward_weights_cache = resolve_bounded_walkforward_weights(payload)
+        except Exception:
+            self._walkforward_weights_cache = resolve_bounded_walkforward_weights(None)
+        return self._walkforward_weights_cache
 
     def _load_adaptive_learning(self) -> Dict[str, Any]:
         """Load persisted self-learning archetype ROI & bias state (empty dict offline)."""

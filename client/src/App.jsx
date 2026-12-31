@@ -159,15 +159,13 @@ class ErrorBoundary extends React.Component {
 
 // --- Logo Icon Component ---
 const LogoIcon = ({ className }) => (
-    <svg viewBox="0 0 100 80" className={className} fill="none" xmlns="http://www.w3.org/2000/svg">
-        {/* House Roof */}
-        <path d="M10 40L50 10L90 40" stroke="white" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M75 30V15H82V35" stroke="white" strokeWidth="6" strokeLinecap="round" />
-        {/* BB Initials as the house body */}
-        <text x="50" y="70" textAnchor="middle" fontSize="45" fontWeight="900" fill="white" fontFamily="sans-serif" style={{ letterSpacing: '-2px' }}>BB</text>
-        {/* Door */}
-        <rect x="44" y="55" width="12" height="20" stroke="white" strokeWidth="2" fill="none" />
-        <circle cx="53" cy="65" r="1" fill="white" />
+    <svg viewBox="0 0 100 84" className={className} fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        {/* Crisp pitched roof */}
+        <path d="M12 36L50 10L88 36" stroke="#38BDF8" strokeWidth="6.5" strokeLinecap="round" strokeLinejoin="round" />
+        {/* Clean bold BB monogram */}
+        <text x="50" y="65" textAnchor="middle" fontSize="38" fontWeight="800" fill="#F1F5F9" fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif" style={{ letterSpacing: '-2px' }}>BB</text>
+        {/* Basement foundation bar */}
+        <path d="M22 76H78" stroke="#38BDF8" strokeWidth="5" strokeLinecap="round" />
     </svg>
 );
 
@@ -679,7 +677,7 @@ function App() {
                         <div>
                             <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                                 <LogoIcon className="h-11 sm:h-16 md:h-20 w-auto shrink-0" />
-                                <h1 className="text-2xl sm:text-3xl md:text-4xl font-semibold tracking-tight leading-none text-gradient from-blue-400 to-green-400">
+                                <h1 className="text-2xl sm:text-3xl md:text-4xl font-semibold tracking-tight leading-none text-slate-100">
                                     Basement Bets
                                 </h1>
                             </div>

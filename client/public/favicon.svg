@@ -1,0 +1,8 @@
+<svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="2" y="2" width="96" height="96" rx="18" fill="#020617" stroke="#1E293B" stroke-width="4" />
+  <g transform="translate(8, 12) scale(0.84)">
+    <path d="M12 36L50 10L88 36" stroke="#38BDF8" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
+    <text x="50" y="65" text-anchor="middle" font-size="38" font-weight="800" fill="#F1F5F9" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" letter-spacing="-2">BB</text>
+    <path d="M22 76H78" stroke="#38BDF8" stroke-width="5" stroke-linecap="round" />
+  </g>
+</svg>

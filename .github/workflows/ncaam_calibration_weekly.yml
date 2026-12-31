@@ -70,7 +70,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          BACKTEST_DAYS=120 BACKTEST_LIMIT=250 BACKTEST_OUTPUT_PATH=/tmp/ncaam_walkforward_weights.json python3 src/scripts/backtest_ncaam_model.py --tune-weights || true
+          BACKTEST_DAYS=150 BACKTEST_LIMIT=600 BACKTEST_OUTPUT_PATH=/tmp/ncaam_walkforward_weights.json python3 src/scripts/backtest_ncaam_model.py --tune-weights || true
 
       - name: Upload Walk-Forward Weight Recommendation Log
         if: always()

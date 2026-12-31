@@ -6731,10 +6731,15 @@ def get_ncaam_walkforward_weights(response: Response):
         return {"available": False, "status": "collecting"}
     try:
         from src.database import get_model_param
+        from src.utils.walkforward_weights import resolve_bounded_walkforward_weights
 
         payload = get_model_param("ncaam_walkforward_weights")
         if isinstance(payload, dict) and payload.get("mode") == "tune_weights":
-            return {"available": True, **payload}
+            return {
+                "available": True,
+                **payload,
+                "auto_apply": resolve_bounded_walkforward_weights(payload),
+            }
     except Exception:
         pass
     return {"available": False, "status": "collecting"}
