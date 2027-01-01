@@ -63,6 +63,16 @@ MERGE_TABLES: Tuple[str, ...] = (
     "team_game_logs",
 )
 
+# Tables whose serial `id` PK is populated in target, has natural UNIQUE keys,
+# and has zero incoming foreign keys. Omitting `id` avoids silent row drops on
+# serial-ID collision while ON CONFLICT DO NOTHING deduplicates on natural keys.
+SURROGATE_ID_TABLES: frozenset[str] = frozenset({
+    "game_results",
+    "bt_team_metrics_daily",
+    "ncaam_net_rankings_daily",
+    "team_game_logs",
+})
+
 
 def _validate_ident(name: str) -> str:
     if not _IDENT_RE.match(str(name or "")):
@@ -92,10 +102,13 @@ def validate_distinct_dsns(source_dsn: str, target_dsn: str) -> None:
 def compute_shared_columns(
     source_cols: Sequence[Tuple[str, str]],
     target_cols: Sequence[Tuple[str, str]],
+    *,
+    drop_cols: Sequence[str] = (),
 ) -> List[Tuple[str, str]]:
     """Return ordered list of (column_name, data_type) present in both schemas."""
+    drop_set = set(drop_cols)
     tgt_map = {col: dtype for col, dtype in target_cols}
-    return [(col, tgt_map[col]) for col, _ in source_cols if col in tgt_map]
+    return [(col, tgt_map[col]) for col, _ in source_cols if col in tgt_map and col not in drop_set]
 
 
 def build_insert_sql(table: str, columns: Sequence[str]) -> str:
@@ -158,6 +171,19 @@ def _adapt_row(row: Sequence[Any], json_indices: Sequence[int]) -> Tuple[Any, ..
     return tuple(out)
 
 
+def backfill_prediction_key(row: Sequence[Any], col_names: Sequence[str]) -> Tuple[Any, ...]:
+    """Ensure legacy model_predictions rows with NULL/empty prediction_key satisfy NOT NULL."""
+    if "prediction_key" not in col_names or "id" not in col_names:
+        return tuple(row)
+    pk_idx = col_names.index("prediction_key")
+    id_idx = col_names.index("id")
+    if row[pk_idx] is None or str(row[pk_idx]).strip() == "":
+        out = list(row)
+        out[pk_idx] = f"legacy:{row[id_idx]}"
+        return tuple(out)
+    return tuple(row)
+
+
 def merge_databases(
     source_dsn: str,
     target_dsn: str,
@@ -188,7 +214,8 @@ def merge_databases(
                 print(f"[merge] {tbl}: skipped (missing in {'source' if not src_cols else 'target'})")
                 continue
 
-            shared = compute_shared_columns(src_cols, tgt_cols)
+            drop_cols = ("id",) if tbl in SURROGATE_ID_TABLES else ()
+            shared = compute_shared_columns(src_cols, tgt_cols, drop_cols=drop_cols)
             if not shared:
                 summary["tables"][tbl] = {"status": "skipped_no_shared_cols", "source_rows": 0, "target_rows": 0, "inserted": 0}
                 print(f"[merge] {tbl}: skipped (no shared columns)")
@@ -226,6 +253,8 @@ def merge_databases(
                     batch = src_cur.fetchmany(int(batch_size))
                     if not batch:
                         break
+                    if tbl == "model_predictions":
+                        batch = [backfill_prediction_key(r, col_names) for r in batch]
                     adapted = [_adapt_row(r, json_indices) for r in batch]
                     execute_values(tgt_cur, insert_sql, adapted, page_size=int(batch_size))
                     if tgt_cur.rowcount and tgt_cur.rowcount > 0:
@@ -257,8 +286,8 @@ def merge_databases(
         except Exception as exc:
             print(f"[merge] WARNING: rebuild_adaptive_model_learning failed: {exc}")
         try:
-            from src.scripts.build_winprob_calibration_ncaam import main as rebuild_cal
-            rebuild_cal()
+            from scripts.build_winprob_calibration_ncaam import main as rebuild_cal
+            rebuild_cal(league="NCAAM", days=180, min_obs=75)
             print("[merge] Rebuilt winprob_calibration_ncaam")
         except Exception as exc:
             print(f"[merge] WARNING: build_winprob_calibration_ncaam failed: {exc}")

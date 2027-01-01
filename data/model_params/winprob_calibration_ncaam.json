@@ -1,52 +1,52 @@
 {
   "sport": "ncaam",
   "days": 180,
-  "n_obs": 194,
+  "n_obs": 659,
   "method": "isotonic_pava_piecewise_linear",
   "points": [
     {
-      "p": 0.43109825,
-      "p_cal": 0.45886266963757394
+      "p": 0.39135063,
+      "p_cal": 0.3931983463269231
     },
     {
-      "p": 0.5015787975,
-      "p_cal": 0.478244820200074
+      "p": 0.4780919575,
+      "p_cal": 0.442433020847925
     },
     {
-      "p": 0.572059345,
-      "p_cal": 0.5339235039252312
+      "p": 0.564833285,
+      "p_cal": 0.5100037826995469
     },
     {
-      "p": 0.6425398925,
-      "p_cal": 0.6
+      "p": 0.6515746124999999,
+      "p_cal": 0.5338576477620469
     },
     {
-      "p": 0.71302044,
-      "p_cal": 0.608580621
+      "p": 0.73831594,
+      "p_cal": 0.5577115128245469
     }
   ],
-  "training_cutoff": "2026-12-28T21:47:00.454238+00:00",
-  "fit_completed_at": "2026-12-28T21:47:02.650714+00:00",
+  "training_cutoff": "2027-01-01T18:30:16.156367+00:00",
+  "fit_completed_at": "2027-01-01T18:30:17.154983+00:00",
   "league": "NCAAM",
   "season": "2026-27",
   "season_start": "2026-11-01",
   "holdout_validation": {
     "checked": true,
     "passed": true,
-    "train_n": 155,
-    "holdout_n": 39,
-    "brier_raw": 0.243219,
-    "brier_candidate": 0.244394,
+    "train_n": 527,
+    "holdout_n": 132,
+    "brier_raw": 0.251249,
+    "brier_candidate": 0.250443,
     "market_candidates": {
       "SPREAD": {
-        "train": 17,
-        "holdout": 5,
-        "holdout_start": "2026-12-19"
+        "train": 23,
+        "holdout": 8,
+        "holdout_start": "2026-12-22"
       },
       "TOTAL": {
-        "train": 18,
+        "train": 36,
         "holdout": 9,
-        "holdout_start": "2026-12-21"
+        "holdout_start": "2026-12-30"
       },
       "TOTAL_1H": {
         "train": 0,
