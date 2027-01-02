@@ -123,16 +123,18 @@ def evaluate_publish_gates(
     else:
         _abs_ml = abs(float(market_line_home)) if market_line_home is not None else 0.0
         sharp_price_min_pts = 1.5 if _abs_ml >= 18.0 else (1.0 if _abs_ml >= 12.0 else 0.5)
+    _sharp_book_low = str(rec.get("sharp_book") or "").strip().lower()
+    _is_tier1_sharp_book = (not _sharp_book_low) or (_sharp_book_low in ("pinnacle", "circa"))
     has_sharp_price = False
     try:
-        has_sharp_price = sharp_edge_pts is not None and float(sharp_edge_pts) >= sharp_price_min_pts
+        has_sharp_price = _is_tier1_sharp_book and sharp_edge_pts is not None and float(sharp_edge_pts) >= sharp_price_min_pts
     except Exception:
         has_sharp_price = False
     has_sharp = (
         ("sharp_backing" in tags)
         or ("rlm_confirmed" in tags)
         or ("lagging_book_edge" in tags)
-        or (("sharp_price_edge" in tags) and (sharp_edge_pts is None or has_sharp_price))
+        or (_is_tier1_sharp_book and ("sharp_price_edge" in tags) and (sharp_edge_pts is None or has_sharp_price))
         or has_sharp_price
     )
     has_contra_sharp_line = False
@@ -212,23 +214,26 @@ def evaluate_publish_gates(
     except Exception:
         sb_bumps = {}
     _td_sharp_book = str(rec.get("sharp_book") or "").strip().lower()
+    _td_is_tier1_sharp = (not _td_sharp_book) or (_td_sharp_book in ("pinnacle", "circa"))
     _td_agree_sp = rec.get("_agree_count")
+    _td_agree_tot = rec.get("_agree_count_total")
+    _tot_line_val = _safe_float(rec.get("line")) if market == "TOTAL" else None
     _td_adaptive_bump = (
         min(0.020, max(0.0, _td_adaptive_raw))
         if (_td_agree_sp is not None and int(_td_agree_sp) == 0)
         else min(0.015, max(0.0, _td_adaptive_raw * 0.5))
     )
     _td_sp_disagree = _safe_float(rec.get("_spread_disagreement"))
-    _td_spread_quality_ok = True
+    _conv0_spread_quality_ok = True
     if market == "SPREAD" and _td_agree_sp is not None and int(_td_agree_sp) == 0:
         if _td_sharp_book == "lowvig" and _td_sp_disagree is not None and _td_sp_disagree >= 2.0:
-            _td_spread_quality_ok = False
+            _conv0_spread_quality_ok = False
         elif _td_adaptive_raw > 0.0 and _td_sharp_book != "pinnacle":
-            _td_spread_quality_ok = False
+            _conv0_spread_quality_ok = False
         elif _td_price < -115:
-            _td_spread_quality_ok = False
+            _conv0_spread_quality_ok = False
         elif rec.get("_kp_available") is False:
-            _td_spread_quality_ok = False
+            _conv0_spread_quality_ok = False
         elif market_line_home is not None:
             try:
                 _td_abs_sp = abs(float(market_line_home))
@@ -236,18 +241,63 @@ def evaluate_publish_gates(
                     _td_bucket_key = "mid_6_14" if _td_abs_sp < 14.0 else ("blowout_14_22" if _td_abs_sp < 22.0 else "blowout_22_plus")
                     _td_bucket_bump = float(sb_bumps.get(_td_bucket_key) or 0.0)
                     if _td_adaptive_raw > 0.0 or _td_bucket_bump > 0.0:
+                        _conv0_spread_quality_ok = False
+            except Exception:
+                pass
+    _td_spread_quality_ok = _conv0_spread_quality_ok
+    _td_total_quality_ok = True
+    if _td_spread_quality_ok and market == "SPREAD":
+        if _td_price < -120:
+            _td_spread_quality_ok = False
+        elif not _td_is_tier1_sharp and (
+            (_td_agree_sp is None or int(_td_agree_sp) < 2)
+            or (market_line_home is not None and abs(float(market_line_home)) >= 6.0)
+        ):
+            _td_spread_quality_ok = False
+        elif market_line_home is not None:
+            try:
+                _td_abs_sp_line = abs(float(market_line_home))
+                if _td_abs_sp_line >= 14.0 and _td_agree_sp is not None and int(_td_agree_sp) < 2:
+                    _td_spread_quality_ok = False
+                elif 6.0 <= _td_abs_sp_line < 14.0 and _td_agree_sp is not None and int(_td_agree_sp) < 2:
+                    _td_se_val = _safe_float(sharp_edge_pts)
+                    if not _td_is_tier1_sharp or _td_se_val is None or _td_se_val < 1.5:
                         _td_spread_quality_ok = False
             except Exception:
                 pass
-    _td_cutoff = (0.030 if _td_price <= -116 else float(model.PUBLISH_MIN_EV)) + _td_adaptive_bump
+    if market == "TOTAL":
+        if not _td_is_tier1_sharp:
+            _td_total_quality_ok = False
+        elif (
+            side_lower == "under"
+            and _tot_line_val is not None
+            and _tot_line_val >= 155.0
+            and os.getenv("NCAAM_DISABLE_HIGH_TOTAL_UNDER_GATE") is None
+        ):
+            _td_tot_se = _safe_float(sharp_edge_pts)
+            if (
+                not _td_is_tier1_sharp
+                or _td_tot_se is None
+                or _td_tot_se < 2.0
+                or _td_agree_tot is None
+                or int(_td_agree_tot) < 2
+                or ev < 0.045
+            ):
+                _td_total_quality_ok = False
+    _td_cutoff = (
+        (0.038 if _td_price <= -115 else float(model.PUBLISH_MIN_EV))
+        if market == "SPREAD"
+        else (0.030 if _td_price <= -116 else float(model.PUBLISH_MIN_EV))
+    ) + _td_adaptive_bump
     if (
         market in ("SPREAD", "TOTAL")
         and bool(rec.get("top_down_edge"))
         and not has_contra
         and _td_big_spread_ok
         and _td_spread_quality_ok
+        and _td_total_quality_ok
         and ev >= _td_cutoff
-        and _td_price >= -125
+        and _td_price >= (-120 if market == "SPREAD" else -125)
     ):
         rec["ev_cutoff"] = round(_td_cutoff, 4)
         rec["gate_ev"] = ev
@@ -289,7 +339,7 @@ def evaluate_publish_gates(
         _se_val = _safe_float(sharp_edge_pts)
         _p_val = int(rec.get("price") or -110)
         if not (
-            _td_spread_quality_ok
+            _conv0_spread_quality_ok
             and has_sharp_price
             and _se_val is not None
             and _se_val >= 1.5
@@ -344,9 +394,15 @@ def evaluate_publish_gates(
                 min_ev += 0.006 if has_sharp else 0.014
             elif abs_sp_line >= 22.0:
                 min_ev += 0.015 if has_sharp else 0.025
-            if abs_sp_line >= 20.0 and study_skip != "sharp" and not verified_sharp_edge and (agree_sp is None or int(agree_sp) < 3):
-                rec["_publish_pass_reason"] = "20+ pt blowout spread requires sharp-book edge or 3-model agreement"
+            if abs_sp_line >= 14.0 and study_skip != "sharp" and not verified_sharp_edge and (agree_sp is None or int(agree_sp) < 3):
+                rec["_publish_pass_reason"] = "14+ pt blowout spread requires sharp-book edge or 3-model agreement"
                 return False
+            _bu_sp_price = int(rec.get("price") or -110)
+            if _bu_sp_price < -120:
+                rec["_publish_pass_reason"] = "Spread juice heavier than -120 rejected"
+                return False
+            if _bu_sp_price <= -115:
+                min_ev = max(min_ev + 0.015, 0.038)
             if abs_sp_line >= 30.0 and study_skip != "sharp":
                 _se30 = _safe_float(sharp_edge_pts)
                 _has_strong_sharp30 = verified_sharp_edge or (_se30 is not None and _se30 >= 1.0)
@@ -377,8 +433,8 @@ def evaluate_publish_gates(
         except Exception:
             pass
     elif market == "TOTAL" and side_lower == "over" and os.getenv("NCAAM_DISABLE_OVER_DAMP") is None:
-        if _adaptive_bump > 0.0 and not has_sharp and (agree_tot is None or int(agree_tot) < 3):
-            rec["_publish_pass_reason"] = "Total OVER in losing adaptive segment requires sharp-book edge or 3-model agreement"
+        if not has_sharp and (agree_tot is None or int(agree_tot) < 3):
+            rec["_publish_pass_reason"] = "Total OVER without sharp confirmation requires 3-model agreement"
             return False
         try:
             if not has_sharp and (is_early or low_sample):
@@ -393,9 +449,23 @@ def evaluate_publish_gates(
                 min_ev += 0.008
         except Exception:
             pass
+    elif (
+        market == "TOTAL"
+        and side_lower == "under"
+        and _tot_line_val is not None
+        and _tot_line_val >= 155.0
+        and os.getenv("NCAAM_DISABLE_HIGH_TOTAL_UNDER_GATE") is None
+    ):
+        has_high_tot_ok = (has_sharp and agree_tot is not None and int(agree_tot) >= 2) or (
+            agree_tot is not None and int(agree_tot) >= 3
+        )
+        if not has_high_tot_ok:
+            rec["_publish_pass_reason"] = "High-total UNDER (>=155) requires sharp confirmation and 2+ agreeing models"
+            return False
+        min_ev = max(min_ev + 0.015, 0.050)
 
     min_ev += _adaptive_bump
-    if market == "TOTAL" and side_lower == "over" and _adaptive_bump > 0.0 and not has_sharp and os.getenv("NCAAM_DISABLE_OVER_DAMP") is None:
+    if market == "TOTAL" and side_lower == "over" and not has_sharp and os.getenv("NCAAM_DISABLE_OVER_DAMP") is None:
         min_ev = max(min_ev, 0.055)
 
     if market == "SPREAD" and sharp_edge_pts is not None and not has_sharp and study_skip != "sharp":

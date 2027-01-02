@@ -234,14 +234,16 @@ def test_ncaam_total_requires_higher_ev_than_spread(monkeypatch):
     m = NCAAMMarketFirstModelV2()
     m._archetype_stats = {}
     rec_spread = {"market": "SPREAD", "side": "HOME", "ev": 0.025, "edge_points": 1.6}
-    rec_total = {"market": "TOTAL", "side": "OVER", "ev": 0.025, "edge_points": 1.6}
-    rec_total_strong = {"market": "TOTAL", "side": "OVER", "ev": 0.042, "edge_points": 1.6}
+    rec_total = {"market": "TOTAL", "side": "UNDER", "line": 146.5, "ev": 0.025, "edge_points": 1.6}
+    rec_total_strong = {"market": "TOTAL", "side": "UNDER", "line": 146.5, "ev": 0.042, "edge_points": 1.6}
+    rec_total_over_unconfirmed = {"market": "TOTAL", "side": "OVER", "line": 146.5, "ev": 0.042, "edge_points": 1.6}
 
     # Stub archetype stats so CI check allows passing once min_ev & override thresholds are met
     m._get_archetype_stats = lambda key: {"n": 80, "mean": 0.04, "sd": 0.10}
     assert m._passes_publish_gates(rec_spread, market_line_home=-3.5, torvik_ok=True) is True
     assert m._passes_publish_gates(rec_total, market_line_home=None, torvik_ok=True) is False
     assert m._passes_publish_gates(rec_total_strong, market_line_home=None, torvik_ok=True) is True
+    assert m._passes_publish_gates(rec_total_over_unconfirmed, market_line_home=None, torvik_ok=True) is False
 
 
 def test_mlb_totals_and_late_season_thresholds():

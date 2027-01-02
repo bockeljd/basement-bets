@@ -3291,11 +3291,14 @@ class NCAAMMarketFirstModelV2(BaseModel):
                 if side == 'HOME' and is_home_fav_parlay_leg and ev_home >= 0.015:
                     should_persist_ml = bool(team is not None and str(team).strip() != '')
                 else:
-                    # Gate Moneyline persistence strictly to curb unprofitable longshots / marginal noise
-                    should_persist_ml = self._passes_ml_persist_gates(
-                        win_prob=wp,
-                        ev=ev,
-                        price=price,
+                    # Gate standalone Moneyline persistence strictly to curb unprofitable longshots / marginal noise
+                    should_persist_ml = (
+                        (relax_gates or int(agree_count or 0) >= 2)
+                        and self._passes_ml_persist_gates(
+                            win_prob=wp,
+                            ev=ev,
+                            price=price,
+                        )
                     )
                     should_persist_ml = should_persist_ml and team is not None and str(team).strip() != ''
 
@@ -3492,12 +3495,20 @@ class NCAAMMarketFirstModelV2(BaseModel):
         ip = implied_prob_american(pr_val)
         prob_edge = (wp_val - float(ip)) if ip is not None else 0.0
 
-        # Plus-odds value underdog band (+106 to +200)
+        # Plus-odds value underdog band (+106 to +200): require >= +8% EV (EV < 8% lost -14.2% ROI)
         if int(self.MAX_ML_UNDERDOG_PRICE) < pr_val <= 200:
             return (
                 wp_val >= 0.38
-                and ev_val >= 0.06
+                and ev_val >= 0.08
                 and prob_edge >= 0.045
+            )
+
+        # Mid-dog band (+201 to +225): profitable when edge & EV are strong (+226+ longshots stay blocked)
+        if 200 < pr_val <= 225:
+            return (
+                wp_val >= 0.36
+                and ev_val >= 0.085
+                and prob_edge >= 0.050
             )
 
         if pr_val > int(self.MAX_ML_UNDERDOG_PRICE):

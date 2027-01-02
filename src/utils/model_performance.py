@@ -369,8 +369,10 @@ def compute_top6_quality_score(row: dict) -> float:
         try:
             if raw_line is not None:
                 tot_line = abs(float(raw_line))
-                if 138.0 <= tot_line <= 156.0:
+                if 136.0 <= tot_line <= 154.5:
                     score += 0.004
+                elif "UNDER" in side_text and tot_line >= 155.0:
+                    score -= 0.016
         except Exception:
             pass
     elif mkt in ("SPREAD", "SPREAD_1H"):
@@ -379,9 +381,9 @@ def compute_top6_quality_score(row: dict) -> float:
                 signed_line = float(raw_line)
                 abs_line = abs(signed_line)
                 if abs_line < 6.0:
-                    score += 0.005
+                    score += 0.010
                 elif 6.0 <= abs_line < 14.0:
-                    score += 0.003
+                    score -= 0.004
                 elif 14.0 <= abs_line < 22.0:
                     score -= 0.018
                 elif abs_line >= 22.0:
@@ -407,7 +409,7 @@ def compute_top6_quality_score(row: dict) -> float:
                         is_away = False
 
                 if signed_line > 0:
-                    score += 0.007 if is_away else 0.005
+                    score += 0.008 if (is_away is False) else 0.004
                 elif signed_line < 0 and is_away:
                     score -= 0.016
         except Exception:

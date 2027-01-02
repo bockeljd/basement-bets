@@ -2517,7 +2517,8 @@ def test_calibrated_top6_quality_score_and_smart_risk_gate(monkeypatch):
 
     sr_tot = {
         "market": "TOTAL",
-        "side": "over",
+        "side": "under",
+        "line": 146.5,
         "ev": 0.045,
         "edge_points": 2.2,
         "win_prob_lb10": 0.510,
